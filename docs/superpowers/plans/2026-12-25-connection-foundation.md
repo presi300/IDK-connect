@@ -220,7 +220,7 @@ public func commonName(ofCertificateDER: [UInt8]) throws -> String?
 public struct DeviceSettings: Sendable, Codable, Equatable { public var lowBatteryAlert = true }
 public struct TrustedDevice: Sendable, Codable, Equatable, Identifiable {
   public let id: String; public var name: String; public var type: DeviceType; public var certificateDER: [UInt8]
-  public var protocolVersion: Int; public var lastAddress: String?; public var lastSeen: Date?; public var settings: DeviceSettings }
+  public var protocolVersion: Int; public var lastAddress: String?; public var lastPort: Int?; public var lastSeen: Date?; public var settings: DeviceSettings }
 public protocol TrustStore: Sendable {
   func all() async -> [TrustedDevice]; func device(id: String) async -> TrustedDevice?
   func save(_ device: TrustedDevice) async throws; func remove(id: String) async throws }
@@ -274,7 +274,7 @@ public actor SimulatedPhone {
   public func pair() async throws; public func vanish() async; public func stop() async
   public func reinstall() async throws }                           // new ID and certificate, same name
 public struct Faults: Sendable { public static let none: Faults
-  public var refuseConnections, joinIdentityWithTLS, splitPackets, joinPackets, dropRepeatsWithinOneSecond: Bool
+  public var ignoreBroadcasts, refuseConnections, joinIdentityWithTLS, splitPackets, joinPackets, dropRepeatsWithinOneSecond: Bool
   public var stallAt: HandshakeStep?; public var secureIdentityID: String?; public var secureIdentityVersion: Int?; public var protocolVersion: Int? }
 public enum HandshakeStep: Sendable { case plainIdentity, tls, secureIdentity }
 ```
@@ -372,7 +372,7 @@ public func parseDiscovery(_ datagram: [UInt8], from host: String, ownID: String
   - `parsesValidAnnouncement`
   - `ignoresOwnID`, `ignoresInvalidID`, `ignoresOldVersion` (7), `ignoresPortOutsideRange` (1715 and 1765)
   - `announcesToSavedAddresses`: a loopback UDP socket receives a correct discovery packet
-  - `oneBadInterfaceDoesNotStopTheRest`: interfaces `["203.0.113.1", "127.0.0.1"]`; the loopback receiver still gets the packet and nothing throws
+  - `oneBadInterfaceDoesNotStopTheRest`: interfaces `["203.0.113.1", "127.0.0.1"]`; the loopback receiver still gets the packet, nothing throws, and `problems` reports nothing
   - `listenerSkipsBusyPort`: with the first port taken, it uses the next
   - `listenerReportsAllPortsBusy`
   - `bonjourRoundTrip`: register and browse on this Mac under a random service name with a `_kdeconntest._udp` type; ID, port and TXT come back
@@ -430,6 +430,9 @@ public actor ConnectionLog { public init(capacity: Int = 2000); public func add(
 
   Connections:
   - `connectsToPairedDeviceWhenFound`; `invitesWhenTCPFails`: refusing phone gets `invite`, then connects back
+  - `contactsLastAddressOnEveryAttempt`: each scheduled attempt passes the missing device's `lastAddress` to `announce(to:)`; a connected device's address isn't passed
+  - `connectsDirectlyWhenBroadcastsAreIgnored`: with no discovery results at all, the manager opens TCP to `lastAddress` and `lastPort` 1.5 s after the attempt and connects
+  - `noDirectConnectionIfAlreadyBack`: the phone connects within 1.5 s, so no TCP attempt follows
   - `simultaneousConnectionsLeaveOne`: snapshots never show `.disconnected` in between
   - `newConnectionWithSameCertificateReplacesOld`; `differentCertificateIsRefused`: the old link stays up
   - `spacesAttemptsByOneSecond`: with `dropRepeatsWithinOneSecond` it still connects, and logs no failure
@@ -439,7 +442,7 @@ public actor ConnectionLog { public init(capacity: Int = 2000); public func add(
 
   Pairing and trust:
   - `unpairedPeerCannotReachHandlers`: battery and ping packets before pairing are ignored
-  - `pairingSavesDevice`; `unpairRemovesItAndStopsHandlers`; `savesLastAddress`
+  - `pairingSavesDevice`; `unpairRemovesItAndStopsHandlers`; `savesLastAddressAndPort` (the port only when we connected to it, since the phone's own outgoing port is not one it listens on)
   - `sameNameDevicesStaySeparate`: two phones named `Test Phone`; pairing one leaves the other `.unpaired`
   - `suggestsReinstall`: after `reinstall()`, the new device's `likelyReinstallOf` is the old ID; `replacingKeepsSettings` once accepted
   - `noReinstallHintWhenOldDeviceIsConnected`
@@ -568,7 +571,7 @@ func checkRows(for diagnosis: Diagnosis) -> [CheckRow]
 - Create: `docs/checks/connection.md`
 - Modify: `Sources/KDEConnectKit/ConnectionLog.swift` if a check needs more timing detail
 
-- [ ] **Step 1:** Write the check sheet from these rows of spec section 11: launch (20 of 20 within 5 s), wake (20 of 20 within 10 s), phone Wi-Fi off and on (loss shown within 30 s, back within 30 s, 10 of 10), move networks (30 s), 24 hours, and pair, unpair, pair again from either side. Add battery level and low alert, ping both ways, and reinstalling the phone app. State what the owner does and which log line gives the result.
+- [ ] **Step 1:** Write the check sheet from these rows of spec section 11: launch (20 of 20 within 5 s), wake (20 of 20 within 10 s), phone Wi-Fi off and on (loss shown within 30 s, back within 30 s, 10 of 10), phone locked and on battery for 2 minutes (reconnected within 10 s, 10 of 10), overnight with the phone locked, move networks (30 s), 24 hours, and pair, unpair, pair again from either side. Add battery level and low alert, ping both ways, and reinstalling the phone app. State what the owner does and which log line gives the result.
 - [ ] **Step 2:** Run it with the owner and record every result, including failures.
 - [ ] **Step 3:** For each failure, use superpowers:systematic-debugging, add a simulated phone test that reproduces it, fix it, and repeat that check in full.
 - [ ] **Step 4:** Record any Android battery setting that was needed. Commit: `record connection checks`.

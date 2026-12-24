@@ -161,10 +161,12 @@ Some of KDE's README files are out of date: the notifications one describes dism
 
 This is the heart of the app.
 
-**When to look for the phone.** While any paired device is disconnected, announce over UDP and refresh Bonjour:
+**When to look for the phone.** While any paired device is disconnected, contact it directly at its last working address, announce over UDP and refresh Bonjour:
 
 - at launch, on wake, on any network change, and when the user opens the panel or clicks Try now
 - on a schedule after each of those: 0, 2, 5, 10, 20 and 30 seconds, then every 30 seconds **[call]**
+
+**Reaching a sleeping phone.** In the connection spike (`docs/checks/2026-12-spike.md`) a locked phone ignored every broadcast but answered direct contact in under a second. So every attempt goes straight to the last working address of each missing paired device: our UDP identity at the same moment as the broadcast, then a TCP connection 1.5 seconds later if the device still isn't connected. **[call]** Broadcast and Bonjour are still needed for new devices and for a phone whose address has changed; a sleeping phone with a new address may stay missing until it wakes.
 
 **Being found.** The Mac is always visible on the local network while the app runs, like the official app, so pairing can start from the phone at any time. **[call]** It keeps its Bonjour service advertised, answers discovery from any device, and accepts connections from unpaired devices, which can do nothing except ask to pair. While an Add device screen is open, it also actively looks for unpaired devices on the schedule above. Settings has a "Visible to new devices" switch, on by default; when off, only paired devices are answered unless Add device is open.
 
@@ -174,7 +176,9 @@ This is the heart of the app.
 
 **Duplicate connections.** Both sides may connect at once. If a new connection presents the same certificate, it replaces the old one with no visible disconnection. If the certificate differs, refuse it. Limit new connections from one device to one per second, and allow at most 42 unpaired connections. Android drops a second connection or discovery packet from the same device within one second, so space our attempts accordingly and treat such a close as "try again", not a failure.
 
-**Saved addresses.** "Use IP address" saves an address for networks that block discovery, such as a VPN. The app sends its identity there by UDP and the phone connects back. The last working address of each paired device is tried the same way.
+**Saved addresses.** "Use IP address" saves an address for networks that block discovery, such as a VPN. The app sends its identity there by UDP and the phone connects back.
+
+**Announcement failures.** A VPN interface can refuse broadcasts, and the first broadcast after launch can fail with "No route to host". Log these, keep announcing on the other interfaces, and never show them as a network problem.
 
 **Diagnosis.** When disconnected, show the first check that fails:
 
@@ -309,6 +313,8 @@ Every control works by keyboard and VoiceOver.
 | Launch the app | Connected within 5 seconds, 20 times out of 20 |
 | Wake the Mac | Reconnected within 10 seconds, 20 out of 20 |
 | Turn the phone's Wi-Fi off and on | Loss shown within 30 seconds; reconnected within 30 seconds of Wi-Fi returning, 10 out of 10 |
+| Drop the connection while the phone is locked and on battery for at least 2 minutes | Reconnected within 10 seconds, 10 out of 10 |
+| Leave the phone locked and on battery overnight | Connected, or reconnected within 30 seconds of the Mac waking, without touching the phone |
 | Move both to another network | Reconnected within 30 seconds |
 | Leave it for 24 hours | Still working, with no restart of either app |
 | Send and receive a 1 GB file | Contents match, with accurate progress |
