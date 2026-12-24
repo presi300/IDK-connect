@@ -1,0 +1,15 @@
+#!/bin/bash
+# Plain `swift test` with the Command Line Tools exits 0 without running anything.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+flags=()
+dev="$(xcode-select -p)"
+if [[ "$dev" == */CommandLineTools ]]; then
+  t="$dev/Library/Developer"
+  flags=(-Xswiftc -F -Xswiftc "$t/Frameworks" -Xlinker -F -Xlinker "$t/Frameworks"
+         -Xlinker -rpath -Xlinker "$t/Frameworks" -Xlinker -rpath -Xlinker "$t/usr/lib")
+fi
+out="$(mktemp)"; trap 'rm -f "$out"' EXIT
+swift test ${flags[@]+"${flags[@]}"} "$@" 2>&1 | tee "$out"; status=$?
+grep -qE 'Test run with [1-9][0-9]* test' "$out" || { echo "error: no tests ran" >&2; exit 1; }
+exit $status
