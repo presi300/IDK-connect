@@ -25,7 +25,7 @@ The phone lies next to the owner, who wants to use it without picking it up: mov
 
 ## The window
 
-- The panel gets a **Control phone** button while the phone is connected, if the phone says that it accepts input. It opens a small window and closes the panel. A window, because the panel closes as soon as something else is clicked. **[call]**
+- The panel gets a **Control phone** button while the phone is connected, if the phone says that it accepts input. That can mean typing alone. It opens a small window and closes the panel. A window, because the panel closes as soon as something else is clicked. **[call]**
 - It has a large trackpad area, and **Back**, **Home** and **Recent apps** below it. Opened again, it comes to the front. There is one window, for one phone. **[call]**
 - Before use, the area says: "Click here to control <phone>".
 - After a click, the Mac's pointer is hidden and stays where it is, and movements and keys go to the phone. The area says: "Controlling <phone>. Press Option-Esc to stop." **[call]**
@@ -43,6 +43,8 @@ The phone lies next to the owner, who wants to use it without picking it up: mov
 | Secondary click | Back |
 | Scroll | scrolls the list or page |
 
+- Back is sent as `backclick`, Home as `middleclick` and Recent apps as `forwardclick`. Not `rightclick`, which opens a menu instead on Android 16. A double click on the Mac is sent as two taps, because the phone takes `doubleclick` for Recent apps. Older versions of the phone's app may differ, so the trial tries each.
+- The phone carries out only one thing per packet, so a click and a movement are never sent together.
 - macOS has already applied its acceleration, so none is added. The speed is set after the trial, so that one swipe crosses the phone's screen. **[call]**
 - The phone rounds every movement up to a whole pixel, so only whole pixels are sent and the rest is kept for the next one.
 - Movements are put together and sent at most 60 times a second. If the network can't keep up they are added up, so the pointer doesn't lag behind. A tap never overtakes the movement before it. **[call]**
@@ -52,8 +54,8 @@ The phone lies next to the owner, who wants to use it without picking it up: mov
 ## Keyboard
 
 - Text goes to the phone as macOS produces it, so accents and other layouts work. Return, Delete, Tab, Escape, arrows and the other special keys are sent as such.
-- It only works while a text field is open on the phone. Older versions of its app also need KDE Connect's own keyboard to be shown.
-- The phone can tell whether it accepts typing. If it says no, the window says: "To type, open a text field on the phone." **[call]**
+- It only works while a text field is open on the phone. Depending on the version of its app, KDE Connect's own keyboard may have to be shown as well.
+- The phone reports whether it accepts typing, but may say yes with no text field open. If it says no, the window says: "To type, open a text field on the phone." **[call]**
 - What is typed is never logged, nor its length, and is never kept to be sent later.
 
 ## When nothing happens
