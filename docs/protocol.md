@@ -354,8 +354,14 @@ The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mous
 - Android ignores `Seek`. Use `SetPosition`. **[source]**
 - `pos` isn't sent every second. Count on by yourself while it plays.
 - A volume of -1 hides the volume control on the phone. **[source]**
-- **If you don't know whether something is playing,** as on macOS, say `isPlaying: false`, `canPlay: true`, `canPause: false`. The phone then always shows a play button and sends `PlayPause`, which works either way. **[phone]**
+- **If you don't know whether something is playing,** say `isPlaying: false`, `canPlay: true`, `canPause: false`. The phone then always shows a play button and sends `PlayPause`, which works either way. **[phone]**
 - The phone needs access to notifications for its own media to be controlled.
+- KDE's desktop app and the Android app read the same fields. `rate` can say how fast it plays. **[source]**
+- Once a player says `isPlaying: true`, the phone shows a media notification for it. If the computer also has a chosen sound output, the phone's volume keys may then change that. **[source]**
+- A `url` that starts with `http` makes the phone offer to go on watching there. IDK Connect doesn't send it. **[choice]**
+- IDK Connect shows the Mac as one player with the Mac's name, whichever app plays. It sends `Play` and `Pause` on only if they would change something, because macOS has one key for both. **[choice]**
+
+**On macOS,** no public interface says what other apps play. The private MediaRemote framework does, but since macOS 15.4 only to Apple's own programs, so IDK Connect asks through `osascript`. Pauses in TIDAL and in a browser were noticed within a fraction of a second (measured on macOS 26, 2026-12-25). If that stops working, the Mac says that it doesn't know, as described above.
 
 ### Sound outputs
 

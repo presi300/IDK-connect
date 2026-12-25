@@ -15,7 +15,7 @@ Test versions are under [Releases](https://github.com/presi300/IDK-connect/relea
 
 Quit the official KDE Connect app first, because both use the same ports.
 
-Once a day, the app asks GitHub whether there is a new version, and installs it only if you agree. GitHub sees your IP address and which version you have, but nothing about your phone. You can turn this off in Settings.
+Once a day, the app asks GitHub whether there is a new version, and installs it only if you agree. GitHub sees your IP address and which version you have, but nothing about your devices. You can turn this off in Settings.
 
 ## Build
 

@@ -23,8 +23,8 @@ struct PanelTextTests {
     "Your Mac isn't connected to a network",
     "IDK Connect isn't allowed to use your local network",
     "Another app is using KDE Connect's ports. Quit the official KDE Connect app.",
-    "Your phone isn't answering. Unlock it and open KDE Connect. Check that it's on the same Wi-Fi as this Mac.",
-    "A device is using this phone's name but can't prove it's the same phone. If you don't recognize this, don't pair.",
+    "Your device isn't answering. Unlock it and open KDE Connect. Check that it's on the same Wi-Fi as this Mac.",
+    "Another device uses this name but can't prove it's the one you paired. If you don't recognize this, don't pair.",
   ]))
   func diagnosisTextMatchesSpec(diagnosis: Diagnosis, text: String) throws {
     let row = try #require(checkRows(for: diagnosis).first { $0.status == .failed })

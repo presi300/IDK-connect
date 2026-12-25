@@ -37,7 +37,7 @@ struct NowPlayingView: View {
     }
     .buttonStyle(.borderless)
     .foregroundStyle(.primary)
-    .accessibilityLabel("\(label) on phone")
+    .accessibilityLabel("\(label) on device")
     .help(label)
   }
 }
@@ -90,7 +90,7 @@ private struct VolumeSlider: View {
           if !isDragging { letGo() }
         }), in: 0...100) { isDragging = $0; if !$0 { letGo() } }
           .labelsHidden()
-          .accessibilityLabel("Phone volume")
+          .accessibilityLabel("Device volume")
           .accessibilityValue("\(Int(value.rounded()))%")
         Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
       }

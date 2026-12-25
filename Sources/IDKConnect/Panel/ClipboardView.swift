@@ -25,7 +25,7 @@ struct ClipboardPausedView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      WarningText(text: "macOS doesn't let IDK Connect read copied text, so it isn't sent to your phone.")
+      WarningText(text: "macOS doesn't let IDK Connect read copied text, so it isn't sent to your device.")
       if model.clipboardAccess == .denied || model.hasAskedForClipboard {
         Button("Open clipboard settings") {
           NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard")!)

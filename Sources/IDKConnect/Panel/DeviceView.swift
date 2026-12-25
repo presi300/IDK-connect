@@ -105,17 +105,17 @@ struct DeviceView: View {
       Button { model.chooseFiles(device) } label: { Label("Send files…", systemImage: "doc") }.buttonStyle(PanelButtonStyle(isMain: true))
       HStack(spacing: 8) {
         Button { Task { await model.sendClipboard(to: device) } } label: { Label("Clipboard", systemImage: "doc.on.clipboard").fixedSize() }
-          .help("Send copied text to the phone").accessibilityLabel("Send clipboard")
+          .help("Send copied text to the device").accessibilityLabel("Send clipboard")
         Button { model.ping(device) } label: { Label("Ping", systemImage: "bell") }
         if device.abilities.contains(.ring) {
           Button { model.askToRing(device) } label: { Label("Ring", systemImage: "speaker.wave.3") }
-            .help("Make the phone ring to find it").accessibilityLabel("Ring phone")
+            .help("Make the device ring to find it").accessibilityLabel("Ring device")
         }
       }
       .buttonStyle(PanelButtonStyle())
       if device.abilities.contains(.control) {
-        Button { model.controlPhone(device) } label: { Label("Control phone", systemImage: "cursorarrow.motionlines") }
-          .buttonStyle(PanelButtonStyle()).help("Use this Mac's trackpad and keyboard on the phone")
+        Button { model.controlPhone(device) } label: { Label("Control device", systemImage: "cursorarrow.motionlines") }
+          .buttonStyle(PanelButtonStyle()).help("Use this Mac's trackpad and keyboard on the device")
       }
       result
       if model.ringQuestion == device.id { RingView(model: model, device: device) }
@@ -162,7 +162,7 @@ struct ReinstallView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("Did you reinstall KDE Connect on this phone? Pair it again.").fixedSize(horizontal: false, vertical: true)
+      Text("Did you reinstall KDE Connect on this device? Pair it again.").fixedSize(horizontal: false, vertical: true)
       if let failure = device.pairingFailure.flatMap(pairingFailureText) { WarningText(text: failure) }
       Button("Pair \(device.name)") { model.requestPairing(device) }.buttonStyle(PanelButtonStyle())
     }
@@ -176,11 +176,11 @@ struct ReplaceView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("You already had a phone called \(old.name)").fontWeight(.semibold)
-      Text("If this is the same phone with KDE Connect reinstalled, the old entry can be removed. Its settings are kept.").foregroundStyle(Color.quiet)
+      Text("You already had a device called \(old.name)").fontWeight(.semibold)
+      Text("If this is the same device with KDE Connect reinstalled, the old entry can be removed. Its settings are kept.").foregroundStyle(Color.quiet)
       HStack(spacing: 8) {
-        Button("Different phone") { model.answerReplacement(isSame: false) }.buttonStyle(PanelButtonStyle())
-        Button("Same phone") { model.answerReplacement(isSame: true) }.buttonStyle(PanelButtonStyle())
+        Button("Different device") { model.answerReplacement(isSame: false) }.buttonStyle(PanelButtonStyle())
+        Button("Same device") { model.answerReplacement(isSame: true) }.buttonStyle(PanelButtonStyle())
       }
     }
     .fixedSize(horizontal: false, vertical: true)
@@ -202,7 +202,7 @@ struct AddressField: View {
       HStack(spacing: 8) {
         TextField("Address", text: $text, prompt: Text("192.168.1.20"))
           .textFieldStyle(.roundedBorder).focused($isFocused).onSubmit(add)
-          .accessibilityLabel("The phone's IP address")
+          .accessibilityLabel("The device's IP address")
         Button("Add", action: add).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
       }
       if isWrong { WarningText(text: "Enter an address like 192.168.1.20.") }

@@ -11,7 +11,7 @@ struct PairingView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       LinkLineView(state: .pairing)
-      PanelTitle(title: isAsking ? "Pair with \(device.name)?" : "Pairing with \(device.name)", subtitle: "Check that your phone shows this code")
+      PanelTitle(title: isAsking ? "Pair with \(device.name)?" : "Pairing with \(device.name)", subtitle: "Check that the other device shows this code")
       Text(code)
         .font(.system(size: 34, weight: .semibold)).monospacedDigit().kerning(2)
         .frame(maxWidth: .infinity).padding(.vertical, 20)
@@ -33,7 +33,7 @@ struct PairingView: View {
       } else {
         HStack {
           ProgressView().controlSize(.small).accessibilityHidden(true)
-          Text("Accept on your phone").fontWeight(.medium)
+          Text("Accept on the other device").fontWeight(.medium)
         }
         Button("Cancel") { model.cancelPairing(device) }.buttonStyle(PanelButtonStyle())
       }

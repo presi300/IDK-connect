@@ -468,7 +468,7 @@ struct ControlTests {
     #expect(control.typingHint == nil)
     for state in [false, true] {
       try await phone.send(Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(state)]))
-      try await app.soon("\(state)") { control.typingHint == (state ? nil : "To type, open a text field on the phone.") && app.model.snapshot.devices.first?.acceptsTyping == state }
+      try await app.soon("\(state)") { control.typingHint == (state ? nil : "To type, open a text field on the device.") && app.model.snapshot.devices.first?.acceptsTyping == state }
     }
     await app.stop(phone)
   }

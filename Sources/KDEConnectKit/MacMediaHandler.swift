@@ -1,3 +1,5 @@
+import Foundation
+
 /// The volume of this Mac's current output.
 public protocol VolumeControl: Sendable {
   /// 0 to 100, or nil if the output has no adjustable volume.
@@ -25,18 +27,25 @@ public actor MacMediaHandler: FeatureHandler {
   private let playerName: @Sendable () async -> String
   private let volume: any VolumeControl
   private let keys: any MediaKeys
+  private let nowPlaying: any NowPlayingSource
+  private let now: @Sendable () -> Date
   private let clock: any Clock<Duration>
   /// The name this device was told. It stays the same while connected, even if the Mac is renamed.
   private var name: String?
   private var send: (@Sendable (Packet) async throws -> Void)?
-  private var reporting: Task<Void, Never>?
+  private var reporting: [Task<Void, Never>] = []
+  /// nil if macOS doesn't say what plays.
+  private var player: MacPlayer?
   /// What the device was told last.
   private var toldVolume: Int64?
 
-  public init(playerName: @escaping @Sendable () async -> String, volume: any VolumeControl, keys: any MediaKeys, clock: any Clock<Duration>) {
+  public init(playerName: @escaping @Sendable () async -> String, volume: any VolumeControl, keys: any MediaKeys, nowPlaying: any NowPlayingSource,
+              now: @escaping @Sendable () -> Date = { Date() }, clock: any Clock<Duration>) {
     self.playerName = playerName
     self.volume = volume
     self.keys = keys
+    self.nowPlaying = nowPlaying
+    self.now = now
     self.clock = clock
   }
 
@@ -44,13 +53,22 @@ public actor MacMediaHandler: FeatureHandler {
     disconnected()
     self.send = send
     let changes = volume.changes
-    reporting = Task { [weak self, clock] in
-      for await _ in changes {
-        try? await clock.sleep(for: Self.collectTime)
-        if Task.isCancelled { return }
-        await self?.reportVolume()
-      }
-    }
+    let players = nowPlaying.updates()
+    reporting = [
+      Task { [weak self, clock] in
+        for await _ in changes {
+          try? await clock.sleep(for: Self.collectTime)
+          if Task.isCancelled { return }
+          await self?.reportVolume()
+        }
+      },
+      Task { [weak self] in
+        for await player in players {
+          if Task.isCancelled { return }
+          await self?.update(player)
+        }
+      },
+    ]
     let name = await playerName()
     // It may have disconnected meanwhile.
     guard self.send != nil else { return }
@@ -61,9 +79,11 @@ public actor MacMediaHandler: FeatureHandler {
   public func receive(_ packet: Packet) async {
     if packet.bool("requestPlayerList") == true { await sendPlayer() }
     guard let name, packet.string("player") == name else { return }
-    // Others, such as "Play", can't be done, because macOS doesn't say what is playing.
     switch packet.string("action") {
     case "PlayPause": await keys.press(.playPause)
+    // There is only one key for both, so these need to know what it would do.
+    case "Play": if player?.isPlaying == false { await keys.press(.playPause) }
+    case "Pause", "Stop": if player?.isPlaying == true { await keys.press(.playPause) }
     case "Next": await keys.press(.next)
     case "Previous": await keys.press(.previous)
     default: break
@@ -73,8 +93,9 @@ public actor MacMediaHandler: FeatureHandler {
   }
 
   public func disconnected() {
-    reporting?.cancel()
-    reporting = nil
+    for task in reporting { task.cancel() }
+    reporting = []
+    player = nil
     send = nil
     name = nil
     toldVolume = nil
@@ -88,10 +109,34 @@ public actor MacMediaHandler: FeatureHandler {
   private func sendState(_ name: String) async {
     let level = await currentVolume()
     toldVolume = level
-    try? await send?(Packet(type: "kdeconnect.mpris", body: [
-      "player": .string(name), "isPlaying": .bool(false), "canPlay": .bool(true), "canPause": .bool(false), "canStop": .bool(false),
-      "canSeek": .bool(false), "canGoNext": .bool(true), "canGoPrevious": .bool(true), "volume": .int(level),
-    ]))
+    var body: [String: JSONValue] = [
+      "player": .string(name), "canPlay": .bool(true), "canStop": .bool(false), "canSeek": .bool(false), "canGoNext": .bool(true), "canGoPrevious": .bool(true),
+      "volume": .int(level),
+    ]
+    body.merge(playing()) { $1 }
+    try? await send?(Packet(type: "kdeconnect.mpris", body: body))
+  }
+
+  private func update(_ new: MacPlayer?) async {
+    let old = player
+    // It is kept as it was told, or many small steps would never be told.
+    if let old, let new, !new.isNews(after: old, at: now()) { return }
+    guard old != new else { return }
+    player = new
+    guard let name else { return }
+    var body = playing()
+    body["player"] = .string(name)
+    try? await send?(Packet(type: "kdeconnect.mpris", body: body))
+  }
+
+  /// If nobody knows what plays, the device shows a button that plays and pauses.
+  private func playing() -> [String: JSONValue] {
+    func text(_ text: String?) -> JSONValue { .string(String((text ?? "").prefix(500))) }
+    func milliseconds(_ seconds: Double) -> JSONValue { .int(Int64((min(max(seconds, 0), 1e9) * 1000).rounded())) }
+    return [
+      "isPlaying": .bool(player?.isPlaying ?? false), "canPause": .bool(player != nil), "title": text(player?.title), "artist": text(player?.artist), "album": text(player?.album),
+      "length": milliseconds(player?.length ?? 0), "pos": milliseconds(player?.position(at: now()) ?? 0),
+    ]
   }
 
   private func reportVolume() async {

@@ -98,7 +98,7 @@ import SwiftUI
       Task { @MainActor in self?.updateIcon() }
     }
     item.button?.image = Self.icon(badge: needsBadge)
-    item.button?.setAccessibilityLabel(needsBadge ? "IDK Connect, a phone wants to pair" : "IDK Connect")
+    item.button?.setAccessibilityLabel(needsBadge ? "IDK Connect, a device wants to pair" : "IDK Connect")
   }
 
   private static func icon(badge: Bool) -> NSImage? {

@@ -6,7 +6,7 @@ struct PairingTextTests {
   @Test func failureText() {
     #expect(pairingFailureText(.clocksDiffer) == "The clocks don't match. Check the date and time on both devices.")
     #expect(pairingFailureText(.expired) == "The request expired. Try again.")
-    #expect(pairingFailureText(.rejected) == "Your phone declined the request.")
+    #expect(pairingFailureText(.rejected) == "Your device declined the request.")
     #expect(pairingFailureText(.notSaved) == "The pairing couldn't be saved. Check that this Mac has free disk space, then try again.")
     #expect(pairingFailureText(.cancelled) == nil)
   }

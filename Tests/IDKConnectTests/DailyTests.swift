@@ -29,14 +29,14 @@ struct DailyTests {
     #expect(model.ringQuestion == device.id)
     let hosted = try await Hosted(PanelView(model: model))
     #expect(hosted.elements.contains { $0.text.contains("Ring Test Phone?") })
-    #expect(hosted.elements.contains { $0.text.contains("It rings at full volume, even if silenced, until someone stops it on the phone.") })
+    #expect(hosted.elements.contains { $0.text.contains("It rings at full volume, even if silenced, until someone stops it on the device.") })
     model.cancelRinging()
     #expect(model.ringQuestion == nil)
     await #expect(throws: (any Error).self) { try await phone.received("kdeconnect.findmyphone.request", within: .milliseconds(200)) }
 
     model.askToRing(device)
     await model.ring(device)
-    #expect(model.ringQuestion == nil && model.result == "Asked Test Phone to ring. Stop it on the phone.")
+    #expect(model.ringQuestion == nil && model.result == "Asked Test Phone to ring. Stop it on the device.")
     _ = try await phone.received("kdeconnect.findmyphone.request")
 
     model.askToRing(device)
@@ -64,7 +64,7 @@ struct DailyTests {
       let app = try AppHarness()
       try await app.start(phone)
       let hosted = try await Hosted(PanelView(model: app.model))
-      #expect(hosted.elements.contains { $0.role == "AXButton" && $0.name == "Ring phone" } == canRing)
+      #expect(hosted.elements.contains { $0.role == "AXButton" && $0.name == "Ring device" } == canRing)
       await app.stop(phone)
     }
   }

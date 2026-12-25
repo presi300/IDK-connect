@@ -275,6 +275,23 @@ struct CallAlertTests {
     await app.stop(phone)
   }
 
+  /// Pausing has a switch of its own.
+  @Test(arguments: [true, false]) func pausesOnlyWhenSwitchedOn(isOn: Bool) async throws {
+    let muting = RecordingObserver(), pausing = RecordingObserver(), app = try AppHarness(callObserver: muting, pauser: pausing)
+    var settings = DeviceSettings()
+    (settings.callAlerts, settings.pauseDuringCalls, settings.muteDuringCalls) = (false, isOn, !isOn)
+    try await app.start(phone, settings: settings)
+    let stopped = Mutex(0)
+    app.model.stopPausing = { _ in stopped.withLock { $0 += 1 } }
+    try await call("ringing")
+    let (wanted, other) = isOn ? (pausing, muting) : (muting, pausing)
+    try await app.soon("started") { wanted.events == ["started"] }
+    #expect(!other.events.contains("started"))
+    app.model.setPauseDuringCalls(false, for: try app.device)
+    try await app.soon("off") { stopped.withLock { $0 } == 1 && app.model.pairedDevices.first?.settings.pauseDuringCalls == false }
+    await app.stop(phone)
+  }
+
   @Test func logsNoCaller() async throws {
     try await start { $0.notifications = false }
     try await call("ringing")

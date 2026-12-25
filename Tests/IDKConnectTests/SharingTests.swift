@@ -124,7 +124,7 @@ struct SharingTests {
     model.isPanelOpen = true
     await model.share(.files([file]), to: device)
     let hosted = try await Hosted(PanelView(model: model))
-    #expect(hosted.elements.contains { $0.text.contains("Your phone isn't connected.") })
+    #expect(hosted.elements.contains { $0.text.contains("Your device isn't connected.") })
     #expect(app.banners.notices.isEmpty)
 
     // Dropped on the icon, with the panel closed.

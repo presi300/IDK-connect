@@ -79,11 +79,11 @@ func transferAmount(_ transfer: Transfer) -> String {
 
 func transferProblem(_ error: TransferError) -> String {
   switch error {
-  case .notConnected: "Your phone isn't connected."
-  case .notFetched: "Your phone didn't fetch the file."
+  case .notConnected: "Your device isn't connected."
+  case .notFetched: "Your device didn't fetch the file."
   case .connectionLost: "The connection was lost."
-  case .stoppedByPhone: "Your phone stopped the transfer."
-  case .notAll: "Your phone sent fewer files than it announced."
+  case .stoppedByPhone: "Your device stopped the transfer."
+  case .notAll: "Your device sent fewer files than it announced."
   case .diskFull: "There isn't enough space on this Mac."
   case .noAccessToDownloads: "IDK Connect isn't allowed to use your Downloads folder."
   case .cannotSave: "The file couldn't be saved."

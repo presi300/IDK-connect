@@ -7,9 +7,9 @@ struct WelcomeView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       LinkLineView(state: .pairing)
-      PanelTitle(title: "Connect your phone to this Mac", subtitle: "macOS will ask you to allow two things.")
-      reason("network", "Local network", "To find your phone and stay connected to it. Nothing is sent over the internet.")
-      reason("bell", "Notifications", "To show your phone's notifications, and tell you when a phone asks to pair or its battery is low.")
+      PanelTitle(title: "Connect a device to this Mac", subtitle: "macOS will ask you to allow two things.")
+      reason("network", "Local network", "To find your device and stay connected to it. Nothing is sent over the internet.")
+      reason("bell", "Notifications", "To show your device's notifications, and tell you when a device asks to pair or its battery is low.")
       Button("Continue") { model.finishWelcome() }.buttonStyle(PanelButtonStyle(isMain: true)).keyboardShortcut(.defaultAction)
     }
   }

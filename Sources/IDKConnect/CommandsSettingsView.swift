@@ -31,15 +31,15 @@ struct CommandsSettingsView: View {
         if shortcuts?.isEmpty == true { Text("Shortcuts you make in the Shortcuts app can be added here too.").foregroundStyle(.secondary) }
       } header: {
         Text("Commands")
-        Text("They appear in KDE Connect on the phone, under Run command. A phone can only run what is on this list.")
+        Text("They appear in KDE Connect on your devices, under Run command. A device can only run what is on this list.")
       }
       Section {
-        if model.pairedDevices.isEmpty { Text("No paired phones").foregroundStyle(.secondary) }
+        if model.pairedDevices.isEmpty { Text("No paired devices").foregroundStyle(.secondary) }
         ForEach(model.pairedDevices) { device in
           Toggle(device.name, isOn: Binding(get: { device.settings.runsCommands }, set: { model.setRunsCommands($0, for: device) }))
         }
       } header: {
-        Text("Phones that can run them")
+        Text("Devices that can run them")
         Text("Run command shows up in KDE Connect only while this is on.")
       }
     }
@@ -112,11 +112,11 @@ struct CustomCommandView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text(draft.commandID == nil ? "Custom command" : "Edit command").font(.headline)
-      WarningText(text: "A wrong command can delete your files or make your Mac unusable. It runs at once when it's tapped on the phone, without asking, and can do anything you can. Only add commands you understand.")
-      TextField("Name", text: $draft.name, prompt: Text("Name on the phone")).labelsHidden().accessibilityLabel("Name on the phone")
+      WarningText(text: "A wrong command can delete your files or make your Mac unusable. It runs at once when it's chosen on the device, without asking, and can do anything you can. Only add commands you understand.")
+      TextField("Name", text: $draft.name, prompt: Text("Name on the device")).labelsHidden().accessibilityLabel("Name on the device")
       TextField("Command", text: $draft.line, prompt: Text("Command, as in Terminal"), axis: .vertical).labelsHidden().accessibilityLabel("Command")
         .font(.body.monospaced()).lineLimit(3...8).autocorrectionDisabled()
-      Text("The phone shows what it prints. It can't ask for a password, so sudo doesn't work. Don't put passwords in it, because it is saved as plain text.")
+      Text("The device shows what it prints. It can't ask for a password, so sudo doesn't work. Don't put passwords in it, because it is saved as plain text.")
         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       HStack {
         Spacer()

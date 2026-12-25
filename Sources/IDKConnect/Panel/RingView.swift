@@ -9,7 +9,7 @@ struct RingView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Ring \(device.name)?").fontWeight(.semibold)
-      Text("It rings at full volume, even if silenced, until someone stops it on the phone.").foregroundStyle(Color.quiet)
+      Text("It rings at full volume, even if silenced, until someone stops it on the device.").foregroundStyle(Color.quiet)
       HStack(spacing: 8) {
         Button("Cancel") { model.cancelRinging() }.buttonStyle(PanelButtonStyle())
         Button("Ring") { Task { await model.ring(device) } }.buttonStyle(PanelButtonStyle())

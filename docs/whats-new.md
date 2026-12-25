@@ -1,1 +1,3 @@
-- Your phone now shows all of this Mac's sound outputs, such as speakers and headphones. You can change the volume of each, mute it, and choose where the sound goes. You find them in KDE Connect with the media controls. It uses the same switch as controlling the Mac's media, so there is nothing new to turn on.
+- Your device now shows what is playing on this Mac, with title and artist, and whether it is paused. It works for any app that shows up in Control Center, including videos in a browser, and uses the same switch as controlling the Mac's media.
+- New: pause media during calls. What plays on the Mac pauses when your phone rings and goes on after the call. Turn it on in Settings, under your device.
+- IDK Connect now says "device" instead of "phone", because KDE Connect also runs on tablets and computers.

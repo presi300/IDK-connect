@@ -30,9 +30,9 @@ struct Handover: Identifiable, Equatable {
 func handoverText(_ handover: Handover) -> String {
   let what = handover.files.count == 1 ? handover.files[0].lastPathComponent : "\(handover.files.count) files"
   return switch handover.state {
-  case .waiting: "Waiting for your phone to connect, then sending \(what)."
+  case .waiting: "Waiting for your device to connect, then sending \(what)."
   case .asking: "Send \(what) to:"
   case .notSent(let phone?): "\(phone) isn't connected, so nothing was sent."
-  case .notSent(nil): "No phone is connected, so nothing was sent."
+  case .notSent(nil): "No device is connected, so nothing was sent."
   }
 }

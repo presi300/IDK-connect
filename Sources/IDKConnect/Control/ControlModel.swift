@@ -57,7 +57,7 @@ import KDEConnectKit
     showsSteps = !defaults.bool(forKey: Self.stepsKey)
   }
 
-  private static func hint(_ device: DeviceSnapshot) -> String? { device.acceptsTyping == false ? "To type, open a text field on the phone." : nil }
+  private static func hint(_ device: DeviceSnapshot) -> String? { device.acceptsTyping == false ? "To type, open a text field on the device." : nil }
 
   /// nil once it is unpaired.
   func update(_ device: DeviceSnapshot?) {

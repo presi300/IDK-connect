@@ -23,7 +23,7 @@ final class TrackpadArea: NSView, @preconcurrency NSTextInputClient {
   }
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .group }
-  override func accessibilityLabel() -> String? { "Trackpad for \(control?.deviceName ?? "the phone")" }
+  override func accessibilityLabel() -> String? { "Trackpad for \(control?.deviceName ?? "the device")" }
 
   // MARK: Mouse
 

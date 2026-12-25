@@ -54,7 +54,7 @@ struct ControlView: View {
 
   private var steps: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("On the phone").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+      Text("On the device").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
       Text("1. Open KDE Connect and choose this Mac.")
       Text("2. In its menu, open Plugin settings.")
       Text("3. Turn on Mouse receiver and Keyboard receiver.")

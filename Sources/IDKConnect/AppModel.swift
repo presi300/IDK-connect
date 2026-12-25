@@ -445,7 +445,7 @@ import Observation
     }
   }
 
-  private func name(of id: String) -> String { snapshot.devices.first { $0.id == id }?.name ?? "your phone" }
+  private func name(of id: String) -> String { snapshot.devices.first { $0.id == id }?.name ?? "your device" }
 
   func receivedText(_ text: String, from id: String) async {
     clipboard.place(text)
@@ -583,7 +583,7 @@ import Observation
 
   /// Returns what went wrong. It is never tried again later, since a late "Delete" could surprise.
   private func press(_ action: String, of banner: BannerID, heading: String, text: String) async -> String? {
-    let name = snapshot.devices.first { $0.id == banner.device }?.name ?? "The phone"
+    let name = snapshot.devices.first { $0.id == banner.device }?.name ?? "The device"
     do {
       try await manager.press(action, of: banner.notification, on: banner.device) { $0.heading == heading && $0.text == text }
       return nil
@@ -592,7 +592,7 @@ import Observation
     } catch ManagerError.notConnected {
       return "It couldn't be sent. \(name) isn't connected."
     } catch {
-      return "It may not have reached \(name). Check the phone before trying again."
+      return "It may not have reached \(name). Check the device before trying again."
     }
   }
 
@@ -608,7 +608,7 @@ import Observation
       await wait(for: patience.connection) { isConnected(response.device) }
       if isConnected(response.device) { await wait(for: patience.list) { current(response.notification, response.device) != nil } }
       guard let problem = await press(action, of: BannerID(device: response.device, notification: response.notification), heading: response.title, text: response.text) else { return }
-      let name = snapshot.devices.first { $0.id == response.device }?.name ?? "your phone"
+      let name = snapshot.devices.first { $0.id == response.device }?.name ?? "your device"
       await notifier.notify(title: "Not sent to \(name)", body: problem, id: LocalNotifier.unsentPrefix + UUID().uuidString)
     case .reply(let text):
       guard !isBlank(text) else { return }
@@ -697,7 +697,7 @@ import Observation
     } catch {
       silenced.remove(id)
       say("\(device.name) couldn't be asked to stop ringing.", for: .seconds(6))
-      await tellOutside("\(device.name) couldn't be asked to stop ringing", "Silence it on the phone.")
+      await tellOutside("\(device.name) couldn't be asked to stop ringing", "Silence it on the device.")
     }
   }
   func setCallAlerts(_ isOn: Bool, for device: DeviceSnapshot) {
@@ -709,6 +709,14 @@ import Observation
   @ObservationIgnored var unmute: () async -> Void = {}
   /// Ends muting for a phone that was unpaired, or for which it was switched off.
   @ObservationIgnored var stopMuting: (String) async -> Void = { _ in }
+
+  /// Plays again what was paused for a device that was unpaired, or for which it was switched off.
+  @ObservationIgnored var stopPausing: (String) async -> Void = { _ in }
+
+  func setPauseDuringCalls(_ isOn: Bool, for device: DeviceSnapshot) {
+    change(device, isTurningOn: isOn) { $0.pauseDuringCalls = isOn }
+    if !isOn { Task { await stopPausing(device.id) } }
+  }
 
   func setMuteDuringCalls(_ isOn: Bool, for device: DeviceSnapshot) {
     Task {
@@ -836,7 +844,7 @@ import Observation
     ringQuestion = nil
     do {
       try await manager.ring(device.id)
-      say("Asked \(device.name) to ring. Stop it on the phone.", for: .seconds(6))
+      say("Asked \(device.name) to ring. Stop it on the device.", for: .seconds(6))
     } catch {
       say("\(device.name) couldn't be asked to ring.", for: .seconds(6))
     }
@@ -925,8 +933,9 @@ import Observation
     }
     for id in paired.subtracting(pairedDevices.map(\.id)) {
       unsentReplies.removeAll { $0.deviceID == id }
-      Task { [forgetNotifications, stopMuting, transferrer] in
+      Task { [forgetNotifications, stopMuting, stopPausing, transferrer] in
         await stopMuting(id)
+        await stopPausing(id)
         await transferrer.stop(id)
         await forgetNotifications(id)
       }
@@ -958,7 +967,7 @@ extension PhoneNotification {
 
 extension DeviceSnapshot {
   /// Whether anything is switched on that needs the Accessibility permission.
-  var usesInput: Bool { settings.remoteInput || settings.macMedia }
+  var usesInput: Bool { settings.remoteInput || settings.macMedia || settings.pauseDuringCalls }
 
   var isPairing: Bool {
     switch pairing {

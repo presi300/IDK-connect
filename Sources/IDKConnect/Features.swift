@@ -26,18 +26,20 @@ final class Features: Sendable {
   private let slides: any SlidePointer
   private let volume: any VolumeControl & SoundOutputs
   private let keys: any MediaKeys
+  private let nowPlaying: any NowPlayingSource
   private let power: any PowerSource
   private let calls: any CallPresenter
-  private let callObserver: (any CallObserver)?
+  private let callObserver: CallWishes
   private let lowMacBatteries = Mutex<[String: LowMacBattery]>([:])
   private let log: ConnectionLog?
   private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
 
   init(trust: any TrustStore, notifier: any UserNotifier, presenter: any NotificationPresenter, icons: IconStore, clipboard: ClipboardMonitor, permission: any InputPermission,
-       input: any InputSink, slides: any SlidePointer, volume: any VolumeControl & SoundOutputs, keys: any MediaKeys, power: any PowerSource,
-       calls: any CallPresenter, callObserver: (any CallObserver)? = nil, log: ConnectionLog? = nil) {
+       input: any InputSink, slides: any SlidePointer, volume: any VolumeControl & SoundOutputs, keys: any MediaKeys, nowPlaying: any NowPlayingSource, power: any PowerSource,
+       calls: any CallPresenter, muter: (any CallObserver)? = nil, pauser: (any CallObserver)? = nil, log: ConnectionLog? = nil) {
     self.calls = calls
-    self.callObserver = callObserver
+    callObserver = CallWishes(trust: trust, muter: muter, pauser: pauser)
+    self.nowPlaying = nowPlaying
     self.power = power
     self.log = log
     self.trust = trust
@@ -103,9 +105,9 @@ final class Features: Sendable {
       features.append(CallHandler(deviceID: id, alerts: .init(
         name: name, presenter: calls, canSilence: { [weak self] in await self?.manager.withLock { $0 }?.can(.silenceRinger, id) ?? false },
         showsNotifications: { [weak self] in await self?.wantsNotifications(from: id) ?? true },
-        onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateCall($1, for: id, from: $0) }), observer: MutingOnly(trust: trust, observer: callObserver), log: log))
-    } else if context.settings.muteDuringCalls {
-      features.append(QuietCallHandler(deviceID: id, observer: MutingOnly(trust: trust, observer: callObserver), log: log))
+        onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateCall($1, for: id, from: $0) }), observer: callObserver, log: log))
+    } else if context.settings.muteDuringCalls || context.settings.pauseDuringCalls {
+      features.append(QuietCallHandler(deviceID: id, observer: callObserver, log: log))
     }
     // Both say that text may come from this Mac, because the button works either way.
     features.append(context.settings.clipboard ? ClipboardHandler(monitor: clipboard) : ClipboardButtonHandler())
@@ -131,22 +133,31 @@ final class Features: Sendable {
     if context.settings.macMedia { features.append(SoundOutputHandler(outputs: volume, clock: ContinuousClock())) }
     if context.settings.macMedia, permission.isGranted {
       features.append(MacMediaHandler(
-        playerName: { [weak self] in await self?.manager.withLock { $0 }?.name ?? "Mac" }, volume: volume, keys: keys, clock: ContinuousClock()))
+        playerName: { [weak self] in await self?.manager.withLock { $0 }?.name ?? "Mac" }, volume: volume, keys: keys, nowPlaying: nowPlaying, clock: ContinuousClock()))
     }
     return features
   }
 }
 
-/// The user can switch muting on and off without a new connection.
-private struct MutingOnly: CallObserver {
+/// What the user wants to happen during calls. It can be changed without a new connection.
+private struct CallWishes: CallObserver {
   let trust: any TrustStore
-  let observer: (any CallObserver)?
+  let muter, pauser: (any CallObserver)?
 
   func callStarted(on id: String) async {
-    if await trust.device(id: id)?.settings.muteDuringCalls == true { await observer?.callStarted(on: id) }
+    guard let settings = await trust.device(id: id)?.settings else { return }
+    if settings.muteDuringCalls { await muter?.callStarted(on: id) }
+    if settings.pauseDuringCalls { await pauser?.callStarted(on: id) }
   }
-  func callEnded(on id: String) async { await observer?.callEnded(on: id) }
-  func phoneLost(_ id: String) async { await observer?.phoneLost(id) }
+  func callEnded(on id: String) async {
+    // First, or the beginning would be lost.
+    await muter?.callEnded(on: id)
+    await pauser?.callEnded(on: id)
+  }
+  func phoneLost(_ id: String) async {
+    await muter?.phoneLost(id)
+    await pauser?.phoneLost(id)
+  }
 }
 
 /// Shows nothing for a device that was just unpaired or switched off, even if it was already on its way.

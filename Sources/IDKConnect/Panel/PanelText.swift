@@ -29,15 +29,15 @@ enum LinkLineState: Hashable {
 
   var accessibilityText: String {
     switch self {
-    case .connected(let battery?): "Your Mac and phone are linked. The phone's battery is at \(battery)%."
-    case .connected(nil): "Your Mac and phone are linked."
-    case .connecting: "Your Mac is looking for your phone."
+    case .connected(let battery?): "Your Mac and the device are linked. The device's battery is at \(battery)%."
+    case .connected(nil): "Your Mac and the device are linked."
+    case .connecting: "Your Mac is looking for your device."
     case .brokenNearMac: "The link is broken near your Mac."
-    case .brokenNearPhone: "The link is broken near your phone."
-    case .pairing: "Your Mac and phone are waiting to be linked."
+    case .brokenNearPhone: "The link is broken near your device."
+    case .pairing: "Your Mac and the device are waiting to be linked."
     case .transferring(let direction, let percent):
-      "\(direction == .toDevice ? "Sending to your phone" : "Receiving from your phone")\(percent.map { ", \($0) percent" } ?? "")."
-    case .dropping: "Drop to send to your phone."
+      "\(direction == .toDevice ? "Sending to your device" : "Receiving from your device")\(percent.map { ", \($0) percent" } ?? "")."
+    case .dropping: "Drop to send to your device."
     }
   }
 }
@@ -55,9 +55,9 @@ func checkRows(for diagnosis: Diagnosis) -> [CheckRow] {
     (.noNetwork, "Your Mac is connected to a network", "Your Mac isn't connected to a network", nil),
     (.localNetworkDenied, "IDK Connect may use your local network", "IDK Connect isn't allowed to use your local network", nil),
     (.portsInUse, "Your Mac is ready for connections", "Another app is using KDE Connect's ports", "Quit the official KDE Connect app."),
-    (.notAnswering, "A device is answering", "Your phone isn't answering",
+    (.notAnswering, "A device is answering", "Your device isn't answering",
      "Unlock it and open KDE Connect. Check that it's on the same Wi-Fi as this Mac."),
-    (.identityMismatch, "It's the phone you paired", "A device is using this phone's name but can't prove it's the same phone",
+    (.identityMismatch, "It's the device you paired", "Another device uses this name but can't prove it's the one you paired",
      "If you don't recognize this, don't pair."),
   ]
   let failed = checks.firstIndex { $0.diagnosis == diagnosis }!
@@ -90,8 +90,8 @@ func nowPlayingSubtitle(_ player: PhonePlayer) -> String {
 func unsentText(_ title: String, _ problem: UnsentReply.Problem) -> String {
   switch problem {
   case .notSent: "Your reply to \(title) wasn't sent."
-  case .notConfirmed: "Your reply to \(title) may not have arrived. Check your phone before trying again."
-  case .gone: "Your reply to \(title) wasn't sent. The phone no longer has this notification, so it can't be answered from here."
+  case .notConfirmed: "Your reply to \(title) may not have arrived. Check your device before trying again."
+  case .gone: "Your reply to \(title) wasn't sent. The device no longer has this notification, so it can't be answered from here."
   }
 }
 
@@ -100,7 +100,7 @@ func pairingFailureText(_ failure: PairingFailure) -> String? {
   switch failure {
   case .clocksDiffer: "The clocks don't match. Check the date and time on both devices."
   case .expired: "The request expired. Try again."
-  case .rejected: "Your phone declined the request."
+  case .rejected: "Your device declined the request."
   case .notSaved: "The pairing couldn't be saved. Check that this Mac has free disk space, then try again."
   case .cancelled: nil
   }

@@ -233,7 +233,7 @@ struct AccessibilityTests {
     try await app.soon("sent") { said == ["Sent a.txt"] }
     said = []
     await model.share(.files([file]), to: try app.device)
-    try await app.soon("not fetched") { said == ["a.txt wasn't sent. Your phone didn't fetch the file."] }
+    try await app.soon("not fetched") { said == ["a.txt wasn't sent. Your device didn't fetch the file."] }
     said = []
 
     try await phone.send(Packet(type: "kdeconnect.notification", body: ["id": .string("n"), "appName": .string("Chat"), "title": .string("Ann"), "text": .string("Hi"), "isClearable": .bool(true), "requestReplyId": .string("r")]))

@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 import Testing
 @testable import KDEConnectKit
@@ -39,6 +40,8 @@ struct MacMediaTests {
   private let keys = FakeKeys()
   private let sent = SentPackets()
   private let handler: MacMediaHandler
+  private let player = FakePlayer()
+  private static let now = Date(timeIntervalSince1970: 1000)
 
   private final class SentPackets: Sendable {
     private let state = Mutex<[Packet]>([])
@@ -48,7 +51,7 @@ struct MacMediaTests {
   }
 
   init() {
-    handler = MacMediaHandler(playerName: { "Studio" }, volume: volume, keys: keys, clock: ContinuousClock())
+    handler = MacMediaHandler(playerName: { "Studio" }, volume: volume, keys: keys, nowPlaying: player, now: { Self.now }, clock: ContinuousClock())
   }
 
   private func connect() async { await handler.connected { [sent] in sent.add($0) } }
@@ -74,7 +77,61 @@ struct MacMediaTests {
     #expect(sent.all.last?.body == [
       "player": .string("Studio"), "isPlaying": .bool(false), "canPlay": .bool(true), "canPause": .bool(false), "canStop": .bool(false),
       "canSeek": .bool(false), "canGoNext": .bool(true), "canGoPrevious": .bool(true), "volume": .int(40),
+      "title": .string(""), "artist": .string(""), "album": .string(""), "length": .int(0), "pos": .int(0),
     ])
+    await handler.disconnected()
+  }
+
+  private func song() -> MacPlayer {
+    var song = MacPlayer(app: "music", isPlaying: true)
+    (song.title, song.artist, song.album, song.length) = ("Song", "Ann", "First", 200)
+    (song.position, song.measured) = (30, Self.now.addingTimeInterval(-10))
+    return song
+  }
+
+  @Test func tellsWhatPlays() async throws {
+    await connect()
+    let song = song()
+    player.change { $0 = song }
+    try await eventually("told") { sent.all.count == 2 }
+    #expect(sent.all.last?.body == [
+      "player": .string("Studio"), "isPlaying": .bool(true), "canPause": .bool(true), "title": .string("Song"), "artist": .string("Ann"), "album": .string("First"),
+      "length": .int(200_000), "pos": .int(40_000),
+    ])
+    // The same moment of the song, measured later. The device counts on by itself.
+    player.change {
+      $0?.position = 39
+      $0?.measured = Self.now
+    }
+    try await Task.sleep(for: settle)
+    #expect(sent.all.count == 2)
+    player.change { $0?.position = 100 }
+    try await eventually("moved") { sent.all.last?.int("pos") == 100_000 }
+    player.change { $0?.isPlaying = false }
+    try await eventually("paused") { sent.all.last?.bool("isPlaying") == false }
+    #expect(sent.all.last?.bool("canPause") == true)
+    player.change { $0 = nil }
+    try await eventually("gone") { sent.all.last?.string("title") == "" }
+    #expect(sent.all.last?.bool("canPause") == false && sent.all.count == 5)
+    await handler.disconnected()
+    try await eventually("stopped watching") { player.watchers == 0 }
+  }
+
+  @Test func playAndPauseOnlyWhenTheyWouldHelp() async throws {
+    let song = song()
+    player.change { $0 = song }
+    await connect()
+    try await eventually("told") { sent.all.contains { $0.bool("isPlaying") == true } }
+    await request(["action": .string("Play")])
+    #expect(keys.pressed.isEmpty)
+    await request(["action": .string("Pause")])
+    #expect(keys.pressed == [.playPause])
+    player.change { $0?.isPlaying = false }
+    try await eventually("paused") { sent.all.last?.bool("isPlaying") == false }
+    await request(["action": .string("Pause")])
+    #expect(keys.pressed.count == 1)
+    await request(["action": .string("Play")])
+    #expect(keys.pressed.count == 2)
     await handler.disconnected()
   }
 
@@ -124,7 +181,7 @@ struct MacMediaTests {
 
   @Test func disconnectingWhileConnectingStops() async {
     let (names, name) = AsyncStream<String>.makeStream()
-    let handler = MacMediaHandler(playerName: { for await name in names { return name }; return "" }, volume: volume, keys: keys, clock: ContinuousClock())
+    let handler = MacMediaHandler(playerName: { for await name in names { return name }; return "" }, volume: volume, keys: keys, nowPlaying: player, clock: ContinuousClock())
     let connecting = Task { [sent] in await handler.connected { sent.add($0) } }
     // Until it waits for the name, disconnecting would come first.
     while volume.watchers == 0 { await Task.yield() }

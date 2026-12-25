@@ -20,6 +20,7 @@ enum IDKConnectApp {
   private var manager: ConnectionManager?
   private var transfers: Transfers?
   private var muter: CallMuter?
+  private var pauser: CallPauser?
   private var updater: SparkleUpdater?
   private var ringWindow: RingWindow?
   private var stopRinging: () -> Void = {}
@@ -71,11 +72,14 @@ enum IDKConnectApp {
     let inbox = FileInbox(incoming: directory.appending(path: "Incoming"), downloads: .downloadsDirectory)
     await inbox.removeLeftovers()
     let power = MacPower()
-    let muter = CallMuter(sound: MacCallSound(), clock: ContinuousClock()) { await shares.mutedForCall($0) }
+    let callSound = MacCallSound(), nowPlaying = MacNowPlaying()
+    let pauser = CallPauser(source: nowPlaying, keys: MacMediaKeys(), isMicrophoneInUse: callSound.isMicrophoneInUse, clock: ContinuousClock())
+    self.pauser = pauser
+    let muter = CallMuter(sound: callSound, clock: ContinuousClock()) { await shares.mutedForCall($0) }
     self.muter = muter
     await muter.recover()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
-                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), slides: MacSlidePointer(), volume: MacVolume(), keys: MacMediaKeys(), power: power, calls: notifier, callObserver: muter, log: log)
+                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), slides: MacSlidePointer(), volume: MacVolume(), keys: MacMediaKeys(), nowPlaying: nowPlaying, power: power, calls: notifier, muter: muter, pauser: pauser, log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
@@ -90,6 +94,7 @@ enum IDKConnectApp {
     shares.model = model
     model.unmute = { await muter.unmuteNow() }
     model.stopMuting = { await muter.stop(for: $0) }
+    model.stopPausing = { await pauser.stop(for: $0) }
     model.macHasBattery = power.battery() != nil
     checkPermissions = {
       model.checkLoginItem()
@@ -202,7 +207,7 @@ enum IDKConnectApp {
   private func reportUnreadableIdentity(_ directory: URL) {
     let alert = NSAlert()
     alert.messageText = "IDK Connect can't read its identity file"
-    alert.informativeText = "Your phone recognizes this Mac by this file. Restore identity.json from a backup, or move it away to start over and pair again."
+    alert.informativeText = "Your device recognizes this Mac by this file. Restore identity.json from a backup, or move it away to start over and pair again."
     alert.addButton(withTitle: "Show in Finder")
     alert.addButton(withTitle: "Quit")
     NSApp.activate()
@@ -221,9 +226,10 @@ enum IDKConnectApp {
     let manager = manager
     (self.muter, self.manager) = (nil, nil)
     // Closing properly lets the phone notice at once, but quitting must not wait for a phone that is gone.
-    let stopping = Task { [transfers] in
+    let stopping = Task { [transfers, pauser] in
       // First, since this Mac must not stay muted. What isn't done in time is done at the next launch.
       await muter.stopAll()
+      await pauser?.stopAll()
       // Time to end a drag on the phone.
       if wasControlling { try? await Task.sleep(for: .milliseconds(100)) }
       await transfers?.stopAll()

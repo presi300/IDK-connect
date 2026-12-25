@@ -12,7 +12,7 @@ struct SettingsView: View {
         Label("General", systemImage: "gearshape").tag(AppModel.generalPage)
         Label("Commands", systemImage: "terminal").tag(AppModel.commandsPage)
         Section("Devices") {
-          ForEach(model.pairedDevices) { Label($0.name, systemImage: "iphone").tag($0.id) }
+          ForEach(model.pairedDevices) { Label($0.name, systemImage: $0.type.symbol).tag($0.id) }
         }
       }
       .navigationSplitViewColumnWidth(200)
@@ -39,7 +39,7 @@ struct GeneralSettingsView: View {
     Form {
       if !model.notificationsAllowed {
         Section {
-          WarningText(text: "Notifications are off, so your phone's notifications only appear in the panel, and you won't hear about pings, a low battery or phones that want to pair.")
+          WarningText(text: "Notifications are off, so your device's notifications only appear in the panel, and you won't hear about pings, a low battery or devices that want to pair.")
           Button("Open Notification settings") {
             let id = Bundle.main.bundleIdentifier ?? ""
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
@@ -79,7 +79,7 @@ struct GeneralSettingsView: View {
         AddressField(model: model, takesFocus: false)
       } header: {
         Text("Saved addresses")
-        Text("For networks where your phone isn't found by itself, such as a VPN.")
+        Text("For networks where your device isn't found by itself, such as a VPN.")
       }
       Section {
         LabeledContent {
@@ -146,14 +146,14 @@ struct DeviceSettingsView: View {
       Section {
         Toggle(isOn: Binding(get: { device.settings.notifications }, set: { model.setNotifications($0, for: device) })) {
           Text("Notifications")
-          Text("Show this phone's notifications on the Mac.")
+          Text("Show this device's notifications on the Mac.")
           if device.settings.notifications, !model.notificationsAllowed {
             Text("They appear only in the panel until notifications are allowed for IDK Connect.")
           }
         }
         Toggle(isOn: Binding(get: { device.settings.clipboard }, set: { model.setClipboard($0, for: device) })) {
           Text("Sync clipboard")
-          Text("Copied text is sent to the phone and back. Text that password managers mark as private is never sent automatically. Android usually needs a tap on the phone to send its clipboard.")
+          Text("Copied text is sent to the device and back. Text that password managers mark as private is never sent automatically. Android usually needs a tap on the device to send its clipboard.")
         }
         if device.settings.clipboard, model.clipboardAccess != .allowed { ClipboardPausedView(model: model) }
         Toggle(isOn: Binding(get: { device.settings.files }, set: { model.setFiles($0, for: device) })) {
@@ -168,28 +168,32 @@ struct DeviceSettingsView: View {
           Text("Mute this Mac during calls")
           Text("Sound comes back after the call. Nothing happens while an app uses the microphone.")
         }
+        Toggle(isOn: Binding(get: { device.settings.pauseDuringCalls }, set: { model.setPauseDuringCalls($0, for: device) })) {
+          Text("Pause media during calls")
+          Text("Pauses what Control Center shows as playing, and plays it again after the call.")
+        }
         Toggle(isOn: Binding(get: { device.settings.ringsMac }, set: { model.setRingsMac($0, for: device) })) {
           Text("Ring this Mac")
-          Text("The phone can make this Mac ring, so you can find it. It rings loudly on the built-in speakers, for up to a minute.")
+          Text("The device can make this Mac ring, so you can find it. It rings loudly on the built-in speakers, for up to a minute.")
         }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
-          Text("When the phone drops below 20%")
+          Text("When the device's battery drops below 20%")
         }
         if model.macHasBattery {
           Toggle(isOn: Binding(get: { device.settings.showsMacBattery }, set: { model.setShowsMacBattery($0, for: device) })) {
-            Text("Show this Mac's battery on the phone")
+            Text("Show this Mac's battery on the device")
           }
         }
       }
       Section {
         Toggle(isOn: Binding(get: { device.settings.remoteInput }, set: { model.setRemoteInput($0, for: device) })) {
           Text("Control this Mac")
-          Text("Use the phone as a trackpad, keyboard and presentation remote. Gives it full control of this Mac.")
+          Text("Use the device as a trackpad, keyboard and presentation remote. Gives it full control of this Mac.")
         }
         Toggle(isOn: Binding(get: { device.settings.macMedia }, set: { model.setMacMedia($0, for: device) })) {
           Text("Control media on this Mac")
-          Text("Play, pause, skip, change the volume and choose the sound output from the phone.")
+          Text("Play, pause, skip, change the volume and choose the sound output from the device.")
         }
         Toggle(isOn: Binding(get: { device.settings.runsCommands }, set: { model.setRunsCommands($0, for: device) })) {
           Text("Run commands on this Mac")

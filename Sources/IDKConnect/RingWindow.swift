@@ -8,7 +8,7 @@ struct RingingView: View {
   var body: some View {
     VStack(spacing: 14) {
       Image(systemName: "bell.and.waves.left.and.right.fill").font(.system(size: 34)).foregroundStyle(Color.link).accessibilityHidden(true)
-      Text("\(model.ringing ?? "Your phone") is looking for this Mac").font(.system(size: 15, weight: .semibold))
+      Text("\(model.ringing ?? "Your device") is looking for this Mac").font(.system(size: 15, weight: .semibold))
         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       Button("Stop ringing") { model.stopRinging() }.keyboardShortcut(.defaultAction).controlSize(.large)
     }

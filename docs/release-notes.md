@@ -1,14 +1,14 @@
 This is a test version. Please expect mistakes.
 
-**You need** a Mac with Apple silicon and macOS 15 or later, and KDE Connect on your phone.
+**You need** a Mac with Apple silicon and macOS 15 or later, and KDE Connect on your phone or another device.
 
 **What IDK Connect does**
-- battery level both ways, mobile signal, ping, and ringing the phone or the Mac
-- phone notifications on the Mac, with replies and buttons
+- battery level both ways, mobile signal, ping, and ringing the device or the Mac
+- the device's notifications on the Mac, with replies and buttons
 - clipboard, and sending files both ways
-- media control both ways, the volume of each of the Mac's sound outputs, and muting the Mac during calls
-- controlling the Mac from the phone, and the phone from the Mac
-- running shortcuts, commands and a few actions on the Mac from the phone
+- media control both ways, with what is playing, the volume of each of the Mac's sound outputs, and muting the Mac or pausing its media during calls
+- controlling the Mac from the device, and an Android device from the Mac
+- running shortcuts, commands and a few actions on the Mac from the device
 - a presentation remote, with a pointer you move by tilting the phone
 
 **To install**
@@ -17,7 +17,7 @@ This is a test version. Please expect mistakes.
 3. Open System Settings > Privacy & Security, scroll down and click Open Anyway.
 
 **Known limits**
-- So far only tested with one phone (Nothing Phone 2a) and on macOS 26. macOS 15 is untested.
-- It doesn't send the Mac's notifications to the phone, and has no text messages yet.
+- So far only tested with one phone (Nothing Phone 2a) and on macOS 26. KDE Connect's desktop app should work too, but is untested, and so is macOS 15.
+- It doesn't send the Mac's notifications to the device, and has no text messages yet.
 
 If it doesn't connect, open Settings > Copy connection log and add the log to an issue. It contains no messages, but check it before posting: it can name your devices and their network addresses.

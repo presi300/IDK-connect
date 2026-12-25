@@ -8,7 +8,7 @@ struct AddDeviceView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      PanelTitle(title: "Add a device", subtitle: "Open KDE Connect on your phone, on the same Wi-Fi as this Mac.")
+      PanelTitle(title: "Add a device", subtitle: "Open KDE Connect on the other device, on the same Wi-Fi as this Mac.")
       if let problem = model.snapshot.problem {
         DiagnosisView(diagnosis: problem)
         Button("Try now") { model.tryNow() }.buttonStyle(PanelButtonStyle(isMain: problem != .localNetworkDenied))
@@ -31,7 +31,7 @@ struct AddDeviceView: View {
   private func row(_ device: DeviceSnapshot) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 10) {
-        Image(systemName: symbol(for: device.type)).font(.title3).frame(width: 22).accessibilityHidden(true)
+        Image(systemName: device.type.symbol).font(.title3).frame(width: 22).accessibilityHidden(true)
         Text(device.name).fontWeight(.medium).lineLimit(2)
         Spacer(minLength: 8)
         Button("Pair") { model.requestPairing(device) }
@@ -39,19 +39,21 @@ struct AddDeviceView: View {
           .accessibilityLabel("Pair with \(device.name)")
       }
       if device.likelyReinstallOf != nil {
-        Text("Did you reinstall KDE Connect on this phone? Pair it again.").foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
+        Text("Did you reinstall KDE Connect on this device? Pair it again.").foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
       }
       if let failure = device.pairingFailure.flatMap(pairingFailureText) { WarningText(text: failure) }
     }
   }
+}
 
-  private func symbol(for type: DeviceType) -> String {
-    switch type {
+extension DeviceType {
+  var symbol: String {
+    switch self {
     case .phone: "iphone"
     case .tablet: "ipad"
     case .laptop: "laptopcomputer"
     case .tv: "tv"
-    default: "desktopcomputer"
+    case .desktop, .unknown: "desktopcomputer"
     }
   }
 }
