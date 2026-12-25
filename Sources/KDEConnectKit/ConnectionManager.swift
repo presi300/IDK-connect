@@ -30,10 +30,12 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
   /// The missing paired device this one probably used to be, before its app was reinstalled.
   public var likelyReinstallOf: String?
   public var settings: DeviceSettings
+  /// What is playing on it, or was last.
+  public var media: PhonePlayer?
 
   public init(id: String, name: String, type: DeviceType, connection: ConnectionState, pairing: PairingState,
               pairingFailure: PairingFailure? = nil, battery: BatteryLevel? = nil, lastSeen: Date? = nil, likelyReinstallOf: String? = nil,
-              settings: DeviceSettings = .init()) {
+              settings: DeviceSettings = .init(), media: PhonePlayer? = nil) {
     self.id = id
     self.name = name
     self.type = type
@@ -44,6 +46,7 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
     self.lastSeen = lastSeen
     self.likelyReinstallOf = likelyReinstallOf
     self.settings = settings
+    self.media = media
   }
 }
 
@@ -86,6 +89,7 @@ public actor ConnectionManager {
     var formerSettings: DeviceSettings?
     var features: Features?
     var battery: BatteryLevel?
+    var media: PhonePlayer?
     var identityMismatch = false
     var toldItIsUnpaired = false
     /// Pairing requests with an impossible time on this connection.
@@ -212,7 +216,7 @@ public actor ConnectionManager {
     DeviceSnapshot(
       id: device.id, name: device.name, type: device.type, connection: connectionState(device), pairing: device.pairing.state,
       pairingFailure: device.pairingFailure, battery: device.battery, lastSeen: trusted[device.id]?.lastSeen,
-      likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init())
+      likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init(), media: device.media)
   }
 
   private func connectionState(_ device: Device) -> ConnectionState {
@@ -674,6 +678,7 @@ public actor ConnectionManager {
     device.isUnconfirmed = false
     device.features = nil
     device.battery = nil
+    device.media = nil
     devices[id] = device
     attempts = 0
     return ending
@@ -737,6 +742,12 @@ public actor ConnectionManager {
     publish()
   }
 
+  public func updateMedia(_ media: PhonePlayer?, for id: String) {
+    guard devices[id]?.liveLink != nil else { return }
+    devices[id]?.media = media
+    publish()
+  }
+
   // MARK: Pairing
 
   public func requestPairing(_ id: String) async {
@@ -790,6 +801,7 @@ public actor ConnectionManager {
     if effect.didUnpair {
       device.features = nil
       device.battery = nil
+      device.media = nil
       if case .requestedByPeer = device.pairing.state { device.formerSettings = trusted[id]?.settings }
       trusted[id] = nil
     }

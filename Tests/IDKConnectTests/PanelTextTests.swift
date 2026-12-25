@@ -59,4 +59,11 @@ struct PanelTextTests {
     #expect(nextAttemptText(secondsLeft: 0.4) == "Trying again in 1 second")
     #expect(nextAttemptText(secondsLeft: 11.2) == "Trying again in 12 seconds")
   }
+
+  @Test func times() {
+    #expect(timeText(.seconds(72)) == "1:12")
+    #expect(timeText(.seconds(3725)) == "1:02:05")
+    #expect(timeText(.milliseconds(9_900)) == "0:09")
+    #expect(timeText(.seconds(-3)) == "0:00")
+  }
 }

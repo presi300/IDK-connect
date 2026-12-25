@@ -22,7 +22,9 @@ struct DeviceView: View {
       if model.offer?.id == device.id { OfferView(model: model) }
       if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
       switch device.connection {
-      case .connected: actions
+      case .connected:
+        actions
+        if let player = device.media { NowPlayingView(player: player) { model.control($0, player.name, on: device) } }
       case .connecting: tryAgain
       case .disconnected(let diagnosis):
         DiagnosisView(diagnosis: diagnosis)

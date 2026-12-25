@@ -63,6 +63,19 @@ func nextAttemptText(secondsLeft: TimeInterval?) -> String {
   return "Trying again in \(seconds) second\(seconds == 1 ? "" : "s")"
 }
 
+/// Minutes and seconds, and hours when there are any.
+func timeText(_ time: Duration) -> String {
+  // Whole seconds: dividing durations may give 3724.999….
+  let seconds = Int(max(.zero, time).components.seconds)
+  let end = String(format: "%02d", seconds % 60)
+  return seconds < 3600 ? "\(seconds / 60):\(end)" : "\(seconds / 3600):\(String(format: "%02d", seconds / 60 % 60)):\(end)"
+}
+
+/// The artist and the player, leaving out what is missing or already the title.
+func nowPlayingSubtitle(_ player: PhonePlayer) -> String {
+  [player.artist, player.name == player.title ? "" : player.name].filter { !$0.isEmpty }.joined(separator: ", ")
+}
+
 /// nil means there is nothing worth saying.
 func pairingFailureText(_ failure: PairingFailure) -> String? {
   switch failure {

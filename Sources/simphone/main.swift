@@ -3,7 +3,7 @@ import KDEConnectKit
 import SimulatedPhone
 
 // A pretend phone for trying the app by hand:
-//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>]
+//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--media]
 
 func option(_ name: String) -> String? {
   guard let index = CommandLine.arguments.firstIndex(of: name), index + 1 < CommandLine.arguments.count else { return nil }
@@ -55,6 +55,34 @@ if let percent = option("--battery").flatMap(Int64.init) {
   try await phone.send(Packet(type: "kdeconnect.battery", body: [
     "currentCharge": .int(percent), "isCharging": .bool(false), "thresholdEvent": .int(0)]))
   print("sent battery \(percent)%")
+}
+if CommandLine.arguments.contains("--media") {
+  var isPlaying = true, position = 72_000.0, since = Date(), volume: Int64 = 40, track = 1
+  let length = 225_000.0
+  func now() -> Double { min(length, isPlaying ? position + Date().timeIntervalSince(since) * 1000 : position) }
+  func setPosition(_ new: Double) { position = min(max(new, 0), length); since = Date() }
+  func sendState() async throws {
+    try await phone.send(Packet(type: "kdeconnect.mpris", body: [
+      "player": .string("Test Player"), "title": .string("Song \(track)"), "artist": .string("The Testers"), "album": .string("Fixtures"),
+      "isPlaying": .bool(isPlaying), "pos": .int(Int64(now())), "length": .int(Int64(length)), "volume": .int(volume), "canPlay": .bool(true),
+      "canPause": .bool(true), "canGoNext": .bool(true), "canGoPrevious": .bool(true), "canSeek": .bool(true)]))
+  }
+  let list = Packet(type: "kdeconnect.mpris", body: ["playerList": .array([.string("Test Player")])])
+  try await phone.send(list)
+  while true {
+    let request = try await phone.received("kdeconnect.mpris.request", within: .seconds(86_400))
+    print("media request: \(request.body.keys.sorted().joined(separator: ", ")) \(request.string("action") ?? "")")
+    if request.bool("requestPlayerList") == true { try await phone.send(list); continue }
+    switch request.string("action") {
+    case "PlayPause": setPosition(now()); isPlaying.toggle()
+    case "Next": track += 1; setPosition(0)
+    case "Previous": track = max(1, track - 1); setPosition(0)
+    default: break
+    }
+    if let new = request.double("SetPosition") { setPosition(new) }
+    if let new = request.int("setVolume") { volume = new }
+    try await sendState()
+  }
 }
 print("running, Control-C to stop")
 while true { try await Task.sleep(for: .seconds(3600)) }

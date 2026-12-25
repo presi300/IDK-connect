@@ -1,3 +1,4 @@
+import Foundation
 import KDEConnectKit
 import Synchronization
 
@@ -31,6 +32,7 @@ final class Features: Sendable {
         deviceName: name, alert: alert, alertEnabled: { [trust] in await trust.device(id: id)?.settings.lowBatteryAlert ?? true },
         notifier: notifier, onChange: { [weak self] level in await self?.manager.withLock { $0 }?.updateBattery(level, for: id) }),
       PingHandler(deviceName: name, notifier: notifier),
+      PhoneMediaHandler(now: { Date() }, onChange: { [weak self] player in await self?.manager.withLock { $0 }?.updateMedia(player, for: id) }),
     ]
     if context.settings.remoteInput, permission.isGranted { features.append(RemoteInputHandler(sink: input, clock: ContinuousClock(), log: log)) }
     return features

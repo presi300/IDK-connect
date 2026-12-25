@@ -30,6 +30,22 @@ struct PanelPictures {
     return model
   }
 
+  private func playing(_ change: (inout PhonePlayer) -> Void) -> DeviceSnapshot {
+    var player = PhonePlayer(name: "Spotify")
+    player.title = "Northern Lights"
+    player.artist = "The Testers"
+    player.isPlaying = true
+    player.canSeek = true
+    player.position = .seconds(72)
+    player.positionDate = .now
+    player.length = .seconds(225)
+    player.volume = 40
+    change(&player)
+    var device = phone(battery: 82)
+    device.media = player
+    return device
+  }
+
   @Test func draw() async throws {
     let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -57,6 +73,10 @@ struct PanelPictures {
       ("long-names", try model([phone(name: long, battery: 82), phone(id: "b", name: long)])),
       ("offer", try model([phone(battery: 82) { _ in }])),
       ("not-allowed", try model([phone(battery: 82) { $0.remoteInput = true; $0.hasSeenRemoteOffer = true }])),
+      ("playing", try model([playing { _ in }])),
+      ("paused", try model([playing { $0.isPlaying = false; $0.volume = nil }])),
+      ("no-seeking", try model([playing { $0.canSeek = false; $0.canGoPrevious = false }])),
+      ("long-title", try model([playing { $0.title = long + long; $0.artist = long; $0.length = .seconds(7300); $0.position = .seconds(3725) }])),
       ("welcome", try model([], welcomed: false)),
     ]
     let controlled = try model([phone { $0.remoteInput = true }])

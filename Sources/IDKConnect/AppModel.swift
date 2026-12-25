@@ -45,6 +45,7 @@ import Observation
   @ObservationIgnored var onWelcomeFinished: () -> Void = {}
   @ObservationIgnored var openSettings: () -> Void = {}
   @ObservationIgnored let log: ConnectionLog
+  @ObservationIgnored private var lastCommand: Task<Void, Never>?
   @ObservationIgnored private let permission: any InputPermission
   @ObservationIgnored private let identityStore: IdentityStore?
   @ObservationIgnored private var search: (isOn: Bool, task: Task<Void, Never>?) = (false, nil)
@@ -201,6 +202,14 @@ import Observation
     guard permission.isGranted != isInputAllowed else { return }
     isInputAllowed.toggle()
     await manager.refreshFeatures()
+  }
+
+  /// Commands go out in the order they were given, or the last position of a slider might not win.
+  func control(_ command: MediaCommand, _ player: String, on device: DeviceSnapshot) {
+    lastCommand = Task { [lastCommand, manager] in
+      await lastCommand?.value
+      try? await manager.send(command.packet(for: player), to: device.id)
+    }
   }
 
   func ping(_ device: DeviceSnapshot) {
