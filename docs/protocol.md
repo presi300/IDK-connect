@@ -1,0 +1,309 @@
+# How KDE Connect works
+
+A description of the KDE Connect protocol, version 8, and of how the Android app behaves on the other end. It was written while building IDK Connect, because the message formats are partly documented elsewhere but the behavior mostly isn't: what the phone ignores, how long it waits, and what it does while locked.
+
+This is not an official specification. KDE's apps are the authority, and they change.
+
+## How each fact is known
+
+| Mark | Meaning |
+|---|---|
+| **[phone]** | Worked or was measured with a real phone: a Nothing Phone 2a with the Android app, on 2026-12-25 |
+| **[source]** | Read in KDE's source code (`master`, late December 2026) and described in our own words, but not confirmed on the phone |
+| **[docs]** | From [Valent's protocol reference](https://valent.andyholmes.ca/documentation/protocol.html), not confirmed otherwise |
+| **[choice]** | What IDK Connect does. The protocol doesn't require it |
+
+A section's mark applies to all of it unless a line has its own. One phone and one network were tested, so **[phone]** doesn't mean every phone.
+
+No KDE code is copied here. KDE's apps are under the GPL, so describe behavior and don't paste code when adding to this file.
+
+## At a glance
+
+1. Both devices announce themselves on UDP port 1716 and with Bonjour.
+2. One opens a TCP connection to the other and says in plain text who it is.
+3. Both switch to TLS. **The side that opened the connection is the TLS server**, the opposite of what you would expect.
+4. Both send their full identity, with the features they support.
+5. Unpaired devices can only ask to pair. Paired ones exchange packets, each one line of JSON.
+6. Files and icons travel over separate TLS connections.
+
+## Packets
+
+One JSON object per line, ending in `\n`. **[phone]**
+
+```json
+{"id": 1798200000000, "type": "kdeconnect.ping", "body": {}}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Milliseconds since 1970. May be a number or a string. Not used for anything |
+| `type` | `kdeconnect.<feature>` or `kdeconnect.<feature>.<action>` |
+| `body` | An object, possibly empty |
+| `payloadSize` | Bytes in the payload, if there is one. -1 if unknown |
+| `payloadTransferInfo` | `{"port": 1739}`: where to fetch the payload |
+
+- Packets get no answer or confirmation. If something needs to be known, it has to be inferred. **[docs]**
+- Ignore unknown fields and types.
+- **Don't rely on JSON types.** Android sends `isCancel` as a boolean for notifications but as the text `"true"` for calls **[source]**. Times arrive as text in some packets and as numbers in others.
+- Limits: 8 KB for identities, 64 KB from unpaired devices, 32 MB from paired ones. **[choice]**
+
+## Identity
+
+| Item | Rule |
+|---|---|
+| Device ID | 32 to 38 characters from `a-z A-Z 0-9 _ -`. For example a UUID with `_` instead of `-`. Never changes |
+| Name | At most 32 characters, without `"',;:.!?()[]<>` |
+| Type | `phone`, `tablet`, `desktop`, `laptop` or `tv` |
+| Certificate | Self-signed. The common name must be the device ID. IDK Connect uses `O=KDE, OU=KDE Connect` and an EC P-384 key, which the phone accepts |
+
+**[phone]** for the Mac's side.
+
+The packet `kdeconnect.identity` appears in three forms:
+
+| Where | Fields besides `deviceId`, `deviceName`, `protocolVersion` |
+|---|---|
+| UDP announcement | `tcpPort` |
+| Plain text, first line of a TCP connection | `targetDeviceId`, `targetProtocolVersion` |
+| Inside TLS, from both sides | `deviceType`, `incomingCapabilities`, `outgoingCapabilities` |
+
+**Capabilities** are lists of packet types: `incoming` is what a device accepts, `outgoing` is what it may send. They are only exchanged while connecting, so changing them means reconnecting (0.08 s in our log) **[phone]**. The phone ignores types it wasn't told about **[source]**, so leave out whatever is switched off.
+
+## Discovery
+
+- **UDP:** send the announcement to 255.255.255.255, port 1716, from every IPv4 interface, and directly to known addresses. **[phone]**
+- **Bonjour:** `_kdeconnect._udp`. The instance name is the device ID, the port is the TCP port, and TXT has `id`, `name` and `protocol`. **[source]** Whether the phone finds a Mac by Bonjour alone hasn't been tested.
+- **TCP:** listen on the first free port from 1716 to 1764. Refuse announcements with ports outside that range. **[source]**
+- A device that receives an announcement opens a TCP connection to the sender. **[phone]**
+- Android ignores a second announcement or connection from the same device within about one second. Don't count that as a failure. **[source]**
+
+### A locked phone doesn't hear broadcasts
+
+This may be a common reason for "it only sometimes connects". The connection was dropped, then restored in one way at a time, twice each. **[phone]**
+
+| Method | Phone in use | Phone locked, on battery, for 2 minutes or more |
+|---|---|---|
+| UDP broadcast | 0.5 s, 1.5 s | **never connected, never connected** |
+| UDP sent directly to the phone's address | 0.5 s, 1.8 s | 0.8 s, 0.8 s |
+| TCP opened directly to the phone's address | 0.5 s, 0.5 s | 0.8 s, 0.8 s |
+
+So remember the phone's last address and contact it directly. IDK Connect sends UDP directly, then opens TCP 1.5 s later if that wasn't enough. **[choice]** A phone that got a new address while asleep may stay unreachable until it wakes.
+
+## Opening a connection
+
+If A found B:
+
+1. A opens TCP to B's address and port.
+2. A sends its plain text identity, with B's ID and version as the target.
+3. TLS starts. **A is the TLS server and B is the TLS client.** Both present certificates.
+4. Both send their full identity over TLS.
+5. Both check that the ID and version are the same as in plain text, and that the certificate's common name is the device ID.
+
+Tested in both directions. **[phone]**
+
+- **Read the plain text line carefully.** Bytes after `\n` already belong to TLS and must not be lost.
+- **Paired device:** the certificate must be exactly the saved one. Nothing else proves who it is, since IDs and names are public.
+- **Unpaired device:** accept any self-signed certificate, but only pairing packets.
+- Refuse a paired device whose protocol version went down. **[source]**
+- KDE allows 1 second for each step **[source]**. IDK Connect allows 5 because a phone that is waking up can be slow. **[choice]**
+
+### Two connections at once
+
+Both sides may connect at the same moment, and each may keep a different one, leaving none. If a new connection shows the same certificate, use it, but keep the old one for 3 seconds and return to it if the phone closes the new one. **[choice]**
+
+### Noticing that a connection is dead
+
+A phone that leaves the Wi-Fi closes nothing, and there is no silent ping: `kdeconnect.ping` shows a notification. Use TCP keepalive. IDK Connect probes after 10 s without traffic, then every 5 s, and gives up after 3 failures. **[choice]**
+
+## Pairing
+
+Packet `kdeconnect.pair`. **[phone]** except where marked.
+
+| Meaning | Body |
+|---|---|
+| Ask | `pair: true`, `timestamp` in **seconds** |
+| Accept | `pair: true`, no timestamp |
+| Refuse, cancel or unpair | `pair: false` |
+
+- **The code** on both screens: take both public keys as DER SubjectPublicKeyInfo and put the greater one (compared byte by byte) first. Hash both with SHA-256, followed by the timestamp as decimal text. The first 8 hex digits in capitals are the code. The phone showed the same code as the Mac. [Fixtures.swift](../Tests/KDEConnectKitTests/Fixtures.swift) has two certificates, a timestamp and the resulting code to test against.
+- A request lasts 30 seconds. Android gives up on one it received after 25. **[source]**
+- Refuse a request if the clocks differ by more than 30 minutes. **[source]**
+- **A request from a device that is already paired means it forgot you.** Treat it as unpaired and ask again. **[source]**
+- If both ask at the same moment, both have said yes. **[choice]**
+- Reinstalling the Android app, or clearing its data, creates a new ID. The phone then looks like a different device. **[source]**
+
+## Payloads
+
+Files and icons use a separate connection.
+
+1. The sender listens on a free TCP port from 1739 to 1764 and puts it in `payloadTransferInfo.port`.
+2. The receiver connects. Here the **sender is the TLS server** and the receiver is the TLS client. Both check certificates as above.
+3. The sender sends the bytes and closes.
+
+**[phone]** for files both ways and for icons.
+
+- The phone reads until the connection closes, so the sender must close it. **[source]**
+- If the size is wrong, the phone deletes the file. **[source]** So if something fails, close early and the phone won't mistake it for a complete file.
+- The phone waits about 10 seconds for a payload to be fetched. **[source]** Fetch right away; don't queue.
+- **Always connect, even if you don't want the payload.** The phone waits for the connection and may hold back other packets. If you don't need it, close it right after the handshake. **[source]**
+- Everyone on the network can connect to the sender's port. Check the certificate, close connections that don't finish TLS, and don't let strangers use up all places. **[choice]**
+
+## Features
+
+"To phone" and "from phone" are seen from the computer.
+
+### Ping: `kdeconnect.ping`
+
+Both ways, with an optional `message`. Shows a notification. **[phone]**
+
+### Battery: `kdeconnect.battery`
+
+Both ways. The phone sends it on connecting and when something changes. **[phone]** for receiving.
+
+| Field | Meaning |
+|---|---|
+| `currentCharge` | 0 to 100, or -1 if unknown |
+| `isCharging` | boolean |
+| `thresholdEvent` | 1 when the battery has just become low, otherwise 0 |
+
+Android also accepts and stores a computer's battery. **[source]** Where it shows it hasn't been checked. `kdeconnect.battery.request` is outdated. **[docs]**
+
+### Notifications
+
+`kdeconnect.notification`, from the phone. **[phone]** except where marked.
+
+| Field | Meaning |
+|---|---|
+| `id` | Same ID again means an update. May start with `org.kde.kdeconnect_tp::`, which should be removed |
+| `appName`, `title`, `text`, `ticker` | `ticker` is a fallback if title and text are missing |
+| `time` | Milliseconds since 1970, as **text** **[docs]** |
+| `isClearable` | Whether it can be dismissed |
+| `silent` | `true` for those that were there before connecting. Don't show a banner |
+| `requestReplyId` | Present if it can be answered |
+| `actions` | Names of its other buttons **[source]** |
+| `payloadHash` | Names the icon, a PNG in the payload. Use it to avoid saving icons twice. **Check that it is hexadecimal before using it as a file name** |
+| `isCancel` | `true`: the notification is gone. Only `id` comes with it |
+
+| To phone | Body |
+|---|---|
+| `kdeconnect.notification.request` | `request: true` for the current list, or `cancel: <id>` to dismiss one |
+| `kdeconnect.notification.reply` | `requestReplyId`, `message` |
+| `kdeconnect.notification.action` | `key`: the notification's `id`, `action`: the button's name **[source]** |
+
+- The phone doesn't say when its list is complete. IDK Connect waits 5 seconds, then removes what it hasn't seen again. **[choice]**
+- `actions` leaves out the reply button, buttons without a name and, on Android 12 and later, buttons that open a screen. If two have the same name, only the first can be pressed. **[source]**
+- Pressing a button on a notification that is gone does nothing, and nothing says so. **[source]**
+- Ongoing notifications, foreground services, group summaries, media controls and KDE Connect's own aren't sent. **[source]**
+- KDE's own README describes dismissing differently from the code. The above works.
+
+### Clipboard
+
+| Packet | Body |
+|---|---|
+| `kdeconnect.clipboard` | `content`: something was just copied |
+| `kdeconnect.clipboard.connect` | `content`, `timestamp` in milliseconds: what was there when connecting |
+
+Both ways, text only. **[phone]**
+
+- Take the text from a `connect` packet only if it is newer than yours. A `timestamp` of 0 means unknown, and the phone ignores it. **[source]**
+- Android limits clipboard access in the background, so sending from the phone usually needs a tap there.
+- Don't send back what you have just received, or two devices can go back and forth forever.
+
+### Sharing: `kdeconnect.share.request`
+
+Both ways. A packet has one of the following. **[phone]** for files both ways and for links and text from the phone. Links and text to the phone are **[source]**.
+
+| Content | Fields |
+|---|---|
+| File | `filename`, a payload, optionally `lastModified` in milliseconds |
+| Link | `url` |
+| Text | `text`. The phone puts it on its clipboard |
+
+Several files are one packet each, one after another, every one with `numberOfFiles` and `totalPayloadSize`. 20 at once work from the phone. **[phone]**
+
+- When sending several, the phone waits only **1 second** after each file for the next one, then calls the batch failed. **[source]**
+- Without `numberOfFiles` the phone expects one file. **[source]**
+- `kdeconnect.share.request.update` changes `numberOfFiles` and `totalPayloadSize` while the phone is sending. **[source]**
+- An empty file has no payload. **[source]**
+- **The phone never confirms a file.** The most a sender can know is that the phone's system has received all bytes.
+- Treat `filename` as hostile: use only the last part, for both `/` and `\`, and remove control characters and characters that reverse text.
+
+### Phone as trackpad and keyboard
+
+`kdeconnect.mousepad.request`, from the phone. **[phone]** as a whole; not every action was reported on separately.
+
+| Action | Fields |
+|---|---|
+| Move | `dx`, `dy`. The phone has already applied acceleration |
+| Scroll | `scroll: true`, `dx`, `dy` |
+| Click | one of `singleclick`, `doubleclick`, `rightclick`, `middleclick`: `true` |
+| Drag | `singlehold: true`, movements, `singlerelease: true` |
+| Type | `key` (text) or `specialKey` (number), with `ctrl`, `alt`, `shift`, `super` |
+
+`specialKey`: 1 backspace, 2 tab, 4 left, 5 up, 6 right, 7 down, 8 page up, 9 page down, 10 home, 11 end, 12 return, 13 forward delete, 14 escape, 17 control, 18 alt, 19 shift, 20 super, 21 to 32 F1 to F12. **[source]**
+
+- Send `kdeconnect.mousepad.keyboardstate` with `state: true` on connecting, to say that typing is accepted.
+- Release a held button if the phone disconnects. Its `singlerelease` may never arrive.
+- **Movement can be choppy because the phone's Wi-Fi rests between packets.** Answering movements, at most every 15 ms, with any small packet seems to prevent it. Without answers, 7 of 16 swipes had gaps over 16 ms (90th percentile); with them, 0 of 15. IDK Connect repeats `keyboardstate`. **[phone]**, though it was a small test and the person testing knew which was which.
+
+### Media
+
+`kdeconnect.mpris` describes players and `kdeconnect.mpris.request` controls them. Both work in both directions. **[phone]**
+
+1. Ask: `requestPlayerList: true`.
+2. The answer has `playerList`, a list of names.
+3. For each: `player`, `requestNowPlaying: true`, `requestVolume: true`.
+4. The answer has `player` and any of the fields below. **Only some may be there; the others haven't changed.**
+
+| State | `title`, `artist`, `album`, `isPlaying`, `pos` and `length` in milliseconds, `volume` 0 to 100, `canPlay`, `canPause`, `canStop`, `canGoNext`, `canGoPrevious`, `canSeek` |
+|---|---|
+| Commands, with `player` | `action`: `PlayPause`, `Next`, `Previous`, …; `setVolume`; `SetPosition` in milliseconds |
+
+- Android ignores `Seek`. Use `SetPosition`. **[source]**
+- `pos` isn't sent every second. Count on by yourself while it plays.
+- A volume of -1 hides the volume control on the phone. **[source]**
+- **If you don't know whether something is playing,** as on macOS, say `isPlaying: false`, `canPlay: true`, `canPause: false`. The phone then always shows a play button and sends `PlayPause`, which works either way. **[phone]**
+- The phone needs access to notifications for its own media to be controlled.
+
+## Not built yet
+
+IDK Connect doesn't use these so far, so nothing here has been tried with a phone.
+
+### Find my phone: `kdeconnect.findmyphone.request`
+
+To the phone, with an empty body. **[source]** except where marked.
+
+- It rings as an alarm at full volume, so silent mode doesn't stop it, and it can flash the light if that is switched on there.
+- **It can't be stopped from the computer.** Valent's reference says that a second request cancels the first **[docs]**, but the Android code just keeps ringing.
+- There is no time limit. It rings until someone stops it on the phone.
+- With the screen off, the phone rings only once its full-screen notification opens. It needs permission to show notifications.
+
+### Calls: `kdeconnect.telephony`
+
+From the phone. **[source]**
+
+| Field | Meaning |
+|---|---|
+| `event` | `ringing`, `talking` or `missedCall` |
+| `phoneNumber`, `contactName` | Missing if unknown |
+| `phoneThumbnail` | The contact's picture, base64 |
+| `isCancel` | The text `"true"`, **not a boolean**: what this event described is over |
+
+| Call | Packets, in order |
+|---|---|
+| Answered | `ringing`, `talking`, `talking` with `isCancel` |
+| Missed | `ringing`, `ringing` with `isCancel`, `missedCall` |
+| Declined | The same as missed. It can't be told apart |
+| Outgoing | `talking`, `talking` with `isCancel`, but maybe nothing at all: it depends on whether Android gives the number |
+
+- The phone needs access to phone state and the call log, or it sends nothing. Without access to contacts, `contactName` holds the number.
+- Numbers on the phone's block list in KDE Connect are never sent.
+- `kdeconnect.telephony.request_mute`, to the phone, silences the ringer. It comes back by itself after the call.
+- A call can't be answered or ended from the computer.
+
+### Others
+
+There are more, such as SMS, contacts, browsing the phone's files, running commands and presenter mode. See Valent's reference.
+
+## Adding to this file
+
+Mark every fact. When something is tried with a phone, change its mark and note anything that differed. When the phone and this file disagree, the phone is right.
