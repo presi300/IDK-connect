@@ -13,7 +13,7 @@ struct TLSSetup: Sendable {
   let mismatch: @Sendable () -> Void
 
   /// Must run on the channel's event loop.
-  func add(to channel: any Channel, role: Role, before handler: any ChannelHandler) throws {
+  func add(to channel: any Channel, role: Role, before handler: (any ChannelHandler)? = nil) throws {
     let certificate = try NIOSSLCertificate(bytes: identity.certificateDER, format: .der)
     let key = try NIOSSLPrivateKey(bytes: Array(identity.privateKeyPEM.utf8), format: .pem)
     var configuration: TLSConfiguration
@@ -42,11 +42,9 @@ struct TLSSetup: Sendable {
       answer.succeed(.certificateVerified)
     }
     switch role {
-    case .server:
-      try channel.pipeline.syncOperations.addHandlers(NIOSSLServerHandler(context: context, customVerificationCallback: verify), handler)
-    case .client:
-      try channel.pipeline.syncOperations.addHandlers(
-        NIOSSLClientHandler(context: context, serverHostname: nil, customVerificationCallback: verify), handler)
+    case .server: try channel.pipeline.syncOperations.addHandler(NIOSSLServerHandler(context: context, customVerificationCallback: verify))
+    case .client: try channel.pipeline.syncOperations.addHandler(NIOSSLClientHandler(context: context, serverHostname: nil, customVerificationCallback: verify))
     }
+    if let handler { try channel.pipeline.syncOperations.addHandler(handler) }
   }
 }

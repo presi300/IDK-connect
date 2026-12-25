@@ -12,7 +12,9 @@ final class FakeSink: InputSink {
     set { state.withLock { $0.allowed = newValue } }
   }
   var events: [InputEvent] { state.withLock { $0.events } }
-  func surface() -> InputSurface { InputSurface(pointer: .zero, displays: [CGRect(x: 0, y: 0, width: 5000, height: 1000)]) }
+  /// The pointer is where it was moved to last, as on a real Mac.
+  private var pointer: CGPoint { events.lazy.compactMap { if case .move(let point, _) = $0 { point } else { nil } }.last ?? .zero }
+  func surface() -> InputSurface { InputSurface(pointer: pointer, displays: [CGRect(x: 0, y: 0, width: 5000, height: 1000)]) }
   var discards: Int { state.withLock { $0.discards } }
   func discardTyping() { state.withLock { $0.discards += 1 } }
   func post(_ events: [InputEvent]) { state.withLock { $0.events += events } }

@@ -130,12 +130,12 @@ public actor SimulatedPhone {
   }
 
   /// Offers `payload` next to the packet, on a port of its own.
-  public func send(_ packet: Packet, payload: [UInt8], fault: PayloadFault? = nil) async throws {
+  public func send(_ packet: Packet, payload: [UInt8], fault: PayloadFault? = nil, pace: Duration? = nil) async throws {
     let sender = identity
     let identity = fault == .otherCertificate ? try DeviceIdentity.generate(name: "Other", type: .phone, now: .now) : sender
     let counts = payloadCounts
     let content = switch fault {
-    case .cutShort: Array(payload.prefix(payload.count / 2))
+    case .cutShort, .breakOff: Array(payload.prefix(payload.count / 2))
     case .tooLong: payload + [UInt8](repeating: 7, count: 1000)
     default: payload
     }
@@ -144,7 +144,7 @@ public actor SimulatedPhone {
         counts.values.withLock { $0.opened += 1 }
         channel.closeFuture.whenComplete { _ in counts.values.withLock { $0.ended += 1 } }
         return channel.eventLoop.makeCompletedFuture {
-          try addPayloadServer(to: channel, identity: identity, content: fault == .stall ? nil : content)
+          try addPayloadServer(to: channel, identity: identity, content: fault == .stall ? nil : content, pace: pace, breakOff: fault == .breakOff, counts: counts)
         }
       }
       .bind(host: "127.0.0.1", port: 0).get()
@@ -155,7 +155,29 @@ public actor SimulatedPhone {
     try await send(packet)
   }
 
-  public nonisolated var payloadConnections: (opened: Int, ended: Int) { payloadCounts.values.withLock { $0 } }
+  public nonisolated var payloadConnections: (opened: Int, ended: Int) { payloadCounts.values.withLock { ($0.opened, $0.ended) } }
+  /// How many payload bytes this phone could hand over so far.
+  public nonisolated var payloadBytesSent: Int { payloadCounts.values.withLock { $0.sent } }
+
+  /// Gets what the Mac offers next to `packet`.
+  public func fetch(_ packet: Packet, fault: FetchFault? = nil) async throws -> [UInt8] {
+    guard fault != .never else { return [] }
+    let identity = fault == .otherCertificate ? try DeviceIdentity.generate(name: "Other", type: .phone, now: .now) : identity
+    let loop = MultiThreadedEventLoopGroup.singleton.next()
+    let result = loop.makePromise(of: [UInt8].self)
+    let stopAt = fault == .stopHalfway ? Int(packet.payloadSize ?? 0) / 2 : nil
+    do {
+      let channel = try await ClientBootstrap(group: loop)
+        .channelInitializer { channel in
+          channel.eventLoop.makeCompletedFuture {
+            try addPayloadClient(to: channel, identity: identity, collector: FetchCollector(stopAt: stopAt, stopsReading: fault == .stopReading, result: result))
+          }
+        }
+        .connect(host: "127.0.0.1", port: packet.payloadPort ?? 0).get()
+      openChannels.append(channel)
+    } catch { result.fail(error) }
+    return try await result.futureResult.get()
+  }
 
   /// The first unread packet of this type, waiting for it if necessary.
   public func received(_ type: String, within limit: Duration = .seconds(5)) async throws -> Packet {

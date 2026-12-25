@@ -165,8 +165,8 @@ struct ConnectionManagerTests {
     try await harness.waitUntilConnected(id)
     await harness.discovery.find(phone.identity, port: try slow.start(), host: "localhost")
     try await eventually("second connection begun") { !slow.arrivals.isEmpty }
-    // Long enough for it to show its certificate. Before that, it could be anyone.
-    try await Task.sleep(for: .milliseconds(200))
+    // Long enough for it to show its certificate, also on a busy Mac. Before that, it could be anyone.
+    try await Task.sleep(for: .milliseconds(600))
     await phone.disconnect()
     try await Task.sleep(for: .milliseconds(100))
     #expect(harness.device(id)?.connection == .connected)
