@@ -130,7 +130,7 @@ public actor SimulatedPhone {
   }
 
   /// Offers `payload` next to the packet, on a port of its own.
-  public func send(_ packet: Packet, payload: [UInt8], fault: PayloadFault? = nil, pace: Duration? = nil) async throws {
+  public func send(_ packet: Packet, payload: [UInt8], fault: PayloadFault? = nil, pace: Duration? = nil, keepsSize: Bool = false) async throws {
     let sender = identity
     let identity = fault == .otherCertificate ? try DeviceIdentity.generate(name: "Other", type: .phone, now: .now) : sender
     let counts = payloadCounts
@@ -150,7 +150,7 @@ public actor SimulatedPhone {
       .bind(host: "127.0.0.1", port: 0).get()
     openChannels.append(listener)
     var packet = packet
-    packet.payloadSize = Int64(payload.count)
+    if !keepsSize { packet.payloadSize = Int64(payload.count) }
     packet.payloadPort = listener.localAddress?.port
     try await send(packet)
   }

@@ -767,7 +767,7 @@ public actor ConnectionManager {
     await PayloadReceiver(identity: identity).decline(host: host, port: port, certificateDER: device.certificateDER)
   }
 
-  private func payloadSource(_ id: String) throws -> (TrustedDevice, host: String) {
+  fileprivate func payloadSource(_ id: String) throws -> (TrustedDevice, host: String) {
     guard let device = trusted[id], let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
     return (device, link.remoteAddress)
   }
@@ -800,6 +800,19 @@ public actor ConnectionManager {
     guard trusted[id] != nil, let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
     let packet = Packet(type: "kdeconnect.notification.reply", body: ["requestReplyId": .string(replyID), "message": .string(text)])
     try await link.sendConfirmed(packet, within: limit)
+  }
+
+  // MARK: Sharing
+
+  /// Opens `link` on the device.
+  public func sendLink(_ link: URL, to id: String) async throws { try await share(["url": .string(link.absoluteString)], with: id) }
+
+  /// Puts `text` on the device's clipboard.
+  public func sendText(_ text: String, to id: String) async throws { try await share(["text": .string(text)], with: id) }
+
+  private func share(_ body: [String: JSONValue], with id: String) async throws {
+    guard trusted[id] != nil, let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
+    try await link.sendConfirmed(Packet(type: "kdeconnect.share.request", body: body), within: .seconds(5))
   }
 
   // MARK: Pairing
@@ -1011,6 +1024,14 @@ public actor ConnectionManager {
   }
 
   public func removeAddress(_ address: String) { savedAddresses.remove(address) }
+}
+
+extension ConnectionManager: TransferConnection {
+  public func transferPeer(_ id: String) -> TransferPeer? {
+    (try? payloadSource(id)).map { TransferPeer(host: $1, certificateDER: $0.certificateDER) }
+  }
+  public func isPaired(_ id: String) -> Bool { trusted[id] != nil }
+  public func acceptsFiles(from id: String) -> Bool { trusted[id]?.settings.files ?? false }
 }
 
 /// Measures from now on.

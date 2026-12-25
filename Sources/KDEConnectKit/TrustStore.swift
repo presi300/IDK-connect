@@ -11,6 +11,8 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
   public var notifications = true
   /// Sends copied text to the device, and takes its text.
   public var clipboard = true
+  /// Takes files, links and text that the device shares.
+  public var files = true
 
   public init() {}
 
@@ -23,6 +25,7 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
     hasSeenRemoteOffer = try container.decodeIfPresent(Bool.self, forKey: .hasSeenRemoteOffer) ?? hasSeenRemoteOffer
     notifications = try container.decodeIfPresent(Bool.self, forKey: .notifications) ?? notifications
     clipboard = try container.decodeIfPresent(Bool.self, forKey: .clipboard) ?? clipboard
+    files = try container.decodeIfPresent(Bool.self, forKey: .files) ?? files
   }
 }
 
