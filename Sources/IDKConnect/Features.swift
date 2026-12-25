@@ -26,7 +26,7 @@ final class Features: Sendable {
   private let slides: any SlidePointer
   private let volume: any VolumeControl & SoundOutputs
   private let keys: any MediaKeys
-  private let nowPlaying: any NowPlayingSource
+  private let players: any MacPlayers
   private let power: any PowerSource
   private let calls: any CallPresenter
   private let callObserver: CallWishes
@@ -35,11 +35,11 @@ final class Features: Sendable {
   private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
 
   init(trust: any TrustStore, notifier: any UserNotifier, presenter: any NotificationPresenter, icons: IconStore, clipboard: ClipboardMonitor, permission: any InputPermission,
-       input: any InputSink, slides: any SlidePointer, volume: any VolumeControl & SoundOutputs, keys: any MediaKeys, nowPlaying: any NowPlayingSource, power: any PowerSource,
+       input: any InputSink, slides: any SlidePointer, volume: any VolumeControl & SoundOutputs, keys: any MediaKeys, players: any MacPlayers, power: any PowerSource,
        calls: any CallPresenter, muter: (any CallObserver)? = nil, pauser: (any CallObserver)? = nil, log: ConnectionLog? = nil) {
     self.calls = calls
     callObserver = CallWishes(trust: trust, muter: muter, pauser: pauser)
-    self.nowPlaying = nowPlaying
+    self.players = players
     self.power = power
     self.log = log
     self.trust = trust
@@ -133,7 +133,7 @@ final class Features: Sendable {
     if context.settings.macMedia { features.append(SoundOutputHandler(outputs: volume, clock: ContinuousClock())) }
     if context.settings.macMedia, permission.isGranted {
       features.append(MacMediaHandler(
-        playerName: { [weak self] in await self?.manager.withLock { $0 }?.name ?? "Mac" }, volume: volume, keys: keys, nowPlaying: nowPlaying, clock: ContinuousClock()))
+        macName: { [weak self] in await self?.manager.withLock { $0 }?.name ?? "Mac" }, volume: volume, keys: keys, players: players, clock: ContinuousClock()))
     }
     return features
   }

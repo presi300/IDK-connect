@@ -72,14 +72,14 @@ enum IDKConnectApp {
     let inbox = FileInbox(incoming: directory.appending(path: "Incoming"), downloads: .downloadsDirectory)
     await inbox.removeLeftovers()
     let power = MacPower()
-    let callSound = MacCallSound(), nowPlaying = MacNowPlaying()
-    let pauser = CallPauser(source: nowPlaying, keys: MacMediaKeys(), isMicrophoneInUse: callSound.isMicrophoneInUse, clock: ContinuousClock())
+    let callSound = MacCallSound(), players = MacPlayerList()
+    let pauser = CallPauser(players: players, isMicrophoneInUse: callSound.isMicrophoneInUse, clock: ContinuousClock())
     self.pauser = pauser
     let muter = CallMuter(sound: callSound, clock: ContinuousClock()) { await shares.mutedForCall($0) }
     self.muter = muter
     await muter.recover()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
-                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), slides: MacSlidePointer(), volume: MacVolume(), keys: MacMediaKeys(), nowPlaying: nowPlaying, power: power, calls: notifier, muter: muter, pauser: pauser, log: log)
+                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), slides: MacSlidePointer(), volume: MacVolume(), keys: MacMediaKeys(), players: players, power: power, calls: notifier, muter: muter, pauser: pauser, log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)

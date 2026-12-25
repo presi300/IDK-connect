@@ -170,7 +170,7 @@ struct DeviceSettingsView: View {
         }
         Toggle(isOn: Binding(get: { device.settings.pauseDuringCalls }, set: { model.setPauseDuringCalls($0, for: device) })) {
           Text("Pause media during calls")
-          Text("Pauses what Control Center shows as playing, and plays it again after the call.")
+          Text("Pauses everything that plays, and plays it again after the call.")
         }
         Toggle(isOn: Binding(get: { device.settings.ringsMac }, set: { model.setRingsMac($0, for: device) })) {
           Text("Ring this Mac")

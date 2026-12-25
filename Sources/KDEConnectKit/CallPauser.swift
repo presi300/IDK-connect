@@ -1,19 +1,8 @@
 /// Pauses what plays on this Mac while a device is on a call. One for all devices, since it must outlive their connections.
 ///
-/// macOS has one key to play and to pause, so it presses that only when it knows what plays. It plays again only what it has
-/// paused itself, and only if nobody has changed anything since.
+/// It plays again only what it has paused itself, and only if nobody has changed anything since.
 public actor CallPauser: CallObserver {
-  private enum State: Equatable {
-    case looking
-    /// The key was pressed. Whether it helped isn't known yet.
-    case pressed(MacPlayer)
-    case paused(MacPlayer)
-    /// Up to the user from now on.
-    case done
-  }
-
-  private let source: any NowPlayingSource
-  private let keys: any MediaKeys
+  private let players: any MacPlayers
   private let isMicrophoneInUse: @Sendable () async -> Bool
   private let clock: any Clock<Duration>
   /// How long a call goes on without news from a device that is gone.
@@ -23,15 +12,20 @@ public actor CallPauser: CallObserver {
 
   private var calls: Set<String> = []
   private var lost: [String: Task<Void, Never>] = [:]
-  private var state = State.done
+  /// Only what plays when the call starts is paused. What starts later is the user's choice.
+  private var hasLooked = false
+  /// Those that were told to pause, by app. Whether they do isn't known yet.
+  private var told: Set<String> = []
+  /// Those that did, with what they were playing.
+  private var paused: [String: MacPlayer] = [:]
   private var following: Task<Void, Never>?
+  /// What comes late from an earlier round must not count.
+  private var round = 0
   private var giveUp: Task<Void, Never>?
   private var hasStopped = false
 
-  public init(source: any NowPlayingSource, keys: any MediaKeys, isMicrophoneInUse: @escaping @Sendable () async -> Bool, clock: any Clock<Duration>,
-              patience: Duration = .seconds(60)) {
-    self.source = source
-    self.keys = keys
+  public init(players: any MacPlayers, isMicrophoneInUse: @escaping @Sendable () async -> Bool, clock: any Clock<Duration>, patience: Duration = .seconds(60)) {
+    self.players = players
     self.isMicrophoneInUse = isMicrophoneInUse
     self.clock = clock
     self.patience = patience
@@ -46,25 +40,21 @@ public actor CallPauser: CallObserver {
     calls.insert(id)
     // The last call may just have ended, before it was known whether pausing worked.
     guard following == nil else { return }
-    state = .looking
-    following = Task { [weak self, source, isMicrophoneInUse] in
-      if await isMicrophoneInUse() {
-        await self?.finish()
-        return
-      }
-      for await player in source.updates() { await self?.saw(player) }
+    round += 1
+    following = Task { [weak self, players, isMicrophoneInUse, round] in
+      if await isMicrophoneInUse() { return }
+      for await all in players.updates() { await self?.saw(all, in: round) }
     }
-    giveUpLater()
+    giveUp = Task { [weak self, clock, round] in
+      guard (try? await clock.sleep(for: Self.wait)) != nil else { return }
+      await self?.stopWaiting(in: round)
+    }
   }
 
   public func callEnded(on id: String) async {
     lost.removeValue(forKey: id)?.cancel()
     guard calls.remove(id) != nil, calls.isEmpty else { return }
-    switch state {
-    case .paused: await resume()
-    case .pressed: break
-    case .looking, .done: end()
-    }
+    await playAgain()
   }
 
   public func phoneLost(_ id: String) {
@@ -86,58 +76,45 @@ public actor CallPauser: CallObserver {
 
   // MARK: Playing
 
-  private func saw(_ player: MacPlayer?) async {
-    guard following != nil else { return }
-    switch state {
-    case .looking:
-      guard let player, player.isPlaying else { return finish() }
-      state = .pressed(player)
-      giveUpLater()
-      await keys.press(.playPause)
-    case .pressed(let old):
-      guard let player, player.app == old.app else { return finish() }
-      guard !player.isPlaying else { return }
-      giveUp?.cancel()
-      state = .paused(player)
-      if calls.isEmpty { await resume() }
-    case .paused(let old):
-      guard let player, player.app == old.app, player.title == old.title, !player.isPlaying else { return finish() }
-    case .done: break
+  private func saw(_ all: [MacPlayer], in round: Int) async {
+    guard following != nil, round == self.round else { return }
+    let now = Dictionary(all.map { ($0.app, $0) }) { first, _ in first }
+    // Whoever changes something has decided for themselves.
+    paused = paused.filter { app, old in now[app].map { !$0.isPlaying && $0.title == old.title } ?? false }
+    for app in told {
+      if let player = now[app], player.isPlaying { continue }
+      told.remove(app)
+      if let player = now[app] { paused[app] = player }
     }
-  }
-
-  private func resume() async {
-    end()
-    await keys.press(.playPause)
-  }
-
-  /// If it doesn't pause in time, a pause that comes later is the user's.
-  private func giveUpLater() {
-    giveUp?.cancel()
-    giveUp = Task { [weak self, clock] in
-      guard (try? await clock.sleep(for: Self.wait)) != nil else { return }
-      await self?.finishIfWaiting()
+    if !hasLooked {
+      hasLooked = true
+      let playing = all.filter(\.isPlaying).map(\.app)
+      told = Set(playing)
+      for app in playing { await players.send(.pause, to: app) }
     }
+    if calls.isEmpty { await playAgain() }
   }
 
-  private func finishIfWaiting() {
-    if case .paused = state { return }
-    finish()
+  /// If an app doesn't pause in time, a pause that comes later is the user's.
+  private func stopWaiting(in round: Int) async {
+    guard following != nil, round == self.round else { return }
+    hasLooked = true
+    told = []
+    if calls.isEmpty { await playAgain() }
   }
 
-  /// Leaves everything as it is until the next call.
-  private func finish() {
-    state = .done
-    giveUp?.cancel()
-    if calls.isEmpty { return end() }
-    // It stays set, so that a second call during this one starts nothing.
-    following?.cancel()
+  private func playAgain() async {
+    let apps = paused.keys.sorted()
+    paused = [:]
+    let isWaiting = !told.isEmpty
+    for app in apps { await players.send(.play, to: app) }
+    // Another call may have started meanwhile. It goes on with what is there.
+    if !isWaiting, calls.isEmpty { end() }
   }
 
   private func end() {
-    state = .done
     giveUp?.cancel()
     following?.cancel()
-    following = nil
+    (giveUp, following, hasLooked, told, paused) = (nil, nil, false, [], [:])
   }
 }

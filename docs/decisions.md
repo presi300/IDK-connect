@@ -175,10 +175,13 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - V2 outputs that other apps add, such as Steam's, are listed too, because macOS offers them as well
 - V3 the phone's volume keys change the Mac's volume only on the page for media controls, because the Mac never says that something is playing. Saying so would be unreliable (see C7) and would take the keys away from the phone's own volume
 - M1 the owner tried a better way to know what plays, the one Control Center uses: all four pauses were noticed within a fraction of a second, browser videos included. So media can be paused during calls after all, with a switch that is off by default
-- M2 it relies on a private Apple framework, read through `osascript`. A new macOS may stop it; then the device sees no titles, and calls no longer pause anything
-- M3 only the app that Control Center shows is known. If two play at once, the other one goes on during a call
+- M2 it relies on a private Apple framework, reached through a library that runs inside `perl`. A new macOS may stop it; then the device sees only the Mac itself as a player, and calls no longer pause anything
+- M3 whether that library also loads from a freshly downloaded copy that Apple hasn't checked was tried only from a shell, with a file marked as downloaded
 - M4 titles go to devices for which media control is switched on, also those of private things, as far as the browser tells macOS. They are never logged
 - M5 no album covers yet
-- M6 if the app quits or crashes in the moment between pressing pause and the app pausing, it stays paused
+- M6 if IDK Connect quits in the moment between telling an app to pause and the app pausing, it stays paused. The same goes for a crash during a call
 - M7 V3 no longer holds while something plays: the phone's volume keys may then change the Mac's volume everywhere
+- M8 a browser counts as one player, whichever of its tabs plays
+- M9 the list needs the Accessibility permission although only the media keys do, since both belong to the same switch. Pausing during calls doesn't need it
 - W1 file and type names in the code still say "phone", for example `PhoneMediaHandler`. Only what the user sees was changed
+- W2 `stalledNetwork` failed once in 8 full test runs on 2026-12-26 ("the user hears of it") and never in 40 runs alone. Not explained

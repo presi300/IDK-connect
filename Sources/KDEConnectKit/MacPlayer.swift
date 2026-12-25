@@ -1,9 +1,11 @@
 import Foundation
 
-/// What plays on this Mac, or is paused there.
+/// An app that plays something on this Mac, or has paused it.
 public struct MacPlayer: Sendable, Equatable {
   /// The app's bundle identifier.
-  public var app: String
+  public let app: String
+  /// What the user calls the app.
+  public var name: String
   public var isPlaying: Bool
   public var title = "", artist = "", album = ""
   /// In seconds, 0 if it has none.
@@ -13,8 +15,9 @@ public struct MacPlayer: Sendable, Equatable {
   public var measured = Date(timeIntervalSince1970: 0)
   public var rate = 1.0
 
-  public init(app: String, isPlaying: Bool) {
+  public init(app: String, name: String, isPlaying: Bool) {
     self.app = app
+    self.name = name
     self.isPlaying = isPlaying
   }
 
@@ -31,7 +34,11 @@ public struct MacPlayer: Sendable, Equatable {
   }
 }
 
-public protocol NowPlayingSource: Sendable {
-  /// What it is now, and every change. nil if nothing is there or macOS doesn't say. A new stream for each call.
-  func updates() -> AsyncStream<MacPlayer?>
+public enum PlayerCommand: String, Sendable, CaseIterable { case play, pause, playPause, next, previous }
+
+public protocol MacPlayers: Sendable {
+  /// All players as they are now, and every change. Empty if there are none or macOS doesn't say. A new stream for each call.
+  func updates() -> AsyncStream<[MacPlayer]>
+  /// Works only while someone listens to `updates`.
+  func send(_ command: PlayerCommand, to app: String) async
 }

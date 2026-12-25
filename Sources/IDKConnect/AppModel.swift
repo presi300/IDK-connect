@@ -714,8 +714,10 @@ import Observation
   @ObservationIgnored var stopPausing: (String) async -> Void = { _ in }
 
   func setPauseDuringCalls(_ isOn: Bool, for device: DeviceSnapshot) {
-    change(device, isTurningOn: isOn) { $0.pauseDuringCalls = isOn }
-    if !isOn { Task { await stopPausing(device.id) } }
+    Task {
+      await manager.changeSettings(for: device.id) { $0.pauseDuringCalls = isOn }
+      if !isOn { await stopPausing(device.id) }
+    }
   }
 
   func setMuteDuringCalls(_ isOn: Bool, for device: DeviceSnapshot) {
@@ -967,7 +969,7 @@ extension PhoneNotification {
 
 extension DeviceSnapshot {
   /// Whether anything is switched on that needs the Accessibility permission.
-  var usesInput: Bool { settings.remoteInput || settings.macMedia || settings.pauseDuringCalls }
+  var usesInput: Bool { settings.remoteInput || settings.macMedia }
 
   var isPairing: Bool {
     switch pairing {

@@ -1,0 +1,8 @@
+#!/bin/bash
+# Builds the library that tells what plays on this Mac.
+#   scripts/build-media-helper <output>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# perl is one of Apple's own programs, and those run as arm64e.
+clang -fobjc-arc -Os -Wall -Werror -dynamiclib -mmacosx-version-min=15.0 -arch arm64 -arch arm64e -framework Foundation \
+  -install_name "@rpath/$(basename "$1")" Helper/MediaHelper.m -o "$1"

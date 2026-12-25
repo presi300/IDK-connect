@@ -9,6 +9,7 @@ if [[ "$dev" == */CommandLineTools ]]; then
   flags=(-Xswiftc -F -Xswiftc "$t/Frameworks" -Xlinker -F -Xlinker "$t/Frameworks"
          -Xlinker -rpath -Xlinker "$t/Frameworks" -Xlinker -rpath -Xlinker "$t/usr/lib")
 fi
+mkdir -p .build && scripts/build-media-helper .build/MediaHelper.dylib || exit 1
 out="$(mktemp)"; trap 'rm -f "$out"' EXIT
 swift test ${flags[@]+"${flags[@]}"} "$@" 2>&1 | tee "$out"; status=$?
 grep -qE 'Test run with [1-9][0-9]* test' "$out" || { echo "error: no tests ran" >&2; exit 1; }
