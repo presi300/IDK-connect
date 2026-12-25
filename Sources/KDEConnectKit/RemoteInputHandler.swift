@@ -1,0 +1,42 @@
+/// Carries out input on this Mac.
+public protocol InputSink: Sendable {
+  /// Whether macOS lets us.
+  var isAllowed: Bool { get }
+  func surface() -> InputSurface
+  /// Returns at once. Events are carried out in the order they were given.
+  func post(_ events: [InputEvent])
+}
+
+/// Lets the device move the pointer and type.
+public actor RemoteInputHandler: FeatureHandler {
+  public static let receives: Set<String> = ["kdeconnect.mousepad.request"]
+  public static let sends: Set<String> = ["kdeconnect.mousepad.keyboardstate"]
+
+  private let sink: any InputSink
+  private let uptime: @Sendable () -> Duration
+  private var translator = InputTranslator()
+
+  public init(sink: any InputSink, clock: any Clock<Duration>) {
+    self.sink = sink
+    uptime = stopwatch(clock)
+  }
+
+  /// Also called when a new connection replaces the old one. A release may have been lost with that one.
+  public func connected(send: @escaping @Sendable (Packet) async throws -> Void) async {
+    letGo()
+    try? await send(Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)]))
+  }
+
+  public func receive(_ packet: Packet) {
+    guard sink.isAllowed else { return }
+    let events = translator.translate(packet, on: sink.surface(), at: uptime())
+    if !events.isEmpty { sink.post(events) }
+  }
+
+  public func disconnected() { letGo() }
+
+  private func letGo() {
+    let events = translator.release(at: sink.surface().pointer)
+    if !events.isEmpty { sink.post(events) }
+  }
+}
