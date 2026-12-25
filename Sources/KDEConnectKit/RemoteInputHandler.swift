@@ -21,6 +21,7 @@ public actor RemoteInputHandler: FeatureHandler {
     "key", "specialKey", "ctrl", "alt", "shift", "super",
   ]
   private var translator = InputTranslator()
+  private var timing = InputTiming()
 
   public init(sink: any InputSink, clock: any Clock<Duration>, log: ConnectionLog? = nil) {
     self.log = log
@@ -36,8 +37,10 @@ public actor RemoteInputHandler: FeatureHandler {
 
   public func receive(_ packet: Packet) async {
     guard sink.isAllowed else { return }
-    let events = translator.translate(packet, on: sink.surface(), at: uptime())
+    let time = uptime()
+    let events = translator.translate(packet, on: sink.surface(), at: time)
     if !events.isEmpty { sink.post(events) }
+    if packet.body["dx"] != nil, let summary = timing.add(at: time) { await log?.add("remote input: \(summary)") }
     // Their names only, since the values may be what the user typed. A few are enough to investigate.
     let news = Set(packet.body.keys).subtracting(Self.knownFields).subtracting(unknownFields)
     guard !news.isEmpty, unknownFields.count < 20 else { return }
