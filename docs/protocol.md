@@ -8,7 +8,7 @@ This is not an official specification. KDE's apps are the authority, and they ch
 
 | Mark | Meaning |
 |---|---|
-| **[phone]** | Worked or was measured with a real phone: a Nothing Phone 2a with the Android app, on 2026-12-25 |
+| **[phone]** | Worked or was measured with a real phone: a Nothing Phone 2a with the Android app, on 2026-12-25 and 26 |
 | **[source]** | Read in KDE's source code (`master`, late December 2026) and described in our own words, but not confirmed on the phone |
 | **[docs]** | From [Valent's protocol reference](https://valent.andyholmes.ca/documentation/protocol.html), not confirmed otherwise |
 | **[choice]** | What IDK Connect does. The protocol doesn't require it |
@@ -165,7 +165,7 @@ Both ways. The phone sends it on connecting and when something changes. **[phone
 | `isCharging` | boolean |
 | `thresholdEvent` | 1 when the battery has just become low, otherwise 0 |
 
-Android also accepts and stores a computer's battery. **[source]** Where it shows it hasn't been checked. `kdeconnect.battery.request` is outdated. **[docs]**
+Android also accepts a computer's battery and shows it. **[phone]**, reported by the owner, who didn't say where in the app. `kdeconnect.battery.request` is outdated. **[docs]**
 
 ### Notifications
 
@@ -179,7 +179,7 @@ Android also accepts and stores a computer's battery. **[source]** Where it show
 | `isClearable` | Whether it can be dismissed |
 | `silent` | `true` for those that were there before connecting. Don't show a banner |
 | `requestReplyId` | Present if it can be answered |
-| `actions` | Names of its other buttons **[source]** |
+| `actions` | Names of its other buttons, as a list of texts |
 | `payloadHash` | Names the icon, a PNG in the payload. Use it to avoid saving icons twice. **Check that it is hexadecimal before using it as a file name** |
 | `isCancel` | `true`: the notification is gone. Only `id` comes with it |
 
@@ -187,7 +187,7 @@ Android also accepts and stores a computer's battery. **[source]** Where it show
 |---|---|
 | `kdeconnect.notification.request` | `request: true` for the current list, or `cancel: <id>` to dismiss one |
 | `kdeconnect.notification.reply` | `requestReplyId`, `message` |
-| `kdeconnect.notification.action` | `key`: the notification's `id`, `action`: the button's name **[source]** |
+| `kdeconnect.notification.action` | `key`: the notification's `id`, `action`: the button's name |
 
 - The phone doesn't say when its list is complete. IDK Connect waits 5 seconds, then removes what it hasn't seen again. **[choice]**
 - `actions` leaves out the reply button, buttons without a name and, on Android 12 and later, buttons that open a screen. If two have the same name, only the first can be pressed. **[source]**
@@ -266,20 +266,22 @@ Several files are one packet each, one after another, every one with `numberOfFi
 
 ## Not built yet
 
-IDK Connect doesn't use these so far, so nothing here has been tried with a phone.
+IDK Connect doesn't use these so far. They were tried with a small test on 2026-12-26.
 
 ### Find my phone: `kdeconnect.findmyphone.request`
 
-To the phone, with an empty body. **[source]** except where marked.
+To the phone, with an empty body. It rang when asked **[phone]**; the rest is **[source]** except where marked. Ringing while locked or silenced hasn't been tried yet.
 
-- It rings as an alarm at full volume, so silent mode doesn't stop it, and it can flash the light if that is switched on there.
+- The phone says it can also send this, so it could ring the computer. **[phone]**
+
+- It rings as an alarm at full volume, so silent mode shouldn't stop it, and it can flash the light if that is switched on there.
 - **It can't be stopped from the computer.** Valent's reference says that a second request cancels the first **[docs]**, but the Android code just keeps ringing.
 - There is no time limit. It rings until someone stops it on the phone.
 - With the screen off, the phone rings only once its full-screen notification opens. It needs permission to show notifications.
 
 ### Calls: `kdeconnect.telephony`
 
-From the phone. **[source]**
+From the phone. **[phone]** for a call that wasn't answered, **[source]** for the rest.
 
 | Field | Meaning |
 |---|---|
@@ -297,7 +299,7 @@ From the phone. **[source]**
 
 - The phone needs access to phone state and the call log, or it sends nothing. Without access to contacts, `contactName` holds the number.
 - Numbers on the phone's block list in KDE Connect are never sent.
-- `kdeconnect.telephony.request_mute`, to the phone, silences the ringer. It comes back by itself after the call.
+- `kdeconnect.telephony.request_mute`, to the phone, silences the ringer **[phone]**. It comes back by itself after the call. **[source]**
 - A call can't be answered or ended from the computer.
 
 ### Others

@@ -38,7 +38,7 @@ let package = Package(
     .executableTarget(name: "simphone", dependencies: ["KDEConnectKit", "SimulatedPhone"]),
     .testTarget(
       name: "KDEConnectKitTests",
-      dependencies: [.product(name: "NIOEmbedded", package: "swift-nio"), 
+      dependencies: [
         "KDEConnectKit", "SimulatedPhone",
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOEmbedded", package: "swift-nio"),
