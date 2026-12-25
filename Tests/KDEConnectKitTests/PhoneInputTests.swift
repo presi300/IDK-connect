@@ -24,6 +24,7 @@ struct PhoneInputTests {
   }
   private func moved(_ x: Int64, _ y: Int64) -> [String: JSONValue] { ["dx": .int(x), "dy": .int(y)] }
   private let tap: [String: JSONValue] = ["singleclick": .bool(true)]
+  private let hold: [String: JSONValue] = ["singlehold": .bool(true)], release: [String: JSONValue] = ["singlerelease": .bool(true)]
 
   @Test func keepsFractions() {
     var input = PhoneInput(speed: 1, scrollSpeed: 1)
@@ -36,10 +37,10 @@ struct PhoneInputTests {
   }
 
   @Test func appliesTheSpeed() {
-    var input = PhoneInput(speed: 1.5, scrollSpeed: 5)
+    var input = PhoneInput(speed: 1.5, scrollSpeed: 3)
     input.move(x: 2, y: -4)
-    input.scroll(y: 3)
-    #expect(drain(&input) == [moved(3, -6), ["scroll": .bool(true), "dx": .int(0), "dy": .int(15)]])
+    input.scroll(y: 20)
+    #expect(drain(&input) == [moved(3, -6), hold, moved(0, 60)])
   }
 
   @Test func survivesImpossibleMovements() {
@@ -49,7 +50,6 @@ struct PhoneInputTests {
 
   @Test func joinsMovements() {
     #expect(packets { for _ in 0..<3 { $0.move(x: 2, y: 1) } } == [moved(6, 3)])
-    #expect(packets { $0.scroll(y: 4); $0.scroll(y: 5) } == [["scroll": .bool(true), "dx": .int(0), "dy": .int(9)]])
   }
 
   @Test func keepsOrder() { #expect(packets { $0.move(x: 1, y: 0); $0.tap(); $0.move(x: 2, y: 0) } == [moved(1, 0), tap, moved(2, 0)]) }
@@ -65,9 +65,47 @@ struct PhoneInputTests {
   }
 
   @Test func holdAndRelease() {
-    let hold: [String: JSONValue] = ["singlehold": .bool(true)], release: [String: JSONValue] = ["singlerelease": .bool(true)]
     #expect(packets { $0.hold(); $0.hold(); $0.move(x: 3, y: 0); $0.release(); $0.release() } == [hold, moved(3, 0), release])
     #expect(packets { $0.release() }.isEmpty)
+  }
+
+  /// Told to scroll, the phone picks something on the screen by itself. A swipe scrolls what is at the pointer.
+  @Test func scrollingIsASwipe() {
+    #expect(packets { $0.scroll(y: -50); $0.scroll(y: -30); $0.endScroll(); $0.endScroll() } == [hold, moved(0, -80), release, moved(0, 80)])
+  }
+
+  /// The phone would take a short swipe for a tap.
+  @Test func slightScrollingNeverTaps() {
+    #expect(packets { $0.scroll(y: 20); $0.scroll(y: -25); $0.scroll(y: 39); $0.endScroll() }.isEmpty)
+    #expect(packets { $0.scroll(y: 30); $0.endScroll(); $0.scroll(y: 30); $0.endScroll() }.isEmpty)
+    #expect(packets { $0.scroll(y: 30); $0.scroll(y: 15) } == [hold, moved(0, 45)])
+  }
+
+  /// Before the pointer reaches the edge of the phone's screen.
+  @Test func longScrollingIsSeveralSwipes() {
+    let swipe = [hold, moved(0, 600), release, moved(0, -600)]
+    #expect(packets { for _ in 0..<12 { $0.scroll(y: 100) }; $0.endScroll() } == swipe + swipe)
+    #expect(packets { $0.scroll(y: 1e300) } == swipe)
+  }
+
+  @Test func anythingElseEndsTheSwipe() {
+    let swipe = [hold, moved(0, 50), release, moved(0, -50)]
+    #expect(packets { $0.scroll(y: 50); $0.tap() } == swipe + [tap])
+    #expect(packets { $0.scroll(y: 50); $0.type("a") } == swipe + [["key": .string("a")]])
+    #expect(packets { $0.scroll(y: 50); $0.hold(); $0.release() } == swipe + [hold, release])
+    #expect(packets { $0.scroll(y: 50); $0.move(x: 7, y: 50) } == [hold, moved(0, 50), release, moved(7, 0)])
+    #expect(packets { $0.hold(); $0.scroll(y: 50); $0.endScroll(); $0.release() } == [hold, release], "not during a drag")
+  }
+
+  @Test func abandoningLiftsTheFinger() {
+    var input = PhoneInput(speed: 1, scrollSpeed: 1)
+    input.scroll(y: 50)
+    _ = drain(&input)
+    input.scroll(y: 50)
+    input.abandon()
+    #expect(drain(&input) == [release])
+    input.endScroll()
+    #expect(drain(&input).isEmpty)
   }
 
   @Test func buttons() {
@@ -143,6 +181,16 @@ struct PhoneInputSenderTests {
     sender.finish()
   }
 
+  /// The phone gives up a touch if the next part comes before it has begun.
+  @Test func waitsAfterTouching() async throws {
+    let sender = sender()
+    sender.add { $0.hold(); $0.move(x: 9, y: 0) }
+    try await eventually("touched") { phone.bodies.count == 1 && clock.isSleeping(for: .milliseconds(16)) }
+    try await settle()
+    #expect(phone.bodies == [["singlehold": .bool(true)]])
+    try await eventually("moved") { clock.advance(by: .milliseconds(16)); return phone.bodies.count == 2 }
+  }
+
   @Test func sendsOneAfterAnother() async throws {
     phone.set { $0.isSlow = true }
     let sender = sender()
@@ -192,7 +240,7 @@ struct PhoneInputSenderTests {
     sender?.add { $0.hold() }
     try await eventually("held") { phone.bodies.count == 1 }
     sender = nil
-    try await eventually("released") { phone.bodies.count == 2 }
+    try await eventually("released") { clock.advance(by: .milliseconds(16)); return phone.bodies.count == 2 }
   }
 
   @Test func stopsOnceWhenDisconnected() async throws {

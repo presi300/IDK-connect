@@ -80,7 +80,8 @@ public final class PhoneInputSender: Sendable {
           }
           if let packet {
             do { try await connection.send(packet) } catch { return stop(.disconnected) }
-            guard packet.body["dx"] != nil else { continue }
+            // Also after touching the screen, because the phone gives up a touch if the next part comes too soon.
+            guard packet.body["dx"] != nil || packet.body["singlehold"] != nil else { continue }
           } else if !isWaiting, unconfirmed == 0 { break }
           try? await clock.sleep(for: Self.interval)
         }

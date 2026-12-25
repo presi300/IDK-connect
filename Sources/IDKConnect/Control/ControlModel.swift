@@ -12,6 +12,7 @@ import KDEConnectKit
   }
   /// How far a tap may move, in points.
   private static let slightly = 4.0
+  private static let wheelPause: Duration = .milliseconds(150)
   private static let stepsKey = "hasSeenControlSteps"
 
   let deviceID: String
@@ -40,6 +41,8 @@ import KDEConnectKit
   @ObservationIgnored private var senderNumber = 0
   @ObservationIgnored private var press: Press?
   @ObservationIgnored private var holdTimer: Task<Void, Never>?
+  @ObservationIgnored private var isScrolling = false
+  @ObservationIgnored private var wheelTimer: Task<Void, Never>?
   /// How many presses came quickly after each other without moving.
   @ObservationIgnored private var run = 0
 
@@ -143,8 +146,27 @@ import KDEConnectKit
 
   /// Without a press. Goes to the phone only while locked.
   func move(x: Double, y: Double) { if isLocked { send { $0.move(x: x, y: y) } } }
-  func scroll(y: Double) { send { $0.scroll(y: y) } }
   func press(_ button: PhoneButton) { send { $0.press(button) } }
+
+  /// A wheel, unlike a trackpad, never says that it has stopped.
+  func scroll(y: Double, isWheel: Bool = false) {
+    guard isConnected else { return }
+    isScrolling = true
+    send { $0.scroll(y: y) }
+    wheelTimer?.cancel()
+    guard isWheel else { return }
+    wheelTimer = Task { [weak self] in
+      do { try await Task.sleep(for: Self.wheelPause) } catch { return }
+      self?.endScroll()
+    }
+  }
+
+  func endScroll() {
+    wheelTimer?.cancel()
+    guard isScrolling else { return }
+    isScrolling = false
+    send { $0.endScroll() }
+  }
 
   private func hold() {
     guard case .undecided = press else { return }
@@ -154,6 +176,7 @@ import KDEConnectKit
   }
 
   private func endPress() {
+    endScroll()
     holdTimer?.cancel()
     if case .holding = press { send { $0.release() } }
     press = nil
@@ -180,6 +203,7 @@ import KDEConnectKit
     sender = nil
     // The phone was told, or can't be.
     press = nil
+    isScrolling = false
     stop()
     notice = reason == .notKeepingUp ? "\(deviceName) isn't keeping up." : "\(deviceName) didn't get everything. Try again."
   }

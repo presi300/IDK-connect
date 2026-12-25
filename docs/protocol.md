@@ -254,7 +254,7 @@ The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mous
 | `dx`, `dy` | moves a pointer drawn on the screen, rounded up to whole pixels |
 | `singleclick` | tap |
 | `singlehold`, movements, `singlerelease` | drag |
-| `scroll: true`, `dy` | scrolls in steps, after 500 in total |
+| `scroll: true`, `dy` | after 500 in total, tells the first scrollable element found on the screen to scroll on, wherever the pointer is **[source]**. In Bluesky it does "random stuff" **[phone]**. A drag at the pointer scrolls what is there |
 | `backclick`, `middleclick`, `forwardclick` | Back, Home, Recent apps |
 | `doubleclick` | Recent apps, not a double tap |
 | `rightclick` | Back, or a menu on Android 16 |
@@ -263,7 +263,8 @@ The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mous
 - Only one of these is carried out per packet.
 - The phone lists the packet as incoming, but that doesn't say whether pointer control is switched on.
 - It sends `keyboardstate` with `true` repeatedly, also while connected **[phone]**. `false` was never seen.
-- Whether it works on a locked phone isn't known.
+- On a locked phone the pointer appears and works. Back, Home and Recent apps do nothing **[phone]**.
+- After `singlehold`, wait a little before the first movement. The phone draws each part as a gesture of its own, and a new gesture ends one that is still running **[source]**.
 
 ### Media
 

@@ -130,8 +130,43 @@ struct ControlTests {
   @Test func buttonsAndScrolling() async throws {
     let control = try await start()
     for button in [PhoneButton.back, .home, .recents] { control.press(button) }
-    control.scroll(y: 2)
-    #expect(try await bodies(4) == ["backclick", "middleclick", "forwardclick", "dx,dy,scroll"])
+    control.scroll(y: 20)
+    #expect(try await bodies(5) == ["backclick", "middleclick", "forwardclick", "singlehold", "dx,dy"])
+    control.endScroll()
+    #expect(try await bodies(2) == ["singlerelease", "dx,dy"])
+    await app.stop(phone)
+  }
+
+  /// A wheel never says that it has stopped.
+  @Test func wheelEndsByItself() async throws {
+    let control = try await start()
+    control.scroll(y: 20, isWheel: true)
+    #expect(try await bodies(4) == ["singlehold", "dx,dy", "singlerelease", "dx,dy"])
+    try await nothingMore()
+    await app.stop(phone)
+  }
+
+  private func scrolling(_ y: Int32, phase: Int64 = 0, momentum: Int64 = 0, unit: CGScrollEventUnit = .pixel) throws -> NSEvent {
+    let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: unit, wheelCount: 1, wheel1: y, wheel2: 0, wheel3: 0))
+    event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+    event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+    return try #require(NSEvent(cgEvent: event))
+  }
+
+  /// The phone goes on scrolling by itself, so what macOS adds afterwards must not be sent.
+  @Test func fingersOnTheTrackpad() async throws {
+    let area = area(try await start())
+    area.scrollWheel(with: try scrolling(30, phase: 1))
+    #expect(try await bodies(2) == ["singlehold", "dx,dy"])
+    try await Task.sleep(for: .milliseconds(250))
+    try await nothingMore()
+    area.scrollWheel(with: try scrolling(0, phase: 4))
+    #expect(try await bodies(2) == ["singlerelease", "dx,dy"])
+    area.scrollWheel(with: try scrolling(60, momentum: 1))
+    area.scrollWheel(with: try scrolling(60, momentum: 2))
+    try await nothingMore()
+    area.scrollWheel(with: try scrolling(2, unit: .line))
+    #expect(try await bodies(4) == ["singlehold", "dx,dy", "singlerelease", "dx,dy"])
     await app.stop(phone)
   }
 

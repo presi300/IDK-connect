@@ -36,8 +36,13 @@ final class TrackpadArea: NSView, @preconcurrency NSTextInputClient {
   override func mouseUp(with event: NSEvent) { control?.lift() }
   override func mouseMoved(with event: NSEvent) { control?.move(x: event.deltaX, y: event.deltaY) }
   override func rightMouseDown(with event: NSEvent) { control?.press(.back) }
-  /// A mouse wheel counts lines, not points.
-  override func scrollWheel(with event: NSEvent) { control?.scroll(y: event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 10)) }
+  override func scrollWheel(with event: NSEvent) {
+    // The phone goes on scrolling by itself once the fingers have left.
+    guard event.momentumPhase.isEmpty else { return }
+    if !event.phase.isDisjoint(with: [.ended, .cancelled]) { return control?.endScroll() ?? () }
+    // A mouse wheel counts lines, not points.
+    control?.scroll(y: event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 20), isWheel: event.phase.isEmpty)
+  }
 
   /// In the coordinates of Core Graphics, which start at the top left of the first screen.
   var areaOnScreen: CGRect? {

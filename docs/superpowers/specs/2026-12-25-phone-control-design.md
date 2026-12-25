@@ -42,17 +42,17 @@ The phone lies next to the owner, who wants to use it without picking it up: mov
 | Tap | double-click | click |
 | Hold, then drag until released | double-click, keeping the second press down | press and move, or press for half a second |
 | Back | secondary click | secondary click |
-| Scroll | scroll over the area | scroll |
+| Swipe up or down at the pointer | scroll over the area | scroll |
 
 - Ordinarily, one click only makes the area ready for typing. Nothing is sent. **[call]**
 
 - Back is sent as `backclick`, Home as `middleclick` and Recent apps as `forwardclick`. Not `rightclick`, which opens a menu instead on Android 16. A double click on the Mac is sent as two taps, because the phone takes `doubleclick` for Recent apps. The trial confirmed the buttons on the owner's phone as a whole.
 - The phone carries out only one thing per packet, so a click and a movement are never sent together.
-- macOS has already applied its acceleration, so none is added. The speed is 1.5 and scrolling is multiplied by 5, which the owner found fine in the trial.
+- macOS has already applied its acceleration, so none is added. The speed is 1.5 and scrolling is multiplied by 3.
 - The phone rounds every movement up to a whole pixel, so only whole pixels are sent and the rest is kept for the next one.
 - Movements are put together and sent at most 60 times a second. If the network can't keep up they are added up, so the pointer doesn't lag behind. A tap never overtakes the movement before it. **[call]**
 - A drag ends when control stops. If the phone is gone by then, its end can't be sent.
-- The phone scrolls in steps, so scrolling won't be as smooth as with a finger.
+- Scrolling is sent as a finger's swipe (`singlehold`, movements, `singlerelease`), and the pointer is put back afterwards. The phone's own `scroll` jumps a page in whatever it finds first, which was useless in Bluesky (owner, 2026-12-25). Swipes under 40 pixels aren't sent, because the phone would take them for taps, and after 600 pixels a new one begins. The phone continues the movement by itself when the finger is lifted, so macOS's momentum isn't sent.
 
 ## Keyboard
 

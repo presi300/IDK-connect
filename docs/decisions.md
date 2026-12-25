@@ -125,6 +125,7 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - up to about 1 KB can still arrive late or be lost on a stalled network, and then the user is told - asking the phone to confirm each key isn't possible for all of them - cost: a handful of late keys
 - the press-and-hold accent popup is supported by replacing the letter, not switched off - usual on a Mac - cost: letters don't repeat when held; whether the popup opens is for the owner to see
 - what the reviewer set aside stands (queued text is dropped on closing, momentum scrolling, scrolling over a window in the background, control-click, function keys, VoiceOver tapping) - usual on a Mac or specified - cost: small
+- Scrolling is a finger's swipe at the pointer, not the phone's own scrolling, which picks by itself what to scroll. Cost: with the pointer at the very edge of the phone's screen, a swipe may be cut short or taken for a tap
 
 ## Known small problems, left for later
 

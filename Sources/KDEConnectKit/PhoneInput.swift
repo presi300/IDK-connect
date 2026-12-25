@@ -22,21 +22,25 @@ public struct KeyModifiers: OptionSet, Sendable {
 /// but sends nothing itself.
 public struct PhoneInput: Sendable {
   private enum Item {
-    case move(x: Double, y: Double), scroll(Double), hold, release
+    case move(x: Double, y: Double), hold, release
     case other([String: JSONValue])
   }
   private static let mostWaiting = 200, longestText = 1000, farthest = 10_000.0
+  /// In the phone's pixels. The phone takes a shorter swipe for a tap, and a longer one would soon reach the edge of the screen.
+  private static let shortestSwipe = 40.0, longestSwipe = 600.0
 
   private let speed: Double, scrollSpeed: Double
   private var items: [Item] = []
   /// Clicks and keys, which are never joined.
   private var waitingClicks = 0
   /// What was too little for a whole pixel. The phone would round it up.
-  private var rest = (x: 0.0, y: 0.0, scroll: 0.0)
+  private var rest = (x: 0.0, y: 0.0)
+  /// How far the finger that scrolls has moved, and whether it touches the screen yet.
+  private var swipe = (distance: 0.0, touches: false)
   private var isHeld = false
   private var phoneIsHolding = false
 
-  public init(speed: Double = 1.5, scrollSpeed: Double = 5) {
+  public init(speed: Double = 1.5, scrollSpeed: Double = 3) {
     self.speed = speed
     self.scrollSpeed = scrollSpeed
   }
@@ -45,20 +49,43 @@ public struct PhoneInput: Sendable {
 
   public mutating func move(x: Double, y: Double) {
     guard x.isFinite, y.isFinite else { return }
-    let x = x * speed, y = y * speed
+    endScroll()
+    append(x: x * speed, y: y * speed)
+  }
+
+  private mutating func append(x: Double, y: Double) {
     if case .move(let oldX, let oldY)? = items.last { items[items.count - 1] = .move(x: oldX + x, y: oldY + y) } else { items.append(.move(x: x, y: y)) }
   }
 
+  /// Moves a finger at the pointer. The phone could also be told to scroll, but it then picks by itself what to scroll.
   public mutating func scroll(y: Double) {
-    guard y.isFinite else { return }
-    if case .scroll(let old)? = items.last { items[items.count - 1] = .scroll(old + y * scrollSpeed) } else { items.append(.scroll(y * scrollSpeed)) }
+    guard y.isFinite, !isHeld else { return }
+    let y = min(max(y * scrollSpeed, -Self.longestSwipe), Self.longestSwipe)
+    swipe.distance += y
+    if swipe.touches { append(x: 0, y: y) } else {
+      guard abs(swipe.distance) >= Self.shortestSwipe else { return }
+      swipe.touches = true
+      add(.hold)
+      append(x: 0, y: swipe.distance)
+    }
+    if abs(swipe.distance) >= Self.longestSwipe { endScroll() }
+  }
+
+  /// Lifts the finger and puts the pointer back.
+  public mutating func endScroll() {
+    let (distance, touches) = swipe
+    swipe = (0, false)
+    guard touches else { return }
+    add(.release)
+    append(x: 0, y: -distance)
   }
 
   /// Two taps are sent for a double click, because the phone takes `doubleclick` for Recent apps.
-  public mutating func tap() { add(.other(["singleclick": .bool(true)])) }
+  public mutating func tap() { addAfterScrolling(.other(["singleclick": .bool(true)])) }
 
   public mutating func hold() {
     guard !isHeld else { return }
+    endScroll()
     isHeld = true
     add(.hold)
   }
@@ -75,19 +102,19 @@ public struct PhoneInput: Sendable {
     case .home: "middleclick"
     case .recents: "forwardclick"
     }
-    add(.other([field: .bool(true)]))
+    addAfterScrolling(.other([field: .bool(true)]))
   }
 
   public mutating func type(_ text: String, _ modifiers: KeyModifiers = []) {
     var left = text[...]
     while !left.isEmpty {
-      add(.other(modifiers.fields.merging(["key": .string(String(left.prefix(Self.longestText)))]) { $1 }))
+      addAfterScrolling(.other(modifiers.fields.merging(["key": .string(String(left.prefix(Self.longestText)))]) { $1 }))
       left = left.dropFirst(Self.longestText)
     }
   }
 
   public mutating func key(_ key: PhoneKey, _ modifiers: KeyModifiers = []) {
-    add(.other(modifiers.fields.merging(["specialKey": .int(key.rawValue)]) { $1 }))
+    addAfterScrolling(.other(modifiers.fields.merging(["specialKey": .int(key.rawValue)]) { $1 }))
   }
 
   /// Forgets what waits, except for the end of a drag that the phone knows of.
@@ -95,7 +122,13 @@ public struct PhoneInput: Sendable {
     items = phoneIsHolding ? [.release] : []
     waitingClicks = items.count
     isHeld = false
-    rest = (0, 0, 0)
+    rest = (0, 0)
+    swipe = (0, false)
+  }
+
+  private mutating func addAfterScrolling(_ item: Item) {
+    endScroll()
+    add(item)
   }
 
   private mutating func add(_ item: Item) {
@@ -125,11 +158,6 @@ public struct PhoneInput: Sendable {
         items.removeFirst()
         (rest.x, rest.y) = (restX, restY)
         if wholeX != 0 || wholeY != 0 { return ["dx": .int(wholeX), "dy": .int(wholeY)] }
-      case .scroll(let y):
-        let (whole, left) = Self.split(y + rest.scroll)
-        items.removeFirst()
-        rest.scroll = left
-        if whole != 0 { return ["scroll": .bool(true), "dx": .int(0), "dy": .int(whole)] }
       case .hold, .release, .other:
         items.removeFirst()
         waitingClicks -= 1
@@ -141,7 +169,7 @@ public struct PhoneInput: Sendable {
           phoneIsHolding = false
           return ["singlerelease": .bool(true)]
         case .other(let body): return body
-        case .move, .scroll: break
+        case .move: break
         }
       }
     }
