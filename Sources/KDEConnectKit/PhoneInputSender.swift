@@ -7,13 +7,17 @@ public enum StopReason: Sendable { case disconnected, notKeepingUp }
 ///
 /// Not an actor, so that what the user does is taken in at once and in order.
 public final class PhoneInputSender: Sendable {
+  /// Used for one run of input, until nothing is left to send.
+  public struct Connection: Sendable {
+    let canMove: @Sendable () async -> Bool
+    let send: @Sendable (Packet) async throws -> Void
+  }
   private let core: Core
 
-  public init(input: PhoneInput = PhoneInput(), clock: any Clock<Duration>, canMove: @escaping @Sendable () async -> Bool,
-              send: @escaping @Sendable (Packet) async throws -> Void, onStop: @escaping @Sendable (StopReason) -> Void) {
+  public init(input: PhoneInput = PhoneInput(), clock: any Clock<Duration>, connect: @escaping @Sendable () async throws -> Connection, onStop: @escaping @Sendable (StopReason) -> Void) {
     core = Core(input: input, onStop: onStop)
     // It isn't cancelled, because it may still have to end a drag.
-    Task { [core] in await core.run(clock: clock, canMove: canMove, send: send) }
+    Task { [core] in await core.run(clock: clock, connect: connect) }
   }
 
   deinit { core.finish() }
@@ -62,13 +66,14 @@ public final class PhoneInputSender: Sendable {
 
     private func stop(_ reason: StopReason) { if finish() { onStop(reason) } }
 
-    func run(clock: any Clock<Duration>, canMove: @Sendable () async -> Bool, send: @Sendable (Packet) async throws -> Void) async {
-      for await _ in wakes {
+    func run(clock: any Clock<Duration>, connect: @Sendable () async throws -> Connection) async {
+      for await _ in wakes where state.withLock({ $0.input.isWaiting }) {
+        guard let connection = try? await connect() else { return stop(.disconnected) }
         while true {
-          let canMove = await canMove()
+          let canMove = await connection.canMove()
           let (packet, isWaiting) = state.withLock { ($0.input.next(canMove: canMove), $0.input.isWaiting) }
           if let packet {
-            do { try await send(packet) } catch { return stop(.disconnected) }
+            do { try await connection.send(packet) } catch { return stop(.disconnected) }
             guard packet.body["dx"] != nil else { continue }
           } else if !isWaiting { break }
           try? await clock.sleep(for: Self.interval)

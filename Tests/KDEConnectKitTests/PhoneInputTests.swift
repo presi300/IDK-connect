@@ -134,8 +134,9 @@ struct PhoneInputSenderTests {
   private let clock = ManualClock(), phone = Phone()
 
   private func sender() -> PhoneInputSender {
-    PhoneInputSender(input: PhoneInput(speed: 1, scrollSpeed: 1), clock: clock, canMove: { [phone] in phone.state.withLock { $0.canMove } },
-                     send: { [phone] in try await phone.receive($0) }, onStop: { [phone] reason in phone.set { $0.stops.append(reason) } })
+    PhoneInputSender(input: PhoneInput(speed: 1, scrollSpeed: 1), clock: clock, connect: { [phone] in
+      .init(canMove: { phone.state.withLock { $0.canMove } }, send: { try await phone.receive($0) })
+    }, onStop: { [phone] reason in phone.set { $0.stops.append(reason) } })
   }
   private func settle() async throws { try await Task.sleep(for: .milliseconds(30)) }
 
@@ -214,6 +215,22 @@ struct PhoneInputSenderTests {
     #expect(phone.stops == [.disconnected] && phone.bodies.isEmpty)
   }
 
+  /// What was typed before a connection ended must not arrive over the next one.
+  @Test func anInterruptedRunIsNotContinued() async throws {
+    let connections = Mutex(0)
+    let sender = PhoneInputSender(clock: clock, connect: { [phone] in
+      let number = connections.withLock { $0 += 1; return $0 }
+      return .init(canMove: { true }, send: { packet in
+        try await phone.receive(packet)
+        if number == 1 { throw ManagerError.notConnected }
+      })
+    }, onStop: { [phone] reason in phone.set { $0.stops.append(reason) } })
+    sender.add { $0.type("a"); $0.type("b") }
+    try await eventually("stopped") { phone.stops == [.disconnected] }
+    try await settle()
+    #expect(phone.bodies == [["key": .string("a")]] && connections.withLock { $0 } == 1)
+  }
+
   @Test func stopsWhenTooMuchWaits() async throws {
     phone.set { $0.isSlow = true }
     let sender = sender()
@@ -253,25 +270,26 @@ struct PhoneControlTests {
     let id = await phone.identity.id
     try await harness.waitFor("control", id) { $0.abilities.contains(.control) }
     #expect(await phone.peerCapabilities.outgoing.contains("kdeconnect.mousepad.request"))
-    let session = try await harness.manager.controlSession(id) { _ in }
+    let session = harness.manager.controlSession(id) { _ in }
     session.add { $0.tap() }
     #expect(try await phone.received("kdeconnect.mousepad.request").bool("singleclick") == true)
     await stop()
   }
 
-  @Test func oldSessionCannotUseANewConnection() async throws {
+  /// The user doesn't see that the connection was replaced, so the next letter must not be lost.
+  @Test func nextInputUsesTheNewConnection() async throws {
     let id = await phone.identity.id, stops = StopBox()
-    let session = try await harness.manager.controlSession(id) { stops.add($0) }
+    let session = harness.manager.controlSession(id) { stops.add($0) }
+    session.add { $0.type("old") }
+    #expect(try await phone.received("kdeconnect.mousepad.request").string("key") == "old")
     try await connect()
     try await eventually("replaced") { await phone.connectionCount == 2 }
     // The phone answers on the new connection once this Mac uses it.
     try await phone.send(Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)]))
     try await harness.waitFor("in use", id) { $0.acceptsTyping == true }
-    session.add { $0.type("late") }
-    try await eventually("stopped") { stops.all == [.disconnected] }
-    let new = try await harness.manager.controlSession(id) { _ in }
-    new.add { $0.type("new") }
+    session.add { $0.type("new") }
     #expect(try await phone.received("kdeconnect.mousepad.request").string("key") == "new")
+    #expect(stops.all.isEmpty)
     await stop()
   }
 
@@ -279,7 +297,9 @@ struct PhoneControlTests {
     await phone.disconnect()
     let id = await phone.identity.id
     try await harness.waitFor("gone", id) { $0.connection != .connected }
-    await #expect(throws: ManagerError.notConnected) { _ = try await harness.manager.controlSession(id) { _ in } }
+    let stops = StopBox(), session = harness.manager.controlSession(id) { stops.add($0) }
+    session.add { $0.type("late") }
+    try await eventually("stopped") { stops.all == [.disconnected] }
     await stop()
   }
 

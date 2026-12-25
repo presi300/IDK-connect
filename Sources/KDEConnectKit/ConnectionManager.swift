@@ -851,14 +851,21 @@ public actor ConnectionManager {
     publish()
   }
 
-  /// Sends the user's input to the device over the connection it has now. A later connection needs a new session, so
-  /// that nothing typed before reaches it.
-  public func controlSession(_ id: String, onStop: @escaping @Sendable (StopReason) -> Void) throws -> PhoneInputSender {
-    guard trusted[id] != nil, let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
-    return PhoneInputSender(clock: ContinuousClock(), canMove: { await link.isKeepingUp }, send: { [weak self] packet in
+  /// Sends the user's input to the device.
+  public nonisolated func controlSession(_ id: String, onStop: @escaping @Sendable (StopReason) -> Void) -> PhoneInputSender {
+    PhoneInputSender(clock: ContinuousClock(), connect: { [weak self] in
+      guard let connection = await self?.controlConnection(id) else { throw ManagerError.notConnected }
+      return connection
+    }, onStop: onStop)
+  }
+
+  /// The connection it has now. It isn't exchanged for a later one, so that nothing typed before arrives over that.
+  private func controlConnection(_ id: String) -> PhoneInputSender.Connection? {
+    guard trusted[id] != nil, let link = devices[id]?.liveLink else { return nil }
+    return .init(canMove: { await link.isKeepingUp }, send: { [weak self] packet in
       guard await self?.isUsing(link, for: id) == true else { throw ManagerError.notConnected }
       try await link.send(packet)
-    }, onStop: onStop)
+    })
   }
 
   private func isUsing(_ link: Link, for id: String) -> Bool { trusted[id] != nil && devices[id]?.liveLink === link }
