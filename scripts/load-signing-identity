@@ -1,0 +1,15 @@
+#!/bin/bash
+# Only for GitHub's Macs: loads the certificate from the environment (CERTIFICATE in base64, PASSWORD) into a keychain
+# of its own, so that scripts/bundle finds it.
+set -euo pipefail
+: "${RUNNER_TEMP:?this is for GitHub, not for your Mac}"
+[[ -n "${CERTIFICATE:-}" && -n "${PASSWORD:-}" ]] || { echo "::error::the secrets SIGNING_CERTIFICATE and SIGNING_PASSWORD are missing from the environment 'release'"; exit 1; }
+keychain="$RUNNER_TEMP/signing.keychain-db" file="$RUNNER_TEMP/signing.p12" lock="$(uuidgen)"
+trap 'rm -f "$file"' EXIT
+(umask 077; base64 --decode <<<"$CERTIFICATE" > "$file")
+security create-keychain -p "$lock" "$keychain"
+security set-keychain-settings -t 3600 "$keychain"
+security unlock-keychain -p "$lock" "$keychain"
+security import "$file" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+security set-key-partition-list -S apple-tool:,apple: -s -k "$lock" "$keychain" >/dev/null
+security list-keychains -d user -s "$keychain" login.keychain-db

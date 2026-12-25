@@ -1,0 +1,22 @@
+Test version of IDK Connect, a menu bar app that connects your Mac to the KDE Connect app on Android. Please expect mistakes.
+
+**You need** a Mac with Apple silicon and macOS 15 or later, and KDE Connect on your phone.
+
+**What it does**
+- battery level both ways, ping, and ringing the phone
+- phone notifications on the Mac, with replies and buttons
+- clipboard, and sending files both ways
+- media control both ways, and muting the Mac during calls
+- controlling the Mac from the phone, and the phone from the Mac
+
+**To install**
+1. Quit the official KDE Connect app, because both use the same ports.
+2. Open the disk image, drag IDK Connect into Applications and open it from there. macOS will block it, because Apple hasn't checked it.
+3. Open System Settings > Privacy & Security, scroll down and click Open Anyway.
+
+**Known limits**
+- So far only tested with one phone (Nothing Phone 2a) and on macOS 26. macOS 15 is untested.
+- It doesn't send the Mac's notifications to the phone, and has no text messages yet.
+- It doesn't update itself.
+
+If it doesn't connect, open Settings > Copy connection log and add the log to an issue. It contains no messages, but check it before posting: it can name your devices and their network addresses.

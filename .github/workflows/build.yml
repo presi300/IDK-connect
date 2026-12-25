@@ -1,0 +1,101 @@
+# Every push: runs the tests and builds the disk image, which can be downloaded from the run's page.
+# A tag like v0.1.0-beta.2: also signs the app with the real certificate and drafts a release. Publishing stays a click.
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+# With this, a step also fails when a command before a pipe fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the tests
+        run: |
+          swift --version
+          scripts/test 2>&1 | tee "$RUNNER_TEMP/log"
+      - name: Build the disk image
+        run: scripts/release 2>&1 | tee -a "$RUNNER_TEMP/log"
+      - name: Say what failed
+        if: failure()
+        run: grep -E 'error:|✘|failed|missing' "$RUNNER_TEMP/log" | tail -9 | cut -c1-600 | sed 's/^/::error::/'
+      - name: Try loading a throwaway certificate
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '[req]\ndistinguished_name=s\nx509_extensions=e\nprompt=no\n[s]\nCN=IDK Connect Local Signing\n[e]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n' > c
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config c -keyout k.pem -out c.pem
+          /usr/bin/openssl pkcs12 -export -inkey k.pem -in c.pem -name "IDK Connect Local Signing" -passout pass:throwaway -out t.p12
+          cd "$GITHUB_WORKSPACE"
+          CERTIFICATE="$(base64 -i "$RUNNER_TEMP/t.p12")" PASSWORD=throwaway scripts/load-signing-identity
+          scripts/bundle --release 2>&1 | tail -4 | tee -a "$RUNNER_TEMP/log"
+          codesign -dvv "build/IDK Connect.app" 2>&1 | grep "Authority=IDK Connect Local Signing"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: IDK Connect (test build)
+          path: build/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 45
+    # Its secrets, the certificate, are only for version tags.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag fits the app's version
+        run: |
+          version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+          case "$GITHUB_REF_NAME" in
+            "v$version" | "v$version-"*) ;;
+            *) echo "::error::the tag is $GITHUB_REF_NAME, but the app's version is $version"; exit 1 ;;
+          esac
+      - name: Load the certificate
+        env:
+          CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
+          PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: scripts/load-signing-identity
+      - name: Build and sign the disk image
+        run: |
+          scripts/release
+          # Signed by another certificate, it would be another app to macOS, which would forget its permissions.
+          codesign --verify --strict -R='=certificate leaf = H"6CEB9AAEA6AA25BA1F8C8AA390EE799C223C6CF5"' "build/IDK Connect.app"
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" build/*.dmg --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "IDK Connect ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md ${flags[@]+"${flags[@]}"}
+      - name: Remove the certificate
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
