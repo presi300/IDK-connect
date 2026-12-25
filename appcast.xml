@@ -3,14 +3,13 @@
   <channel>
     <title>IDK Connect</title>
     <item>
-      <title>0.1.0-beta.3</title>
-      <pubDate>Fri, 25 Dec 2026 20:24:12 +0000</pubDate>
-      <sparkle:version>3</sparkle:version>
-      <sparkle:shortVersionString>0.1.0-beta.3</sparkle:shortVersionString>
+      <title>0.1.0-beta.4</title>
+      <pubDate>Fri, 25 Dec 2026 20:51:11 +0000</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="markdown"><![CDATA[- The panel shows your phone's mobile signal and kind of network next to its battery.
-- Your phone can make this Mac ring, so you can find it. In KDE Connect on the phone, open this Mac and choose Ring. You can turn this off in Settings.]]></description>
-      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.1.0-beta.3/IDK-Connect-0.1.0-beta.3.dmg" type="application/octet-stream" sparkle:edSignature="8F0QoiGeTv0owiMiuCGjVDtTsLhWf5K4cdpE+z3vDU91pOrb7IVQZzbi1UbFfcPHysjNXgdqdJXtQdBbRLeOBA==" length="8062729"/>
+      <description sparkle:format="markdown"><![CDATA[- Your phone can be a presentation remote: change slides, start and end the presentation, and point at things by tilting the phone. Turn on "Control this Mac" in Settings, then choose the presentation remote in KDE Connect on the phone.]]></description>
+      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.1.0-beta.4/IDK-Connect-0.1.0-beta.4.dmg" type="application/octet-stream" sparkle:edSignature="S1u2wA0XQM2UhdOClA1xpP/HJ32Z8+pzHzr1dRVfVq8Ud4/YBIB1nd6K2xEdqgzkUFUunHsFIS53307mTkrABA==" length="8073814"/>
     </item>
   </channel>
 </rss>
