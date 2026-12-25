@@ -13,4 +13,6 @@ public actor FindPhoneHandler: FeatureHandler {
 public enum PhoneAbility: String, Sendable, CaseIterable {
   case ring = "kdeconnect.findmyphone.request"
   case silenceRinger = "kdeconnect.telephony.request_mute"
+  /// Being used from here. It may mean typing alone, and not that it is switched on.
+  case control = "kdeconnect.mousepad.request"
 }

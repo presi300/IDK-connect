@@ -38,11 +38,13 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
   public var call: PhoneCall?
   /// What it can be asked to do now.
   public var abilities: Set<PhoneAbility>
+  /// Whether it says that it accepts typing. nil if it said nothing.
+  public var acceptsTyping: Bool?
 
   public init(id: String, name: String, type: DeviceType, connection: ConnectionState, pairing: PairingState,
               pairingFailure: PairingFailure? = nil, battery: BatteryLevel? = nil, lastSeen: Date? = nil, likelyReinstallOf: String? = nil,
               settings: DeviceSettings = .init(), media: PhonePlayer? = nil,
-              notifications: [PhoneNotification] = [], abilities: Set<PhoneAbility> = [], call: PhoneCall? = nil) {
+              notifications: [PhoneNotification] = [], abilities: Set<PhoneAbility> = [], call: PhoneCall? = nil, acceptsTyping: Bool? = nil) {
     self.id = id
     self.name = name
     self.type = type
@@ -57,6 +59,7 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
     self.notifications = notifications
     self.abilities = abilities
     self.call = call
+    self.acceptsTyping = acceptsTyping
   }
 }
 
@@ -102,6 +105,7 @@ public actor ConnectionManager {
     var media: PhonePlayer?
     var notifications: [PhoneNotification] = []
     var call: PhoneCall?
+    var acceptsTyping: Bool?
     var identityMismatch = false
     var toldItIsUnpaired = false
     /// Pairing requests with an impossible time on this connection.
@@ -229,7 +233,7 @@ public actor ConnectionManager {
       id: device.id, name: device.name, type: device.type, connection: connectionState(device), pairing: device.pairing.state,
       pairingFailure: device.pairingFailure, battery: device.battery, lastSeen: trusted[device.id]?.lastSeen,
       likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init(), media: device.media, notifications: device.notifications,
-      abilities: Set(PhoneAbility.allCases.filter { device.link?.peer.capabilities.incoming.contains($0.rawValue) == true }), call: device.call)
+      abilities: Set(PhoneAbility.allCases.filter { device.link?.peer.capabilities.incoming.contains($0.rawValue) == true }), call: device.call, acceptsTyping: device.acceptsTyping)
   }
 
   private func connectionState(_ device: Device) -> ConnectionState {
@@ -695,6 +699,7 @@ public actor ConnectionManager {
     device.media = nil
     device.notifications = []
     device.call = nil
+    device.acceptsTyping = nil
     devices[id] = device
     attempts = 0
     return ending
@@ -840,6 +845,24 @@ public actor ConnectionManager {
     publish()
   }
 
+  public func updateTyping(_ isAccepted: Bool, for id: String, from handler: PhoneControlHandler) {
+    guard devices[id]?.liveLink != nil, devices[id]?.features?.handlers.contains(where: { $0 === handler }) == true else { return }
+    devices[id]?.acceptsTyping = isAccepted
+    publish()
+  }
+
+  /// Sends the user's input to the device over the connection it has now. A later connection needs a new session, so
+  /// that nothing typed before reaches it.
+  public func controlSession(_ id: String, onStop: @escaping @Sendable (StopReason) -> Void) throws -> PhoneInputSender {
+    guard trusted[id] != nil, let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
+    return PhoneInputSender(clock: ContinuousClock(), canMove: { await link.isKeepingUp }, send: { [weak self] packet in
+      guard await self?.isUsing(link, for: id) == true else { throw ManagerError.notConnected }
+      try await link.send(packet)
+    }, onStop: onStop)
+  }
+
+  private func isUsing(_ link: Link, for id: String) -> Bool { trusted[id] != nil && devices[id]?.liveLink === link }
+
   public func can(_ ability: PhoneAbility, _ id: String) -> Bool { devices[id]?.link?.peer.capabilities.incoming.contains(ability.rawValue) == true }
 
   private func share(_ body: [String: JSONValue], with id: String) async throws {
@@ -908,6 +931,7 @@ public actor ConnectionManager {
       device.media = nil
       device.notifications = []
       device.call = nil
+      device.acceptsTyping = nil
       if case .requestedByPeer = device.pairing.state { device.formerSettings = trusted[id]?.settings }
       trusted[id] = nil
     }

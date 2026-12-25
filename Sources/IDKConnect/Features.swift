@@ -78,6 +78,7 @@ final class Features: Sendable {
       PingHandler(deviceName: name, notifier: notifier),
       PhoneMediaHandler(now: { Date() }, onChange: { [weak self] player in await self?.manager.withLock { $0 }?.updateMedia(player, for: id) }),
       FindPhoneHandler(),
+      PhoneControlHandler(onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateTyping($1, for: id, from: $0) }),
     ]
     if context.settings.showsMacBattery, power.battery() != nil {
       features.append(MacBatteryHandler(power: power, memory: { [weak self] in self?.lowMacBattery(for: id) ?? .init() }))
