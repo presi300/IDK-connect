@@ -11,7 +11,7 @@ The table from section 11 of the design. `scripts/connection-report` counts from
 | Overnight, phone locked and on battery | connected, or within 30 s of waking | not run |
 | Move both to another network | within 30 s | not run |
 | 24 hours | still working, no restart | not run |
-| 1 GB each way | same contents, right progress | not run |
+| 1 GB each way | same contents, right progress | passed 2026-12-25, reported by the owner; the contents were not compared |
 | Pair, unpair, pair again | from either side | not run |
 | Remote input for 5 minutes | nothing stuck | not run |
 | Phone media from the Mac | play, pause, skip, seek, volume | see remote-and-media.md |
