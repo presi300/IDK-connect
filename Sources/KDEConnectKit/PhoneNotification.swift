@@ -1,0 +1,89 @@
+import Foundation
+
+/// A notification on the phone.
+public struct PhoneNotification: Sendable, Equatable, Identifiable {
+  public let id: String
+  public var appName = "", title = "", text = ""
+  /// Whether the phone lets it be dismissed.
+  public var isClearable = false
+  /// It was there before, or the phone made no sound for it.
+  public var isSilent = false
+  /// Present if it can be answered.
+  public var replyID: String?
+  public var iconHash: String?
+  /// The saved icon.
+  public var icon: URL?
+  public var arrived: Date
+
+  public init(id: String, arrived: Date) {
+    self.id = id
+    self.arrived = arrived
+  }
+}
+
+/// The notifications the phone has now. It does nothing itself.
+public struct NotificationList: Sendable {
+  public enum Change: Sendable, Equatable { case none, removed(String), updated(PhoneNotification, showBanner: Bool) }
+
+  private static let most = 100
+  private static let prefix = "org.kde.kdeconnect_tp::"
+
+  /// Newest first.
+  public private(set) var all: [PhoneNotification] = []
+
+  public init() {}
+
+  public mutating func receive(_ packet: Packet, now: Date) -> Change {
+    guard var id = packet.string("id") else { return .none }
+    if id.hasPrefix(Self.prefix) { id.removeFirst(Self.prefix.count) }
+    guard !id.isEmpty, id.utf8.count <= 1000 else { return .none }
+    let index = all.firstIndex { $0.id == id }
+    if packet.bool("isCancel") == true {
+      guard let index else { return .none }
+      all.remove(at: index)
+      return .removed(id)
+    }
+
+    var new = PhoneNotification(id: id, arrived: now)
+    new.appName = Self.text(packet, "appName", 300)
+    new.title = Self.text(packet, "title", 300)
+    new.text = Self.text(packet, "text", 4000)
+    if new.title.isEmpty, new.text.isEmpty { new.text = Self.text(packet, "ticker", 4000) }
+    guard !new.title.isEmpty || !new.text.isEmpty else { return .none }
+    new.isClearable = packet.bool("isClearable") ?? false
+    new.isSilent = packet.bool("silent") ?? false
+    new.replyID = packet.string("requestReplyId").flatMap { $0.isEmpty ? nil : $0 }
+    new.iconHash = packet.string("payloadHash").flatMap(Self.safeHash)
+
+    if let index {
+      let old = all[index]
+      if old.iconHash == new.iconHash { new.icon = old.icon }
+      if (old.title, old.text) == (new.title, new.text) {
+        new.arrived = old.arrived
+        all[index] = new
+        return .updated(new, showBanner: false)
+      }
+      all.remove(at: index)
+    }
+    all.insert(new, at: 0)
+    if all.count > Self.most { all.removeLast(all.count - Self.most) }
+    return .updated(new, showBanner: !new.isSilent)
+  }
+
+  public mutating func remove(_ id: String) { all.removeAll { $0.id == id } }
+
+  public mutating func setIcon(_ icon: URL, hash: String) {
+    for index in all.indices where all[index].iconHash == hash { all[index].icon = icon }
+  }
+
+  private static func text(_ packet: Packet, _ key: String, _ longest: Int) -> String {
+    let scalars = (packet.string(key) ?? "").unicodeScalars.prefix(longest)
+    return String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// The hash becomes a file name, so nothing else is allowed.
+  private static func safeHash(_ hash: String) -> String? {
+    let isSafe = (1...64).contains(hash.utf8.count) && hash.utf8.allSatisfy { Character(UnicodeScalar($0)).isHexDigit && $0 < 0x80 }
+    return isSafe ? hash.lowercased() : nil
+  }
+}
