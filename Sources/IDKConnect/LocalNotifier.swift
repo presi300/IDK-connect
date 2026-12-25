@@ -86,7 +86,9 @@ final class LocalNotifier: NSObject, UserNotifier, NotificationPresenter, UNUser
   }
 
   func remove(_ ids: [String], from device: String) async {
-    center.removeDeliveredNotifications(withIdentifiers: ids.map { BannerID(device: device, notification: $0).identifier })
+    let identifiers = ids.map { BannerID(device: device, notification: $0).identifier }
+    center.removePendingNotificationRequests(withIdentifiers: identifiers)
+    center.removeDeliveredNotifications(withIdentifiers: identifiers)
   }
 
   func shown(from device: String) async -> [String] {

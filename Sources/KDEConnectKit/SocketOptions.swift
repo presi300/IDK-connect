@@ -14,6 +14,9 @@ enum SocketOptions {
     ("dropTime", ChannelOptions.tcpOption(.init(rawValue: TCP_RXT_CONNDROPTIME)), 25),
   ]
 
+  /// How many sent bytes the other side hasn't confirmed yet.
+  static let unconfirmedBytes = ChannelOptions.socketOption(.init(rawValue: SO_NWRITE))
+
   static var expected: [String: Int] {
     Dictionary(uniqueKeysWithValues: all.map { ($0.name, Int($0.value)) })
   }

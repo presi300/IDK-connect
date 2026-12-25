@@ -26,11 +26,13 @@ public actor NotificationHandler: FeatureHandler {
   private let now: @Sendable () -> Date
   private let fetch: @Sendable (Packet) async throws -> [UInt8]
   private let decline: @Sendable (Packet) async -> Void
-  private let onChange: @Sendable ([PhoneNotification]) async -> Void
+  private let onChange: @Sendable (NotificationHandler, [PhoneNotification]) async -> Void
 
   private var list = NotificationList()
   /// What the phone has sent on this connection.
   private var seen: Set<String> = []
+  /// The connection is gone, but something started earlier may still finish.
+  private var hasEnded = false
   private var cleaning: Task<Void, Never>?
   private var fetches: Set<String> = []
   /// Banners waiting for their icon. The number tells a newer one with the same ID apart.
@@ -42,7 +44,7 @@ public actor NotificationHandler: FeatureHandler {
   /// `fetch` gets the icon offered next to a packet, and `decline` tells the phone that we don't need it.
   public init(deviceID: String, presenter: any NotificationPresenter, icons: IconStore, clock: any Clock<Duration>,
               now: @escaping @Sendable () -> Date, fetch: @escaping @Sendable (Packet) async throws -> [UInt8],
-              decline: @escaping @Sendable (Packet) async -> Void, onChange: @escaping @Sendable ([PhoneNotification]) async -> Void) {
+              decline: @escaping @Sendable (Packet) async -> Void, onChange: @escaping @Sendable (NotificationHandler, [PhoneNotification]) async -> Void) {
     self.deviceID = deviceID
     self.presenter = presenter
     self.icons = icons
@@ -55,6 +57,7 @@ public actor NotificationHandler: FeatureHandler {
 
   public func connected(send: @escaping @Sendable (Packet) async throws -> Void) async {
     seen = []
+    hasEnded = false
     cleaning?.cancel()
     cleaning = Task { [clock] in
       guard (try? await clock.sleep(for: Self.listTime)) != nil else { return }
@@ -92,10 +95,11 @@ public actor NotificationHandler: FeatureHandler {
       let wasWaiting = waiting.removeValue(forKey: notification.id) != nil
       if showBanner || wasWaiting { isFetching ? wait(notification) : show(notification) }
     }
-    await onChange(list.all)
+    await onChange(self, list.all)
   }
 
   public func disconnected() {
+    hasEnded = true
     cleaning?.cancel()
     cleaning = nil
     for (_, notification) in waiting.values.sorted(by: { $0.number < $1.number }) { show(notification) }
@@ -107,14 +111,15 @@ public actor NotificationHandler: FeatureHandler {
     list.remove(id)
     waiting[id] = nil
     present { [deviceID] in await $0.remove([id], from: deviceID) }
-    await onChange(list.all)
+    await onChange(self, list.all)
   }
 
   private func removeUnseen() async {
+    guard !hasEnded else { return }
     for notification in list.all where !seen.contains(notification.id) { list.remove(notification.id) }
-    await onChange(list.all)
+    await onChange(self, list.all)
     let stale = await presenter.shown(from: deviceID).filter { !seen.contains($0) }
-    if !stale.isEmpty { present { [deviceID] in await $0.remove(stale, from: deviceID) } }
+    if !stale.isEmpty, !hasEnded { present { [deviceID] in await $0.remove(stale, from: deviceID) } }
   }
 
   // MARK: Icons
@@ -138,6 +143,7 @@ public actor NotificationHandler: FeatureHandler {
 
   private func fetched(_ png: [UInt8]?, _ hash: String) async {
     fetches.remove(hash)
+    guard !hasEnded else { return }
     let icon = png.flatMap { icons.save($0, hash: hash, device: deviceID) }
     if let icon { list.setIcon(icon, hash: hash) }
     for (id, (_, notification)) in waiting.sorted(by: { $0.value.number < $1.value.number }) where notification.iconHash == hash {
@@ -146,7 +152,7 @@ public actor NotificationHandler: FeatureHandler {
       notification.icon = icon
       show(notification)
     }
-    if icon != nil { await onChange(list.all) }
+    if icon != nil { await onChange(self, list.all) }
   }
 
   // MARK: Banners

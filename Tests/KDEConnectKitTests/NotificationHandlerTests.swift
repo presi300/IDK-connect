@@ -59,7 +59,7 @@ final class NotificationHandlerTests {
     store = IconStore(folder: folder)
     handler = NotificationHandler(
       deviceID: device, presenter: presenter, icons: store, clock: clock, now: { Date() },
-      fetch: { [icons] in try await icons.fetch($0) }, decline: { [icons] in icons.decline($0) }, onChange: { [log] all in log.listed.withLock { $0 = all } })
+      fetch: { [icons] in try await icons.fetch($0) }, decline: { [icons] in icons.decline($0) }, onChange: { [log] _, all in log.listed.withLock { $0 = all } })
   }
 
   /// What the handler has told others.
@@ -221,6 +221,17 @@ final class NotificationHandlerTests {
     try await eventually("shown") { presenter.calls == [.show("a", hasIcon: false)] }
   }
 
+  @Test func iconsAfterTheEndAreIgnored() async throws {
+    await connect()
+    await handler.receive(notification("a", icon: "ab"))
+    try await eventually("fetching") { icons.fetched == ["a"] }
+    await handler.disconnected()
+    log.listed.withLock { $0 = [] }
+    icons.finish("a")
+    try await settle()
+    #expect(store.url(for: "ab", device: device) == nil && ids.isEmpty)
+  }
+
   @Test func dismissedOnTheMac() async throws {
     await connect()
     await handler.receive(notification("a"))
@@ -246,7 +257,7 @@ final class NotificationHandlerTests {
       [NotificationHandler(
         deviceID: context.id, presenter: presenter, icons: store, clock: ContinuousClock(), now: { Date() },
         fetch: { [boxed] in try await boxed.manager!.fetchPayload(of: $0, from: context.id, limit: 1000) }, decline: { icons.decline($0) },
-        onChange: { [boxed] in await boxed.manager?.updateNotifications($0, for: context.id) })]
+        onChange: { [boxed] in await boxed.manager?.updateNotifications($1, for: context.id, from: $0) })]
     })
     boxed.manager = harness.manager
     await #expect(throws: ManagerError.notConnected) { try await harness.manager.dismiss("a", on: id) }
@@ -270,6 +281,11 @@ final class NotificationHandlerTests {
     try await harness.waitFor("gone", id) { $0.notifications.map(\.id) == ["stalled"] }
     try await harness.manager.reply("Hi 👋", to: "r1", on: id)
     #expect(try await phone.received("kdeconnect.notification.reply").body == ["requestReplyId": .string("r1"), "message": .string("Hi 👋")])
+    // One that belongs to an earlier connection has nothing to say.
+    let stranger = NotificationHandler(deviceID: id, presenter: presenter, icons: store, clock: clock, now: { Date() }, fetch: { _ in [] }, decline: { _ in }, onChange: { _, _ in })
+    await harness.manager.updateNotifications([], for: id, from: stranger)
+    try await settle()
+    #expect(harness.device(id)?.notifications.map(\.id) == ["stalled"])
     await phone.disconnect()
     try await harness.waitFor("cleared", id) { $0.connection != .connected && $0.notifications.isEmpty }
     await harness.manager.stop()

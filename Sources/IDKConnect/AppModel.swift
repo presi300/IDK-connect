@@ -44,6 +44,9 @@ import Observation
   var drafts: [BannerID: String] = [:]
   /// Replies that didn't go out. They stay until they are sent or discarded.
   private(set) var unsentReplies: [UnsentReply] = []
+  private var sending: Set<UUID> = []
+  /// Notifications whose answer is on its way.
+  private(set) var sendingBanners: Set<BannerID> = []
   /// The notification that was just answered, shown briefly.
   private(set) var answered: BannerID?
   /// The device the user chose last.
@@ -59,6 +62,9 @@ import Observation
   @ObservationIgnored var openSettings: () -> Void = {}
   @ObservationIgnored var forgetNotifications: (String) async -> Void = { _ in }
   @ObservationIgnored let log: ConnectionLog
+  @ObservationIgnored private var connectedSince: [String: ContinuousClock.Instant] = [:]
+  /// How long to wait for a phone to connect, to list its notifications and to confirm a reply.
+  @ObservationIgnored var patience: (connection: Duration, list: Duration, confirmation: Duration) = (.seconds(10), .seconds(5), .seconds(5))
   @ObservationIgnored private var resultTimer: Task<Void, Never>?
   @ObservationIgnored private var lastCommand: Task<Void, Never>?
   @ObservationIgnored private let permission: any InputPermission
@@ -221,6 +227,8 @@ import Observation
 
   /// Reads the clipboard once, so that macOS asks the user.
   func allowClipboard() {
+    // Without text there is nothing to read, so macOS wouldn't ask.
+    guard pasteboard.hasText else { return say("Copy some text first, then try again") }
     _ = pasteboard.content()
     hasAskedForClipboard = true
     checkClipboardAccess()
@@ -258,57 +266,94 @@ import Observation
   @discardableResult
   func reply(_ text: String, to notification: PhoneNotification, on device: DeviceSnapshot) async -> Bool {
     drafts[BannerID(device: device.id, notification: notification.id)] = nil
-    let reply = UnsentReply(deviceID: device.id, notificationID: notification.id, title: notification.heading, text: text)
-    return await send(reply, replyID: notification.replyID)
+    guard !isBlank(text) else { return false }
+    return await sendNew(UnsentReply(deviceID: device.id, notificationID: notification.id, title: notification.heading, text: text), replyID: notification.replyID)
   }
 
-  func sendAgain(_ reply: UnsentReply) async {
-    // Taken out first, so that a second click doesn't send it twice.
-    guard let index = unsentReplies.firstIndex(where: { $0.id == reply.id }) else { return }
-    unsentReplies.remove(at: index)
-    await send(reply, replyID: nil)
-  }
-
-  func discard(_ reply: UnsentReply) { unsentReplies.removeAll { $0.id == reply.id } }
-
-  /// `replyID` is used if the phone hasn't listed the notification, which may be because it has only just connected.
-  @discardableResult
-  private func send(_ reply: UnsentReply, replyID: String?) async -> Bool {
-    guard !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-    var unsent = reply
-    // The ID for replying may have changed since.
-    if let replyID = current(reply.notificationID, reply.deviceID)?.replyID ?? replyID {
-      do {
-        try await manager.reply(reply.text, to: replyID, on: reply.deviceID)
-        let banner = BannerID(device: reply.deviceID, notification: reply.notificationID)
-        answered = banner
-        Task {
-          try? await Task.sleep(for: .seconds(3))
-          if answered == banner { answered = nil }
-        }
-        return true
-      } catch {
-        unsent.isGone = false
-      }
-    } else {
-      unsent.isGone = snapshot.devices.contains { $0.id == reply.deviceID && $0.connection == .connected }
-    }
-    unsentReplies.append(unsent)
+  private func sendNew(_ reply: UnsentReply, replyID: String?) async -> Bool {
+    sending.insert(reply.id)
+    sendingBanners.insert(reply.banner)
+    let problem = await send(reply, replyID: replyID)
+    sending.remove(reply.id)
+    sendingBanners.remove(reply.banner)
+    guard let problem else { return true }
+    var reply = reply
+    reply.problem = problem
+    unsentReplies.append(reply)
     return false
   }
 
-  /// Does what the user chose in a banner.
+  func sendAgain(_ reply: UnsentReply) async {
+    // A second click must not send it twice.
+    guard unsentReplies.contains(where: { $0.id == reply.id }), sending.insert(reply.id).inserted else { return }
+    let problem = await send(reply, replyID: nil)
+    sending.remove(reply.id)
+    if let problem, let index = unsentReplies.firstIndex(where: { $0.id == reply.id }) {
+      unsentReplies[index].problem = problem
+    } else {
+      discard(reply)
+    }
+  }
+
+  private func isBlank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+  func discard(_ reply: UnsentReply) { unsentReplies.removeAll { $0.id == reply.id } }
+
+  func isSending(_ reply: UnsentReply) -> Bool { sending.contains(reply.id) }
+
+  /// What to say about it now. The phone may have listed the notification since.
+  func problem(of reply: UnsentReply) -> UnsentReply.Problem {
+    reply.problem == .gone && current(reply.notificationID, reply.deviceID) != nil ? .notSent : reply.problem
+  }
+
+  /// `replyID` is used if the phone hasn't listed the notification, which may be because it has only just connected.
+  /// Returns nil once the phone has it.
+  private func send(_ reply: UnsentReply, replyID: String?) async -> UnsentReply.Problem? {
+    if replyID == nil, let since = connectedSince[reply.deviceID] {
+      let left = patience.list - (ContinuousClock.now - since)
+      await wait(for: left) { current(reply.notificationID, reply.deviceID) != nil }
+    }
+    guard isConnected(reply.deviceID) else { return .notSent }
+    // The ID for replying may have changed since.
+    guard let replyID = current(reply.notificationID, reply.deviceID)?.replyID ?? replyID else { return .gone }
+    do {
+      try await manager.reply(reply.text, to: replyID, on: reply.deviceID, within: patience.confirmation)
+    } catch ManagerError.notConnected {
+      return .notSent
+    } catch {
+      return .notConfirmed
+    }
+    answered = reply.banner
+    Task {
+      try? await Task.sleep(for: .seconds(3))
+      if answered == reply.banner { answered = nil }
+    }
+    return nil
+  }
+
+  private func isConnected(_ id: String) -> Bool { snapshot.devices.contains { $0.id == id && $0.connection == .connected } }
+
+  private func wait(for limit: Duration, until condition: () -> Bool) async {
+    let deadline = ContinuousClock.now + limit
+    while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+  }
+
+  /// Does what the user chose in a banner. That may have started the app, so the phone gets a moment to connect.
   func respond(to response: BannerResponse) async {
     switch response.choice {
     case .open: selectedID = response.device
     case .dismiss:
+      await wait(for: patience.connection) { current(response.notification, response.device) != nil }
       guard current(response.notification, response.device)?.isClearable == true else { return }
       try? await manager.dismiss(response.notification, on: response.device)
     case .reply(let text):
+      guard !isBlank(text) else { return }
       let reply = UnsentReply(deviceID: response.device, notificationID: response.notification, title: response.title, text: text)
-      guard await !send(reply, replyID: response.replyID), unsentReplies.contains(where: { $0.id == reply.id }), !isPanelOpen else { return }
-      // The panel, which shows the unsent text, is probably closed.
-      await notifier.notify(title: "Your reply wasn't sent", body: "Open IDK Connect to try again.", id: LocalNotifier.unsentPrefix + reply.id.uuidString)
+      await wait(for: patience.connection) { isConnected(response.device) }
+      guard await !sendNew(reply, replyID: response.replyID), !isPanelOpen else { return }
+      // The panel, which shows the unsent text, is probably closed. It should open at this phone.
+      selectedID = response.device
+      await notifier.notify(title: "Your reply may not have arrived", body: "Open IDK Connect to try again.", id: LocalNotifier.unsentPrefix + reply.id.uuidString)
     }
   }
 
@@ -316,7 +361,7 @@ import Observation
   private func rescueDrafts(from old: ManagerSnapshot) {
     for (banner, text) in drafts where current(banner.notification, banner.device) == nil {
       drafts[banner] = nil
-      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+      guard !isBlank(text) else { continue }
       let device = old.devices.first { $0.id == banner.device }
       let title = device?.notifications.first { $0.id == banner.notification }?.heading ?? device?.name ?? ""
       unsentReplies.append(UnsentReply(deviceID: banner.device, notificationID: banner.notification, title: title, text: text))
@@ -436,6 +481,9 @@ import Observation
     let old = self.snapshot, paired = Set(pairedDevices.map(\.id))
     self.snapshot = snapshot
     rescueDrafts(from: old)
+    for device in snapshot.devices {
+      if device.connection != .connected { connectedSince[device.id] = nil } else if connectedSince[device.id] == nil { connectedSince[device.id] = .now }
+    }
     for id in paired.subtracting(pairedDevices.map(\.id)) {
       unsentReplies.removeAll { $0.deviceID == id }
       Task { [forgetNotifications] in await forgetNotifications(id) }

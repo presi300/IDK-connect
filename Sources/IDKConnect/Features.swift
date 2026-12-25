@@ -43,6 +43,8 @@ final class Features: Sendable {
   /// How many devices have a battery alert to remember.
   var alertCount: Int { batteryAlerts.withLock { $0.count } }
 
+  @Sendable private func wantsNotifications(from id: String) async -> Bool { await manager.withLock { $0 }?.wantsNotifications(from: id) ?? false }
+
   /// Takes away what the device has left on this Mac.
   @Sendable func forgetNotifications(from id: String) async {
     await presenter.remove(await presenter.shown(from: id), from: id)
@@ -62,13 +64,16 @@ final class Features: Sendable {
     features.append(context.settings.clipboard ? ClipboardHandler(monitor: clipboard) : ClipboardButtonHandler())
     if context.settings.notifications {
       features.append(NotificationHandler(
-        deviceID: id, presenter: presenter, icons: icons, clock: ContinuousClock(), now: { Date() },
+        deviceID: id, presenter: WantedOnly(presenter: presenter, isWanted: wantsNotifications), icons: icons, clock: ContinuousClock(), now: { Date() },
         fetch: { [weak self] packet in
           guard let manager = self?.manager.withLock({ $0 }) else { throw ManagerError.notConnected }
-          return try await manager.fetchPayload(of: packet, from: id, limit: 1_048_576)
+          let icon = try await manager.fetchPayload(of: packet, from: id, limit: 1_048_576)
+          // It must not be saved after everything from this device was removed.
+          guard await manager.wantsNotifications(from: id) else { throw ManagerError.notConnected }
+          return icon
         },
         decline: { [weak self] in await self?.manager.withLock { $0 }?.declinePayload(of: $0, from: id) },
-        onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateNotifications($0, for: id) }))
+        onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateNotifications($1, for: id, from: $0) }))
     }
     if context.settings.remoteInput, permission.isGranted { features.append(RemoteInputHandler(sink: input, clock: ContinuousClock(), log: log)) }
     if context.settings.macMedia, permission.isGranted {
@@ -77,4 +82,16 @@ final class Features: Sendable {
     }
     return features
   }
+}
+
+/// Shows nothing for a device that was just unpaired or switched off, even if it was already on its way.
+private struct WantedOnly: NotificationPresenter {
+  let presenter: any NotificationPresenter
+  let isWanted: @Sendable (String) async -> Bool
+
+  func show(_ notification: PhoneNotification, from device: String) async {
+    if await isWanted(device) { await presenter.show(notification, from: device) }
+  }
+  func remove(_ ids: [String], from device: String) async { await presenter.remove(ids, from: device) }
+  func shown(from device: String) async -> [String] { await presenter.shown(from: device) }
 }

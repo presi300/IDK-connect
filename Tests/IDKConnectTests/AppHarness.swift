@@ -58,6 +58,7 @@ final class RecordingBanners: UserNotifier, NotificationPresenter {
     state.withLock { $0.reads += 1 }
     return real.content()
   }
+  var hasText: Bool { real.hasText }
   func privateText() -> String? { real.privateText() }
   func write(_ text: String) -> Int { real.write(text) }
 
@@ -105,6 +106,7 @@ actor NoDiscovery: Discovery {
     features.manager.withLock { $0 = manager }
     model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission, pasteboard: pasteboard)
     model.forgetNotifications = features.forgetNotifications
+    model.patience = (.milliseconds(300), .milliseconds(300), .milliseconds(500))
     model.finishWelcome()
   }
 

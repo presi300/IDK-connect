@@ -48,6 +48,21 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - Branch review: a shortcut with a character the keyboard layout lacks does nothing - another key's code could trigger another shortcut - cost if wrong: that shortcut can't be used.
 - Branch review: the reviewer's "declined to judge" list stands - real-device checks, or outside our control such as a button held when Accessibility is withdrawn - cost if wrong: found in daily use.
 
+## Notifications and clipboard
+
+- A payload must arrive within 30 s in all, and one over the limit is declined - the phone waits otherwise - cost if wrong: big files in the next plan need another limit.
+- Losing the connection shows banners that still wait for their icon; unpairing or switching off doesn't - they have arrived - cost if wrong: none.
+- "Reply sent" means the phone's system has confirmed the data, within 5 s - this Mac keeps bytes for a phone that is gone for up to 30 s - cost if wrong: "may not have arrived" on a very slow network. It doesn't prove that the chat app sent it.
+- A reply being typed when its notification disappears becomes an unsent reply - text must not be lost - cost if wrong: a row to discard. Unsent replies are not kept after quitting, and unpairing drops them.
+- A banner's reply waits up to 10 s for the phone to connect - it may have started the app - cost if wrong: a later warning.
+- The phone's `time` field gives the time shown and the order - from memory, not checked against the phone's code - cost if wrong: no or a wrong time.
+- The clipboard is read 0.1 s after a change - private marks can come late - cost if wrong: none. Not when a phone reconnects.
+- Text copied while no phone was connected counts as old when sent and as new when compared - nobody knows when it was copied - cost if wrong: the phone's text isn't taken once.
+- The phone's times in the future count as now - its clock may be ahead - cost if wrong: none.
+- Our own text coming back within 5 s doesn't replace something copied here since - it could be a password - cost if wrong: sending it back on purpose that fast does nothing.
+- Copied files are ignored - their names come along as text - cost if wrong: none.
+- Everything that touches the clipboard runs on the main thread - AppKit crashes otherwise, even for different clipboards - cost if wrong: the panel can freeze while macOS asks for permission.
+
 ## Known small problems, left for later
 
 - Bonjour released without stop() could race a callback; harmless while the app keeps one instance.
@@ -63,3 +78,6 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - R9 a volume drag is interrupted when the song changes
 - R10 a button held on a new connection that fails within 3 s stays down until the older connection ends
 - R11 listening to volume changes and switching outputs has no automated test
+- R12 a long notification list draws all rows and loads icons while drawing; typing a reply may lag with many
+- R13 clipboard access on macOS 15.0 to 15.x is untested; if macOS reports "default" while reading works, sync is paused for no reason
+- R14 answering a banner while the app isn't running has no test in the real app

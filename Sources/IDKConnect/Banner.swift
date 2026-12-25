@@ -63,8 +63,17 @@ struct UnsentReply: Equatable, Identifiable {
   /// Whom or what it answers.
   let title: String
   let text: String
-  /// The phone no longer has the notification, so it can't be answered.
-  var isGone = false
+  var problem = Problem.notSent
+  var banner: BannerID { BannerID(device: deviceID, notification: notificationID) }
+
+  enum Problem {
+    /// The phone wasn't connected.
+    case notSent
+    /// The phone didn't confirm it. It may have it.
+    case notConfirmed
+    /// The phone no longer has the notification, so it can't be answered.
+    case gone
+  }
 }
 
 enum Banner {

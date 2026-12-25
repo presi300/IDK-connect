@@ -22,14 +22,24 @@ enum IDKConnectApp {
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
   private var settingsWindow: NSWindow?
+  /// A banner was clicked before there was a panel.
+  private var wantsPanel = false
   private var checkPermissions: () async -> Void = {}
 
   /// The user may be coming back from System Settings.
   func applicationDidBecomeActive(_ notification: Notification) { Task { await checkPermissions() } }
 
-  func applicationDidFinishLaunching(_ notification: Notification) { Task { await launch() } }
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    // Before launching has finished, or macOS doesn't pass on the banner that started the app.
+    let notifier = LocalNotifier { [weak self] in self?.openPanel() }
+    Task { await launch(notifier) }
+  }
 
-  private func launch() async {
+  private func openPanel() {
+    if let statusItem { statusItem.open() } else { wantsPanel = true }
+  }
+
+  private func launch(_ notifier: LocalNotifier) async {
     let directory = URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "IDK Connect")
     let identityStore = IdentityStore(directory: directory)
     let identity: DeviceIdentity
@@ -42,7 +52,6 @@ enum IDKConnectApp {
 
     let log = ConnectionLog()
     let trust = FileTrustStore(directory: directory)
-    let notifier = LocalNotifier { [weak self] in self?.statusItem?.open() }
     let permission = AccessibilityPermission()
     let pasteboard = MacPasteboard()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
@@ -74,6 +83,7 @@ enum IDKConnectApp {
       model.checkClipboardAccess()
       Task { model.notificationsAllowed = await notifier.isAllowed() }
     }
+    if wantsPanel { statusItem?.open() }
     Task { await model.follow() }
     let connect = { [weak self] in
       await model.restoreSettings()

@@ -63,9 +63,10 @@ struct NotificationListTests {
     var list = NotificationList()
     func cancel(_ id: String) -> Packet { Packet(type: "kdeconnect.notification", body: ["id": .string(id), "isCancel": .bool(true)]) }
     _ = list.receive(packet("a"), now: start)
-    #expect(list.receive(cancel("b"), now: start) == .none)
+    #expect(list.receive(cancel("b"), now: start) == .removed("b"), "its banner may still be there")
+    #expect(list.all.count == 1)
     #expect(list.receive(cancel("org.kde.kdeconnect_tp::a"), now: start) == .removed("a"))
-    #expect(list.all.isEmpty && list.receive(cancel("a"), now: start) == .none)
+    #expect(list.all.isEmpty)
   }
 
   @Test func ignoresNonsense() {

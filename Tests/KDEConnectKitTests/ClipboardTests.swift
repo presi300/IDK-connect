@@ -10,6 +10,7 @@ final class FakePasteboard: Clipboard {
   var changeCount: Int { state.withLock { $0.looks += 1; return $0.count } }
   var access: PasteboardAccess { get { state.withLock { $0.access } } set { state.withLock { $0.access = newValue } } }
   func content() -> PasteboardContent { state.withLock { $0.reads += 1; return $0.content } }
+  var hasText: Bool { false }
   func privateText() -> String? { nil }
   func write(_ text: String) -> Int {
     state.withLock { state in
@@ -77,6 +78,14 @@ struct ClipboardHistoryTests {
     _ = history.copied(.text("mine"), during: start...(start + 100))
     #expect(history.forConnecting?.timestamp == 1_000_000)
     #expect(!history.received("x", copiedAt: 1_050_000, now: start + 100))
+  }
+
+  /// Such as a password copied right after.
+  @Test func ownTextComingBackReplacesNothing() {
+    _ = copy(.text("mine"))
+    _ = copy(.privateText, at: 1)
+    #expect(!history.received("mine", now: start + 2))
+    #expect(history.received("mine", now: start + 60), "the user may want it back")
   }
 
   @Test func textFromADeviceStaysHere() {

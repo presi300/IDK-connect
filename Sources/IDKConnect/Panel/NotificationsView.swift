@@ -48,6 +48,8 @@ private struct NotificationRow: View {
         .accessibilityElement(children: .combine)
         if let draft = model.drafts[id] {
           field(draft)
+        } else if model.sendingBanners.contains(id) {
+          Text("Sending…").foregroundStyle(.secondary)
         } else if model.answered == id {
           Text("Reply sent").foregroundStyle(.secondary)
         } else if notification.replyID != nil {
@@ -103,14 +105,13 @@ struct UnsentReplyView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      WarningText(text: reply.isGone
-        ? "Your reply to \(reply.title) wasn't sent. The phone no longer has this notification, so it can't be answered from here."
-        : "Your reply to \(reply.title) wasn't sent.")
+      WarningText(text: unsentText(reply.title, model.problem(of: reply)))
       Text(reply.text).lineLimit(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 8) {
         Button("Discard") { model.discard(reply) }.buttonStyle(PanelButtonStyle())
         Button(hasCopied ? "Copied" : "Copy", action: copy).buttonStyle(PanelButtonStyle())
-        Button("Try again") { Task { await model.sendAgain(reply) } }.buttonStyle(PanelButtonStyle())
+        Button(model.isSending(reply) ? "Sending…" : "Try again") { Task { await model.sendAgain(reply) } }
+          .buttonStyle(PanelButtonStyle()).disabled(model.isSending(reply))
       }
     }
   }

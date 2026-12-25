@@ -81,6 +81,7 @@ struct PayloadTests {
     await expect(.incomplete, offered)
     offered.payloadSize = -1
     await expect(.incomplete, offered)
+    try await eventually("the phone isn't kept waiting") { phone.payloadConnections.ended == 2 }
     await stop()
   }
 

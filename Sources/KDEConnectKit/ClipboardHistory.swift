@@ -19,6 +19,8 @@ public struct ClipboardHistory: Sendable {
   /// The text that is on the clipboard, if it may be sent.
   private var text: String?
   private var isFromDevice = false
+  /// What was sent last, and when.
+  private var sent: (text: String, date: Date)?
   /// When it changed, somewhere between two looks. nil until the first change, since macOS doesn't say how old anything is.
   private var changed: ClosedRange<Date>?
 
@@ -29,11 +31,16 @@ public struct ClipboardHistory: Sendable {
     changed = time
     isFromDevice = false
     text = if case .text(let new) = content, Self.isSendable(new) { new } else { nil }
+    if let text { sent = (text, time.upperBound) }
     return text
   }
 
   /// Something was just copied on a device. Returns whether to put it on this Mac's clipboard.
-  public mutating func received(_ new: String, now: Date) -> Bool { take(new, at: now) }
+  public mutating func received(_ new: String, now: Date) -> Bool {
+    // Our own text coming straight back must not replace what was copied here since.
+    if let sent, sent.text == new, !isFromDevice, now.timeIntervalSince(sent.date) < 5 { return false }
+    return take(new, at: now)
+  }
 
   /// What a device had when it connected. Taken only if it is certainly newer than what is here.
   public mutating func received(_ new: String, copiedAt milliseconds: Int64, now: Date) -> Bool {

@@ -67,7 +67,7 @@ public struct ManagerSnapshot: Sendable, Equatable {
   }
 }
 
-public enum ManagerError: Error, Equatable { case notConnected, invalidAddress }
+public enum ManagerError: Error, Equatable { case notConnected, invalidAddress, notConfirmed }
 
 /// Finds paired devices, connects to them and keeps them connected. The only owner of device state.
 ///
@@ -754,9 +754,9 @@ public actor ConnectionManager {
     guard let port = packet.payloadPort else { throw PayloadError.badPort }
     let size = Int(clamping: packet.payloadSize ?? 0)
     let receiver = PayloadReceiver(identity: identity)
-    guard size <= limit else {
+    guard size > 0, size <= limit else {
       await receiver.decline(host: host, port: port, certificateDER: device.certificateDER)
-      throw PayloadError.tooLarge
+      throw size > 0 ? PayloadError.tooLarge : .incomplete
     }
     return try await receiver.fetch(host: host, port: port, size: size, certificateDER: device.certificateDER)
   }
@@ -778,11 +778,16 @@ public actor ConnectionManager {
     publish()
   }
 
-  public func updateNotifications(_ notifications: [PhoneNotification], for id: String) {
-    guard devices[id]?.liveLink != nil, devices[id]?.notifications != notifications else { return }
+  /// Only the handler that is running may say what is there. One of an earlier connection can be late.
+  public func updateNotifications(_ notifications: [PhoneNotification], for id: String, from handler: NotificationHandler) {
+    guard devices[id]?.liveLink != nil, devices[id]?.features?.handlers.contains(where: { $0 === handler }) == true,
+          devices[id]?.notifications != notifications else { return }
     devices[id]?.notifications = notifications
     publish()
   }
+
+  /// Whether the user wants to see this device's notifications. False as soon as it is unpaired.
+  public func wantsNotifications(from id: String) -> Bool { trusted[id]?.settings.notifications ?? false }
 
   /// Dismisses a notification on the device.
   public func dismiss(_ notificationID: String, on id: String) async throws {
@@ -790,8 +795,11 @@ public actor ConnectionManager {
     for case let handler as NotificationHandler in devices[id]?.features?.handlers ?? [] { await handler.dismissed(notificationID) }
   }
 
-  public func reply(_ text: String, to replyID: String, on id: String) async throws {
-    try await send(Packet(type: "kdeconnect.notification.reply", body: ["requestReplyId": .string(replyID), "message": .string(text)]), to: id)
+  /// Returns only once it has certainly reached the device, or throws.
+  public func reply(_ text: String, to replyID: String, on id: String, within limit: Duration = .seconds(5)) async throws {
+    guard trusted[id] != nil, let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
+    let packet = Packet(type: "kdeconnect.notification.reply", body: ["requestReplyId": .string(replyID), "message": .string(text)])
+    try await link.sendConfirmed(packet, within: limit)
   }
 
   // MARK: Pairing

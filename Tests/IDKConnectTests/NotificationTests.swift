@@ -121,19 +121,20 @@ struct NotificationTests {
     let (notification, device) = (try first(), try app.device)
     try await disconnect()
     #expect(await !model.reply("Hello", to: notification, on: device))
-    #expect(model.unsentReplies.map(\.text) == ["Hello"] && model.unsentReplies.first?.isGone == false)
+    #expect(model.unsentReplies.map(\.text) == ["Hello"] && model.unsentReplies.first?.problem == .notSent)
     #expect(model.answered == nil)
 
     let unsent = try #require(model.unsentReplies.first)
     await model.sendAgain(unsent)
-    #expect(model.unsentReplies.count == 1 && model.unsentReplies.first?.isGone == false, "still disconnected")
+    #expect(model.unsentReplies.count == 1 && model.unsentReplies.first?.problem == .notSent, "still disconnected")
 
     try await app.connect(phone)
     #expect(model.unsentReplies.count == 1)
     await model.sendAgain(unsent)
-    #expect(model.unsentReplies.first?.isGone == true && model.unsentReplies.first?.text == "Hello")
+    #expect(model.unsentReplies.first.map(model.problem) == .gone && model.unsentReplies.first?.text == "Hello")
 
     try await notify(replyID: "r2")
+    #expect(model.unsentReplies.first.map(model.problem) == .notSent, "it is there again")
     await model.sendAgain(unsent)
     #expect(try await phone.received("kdeconnect.notification.reply").body == ["requestReplyId": .string("r2"), "message": .string("Hello")])
     #expect(model.unsentReplies.isEmpty)
@@ -146,8 +147,47 @@ struct NotificationTests {
     try await disconnect()
     await model.respond(to: try await banner(.reply("Hello")))
     #expect(model.unsentReplies.map(\.text) == ["Hello"] && app.banners.notices.count == 1)
+    #expect(model.selectedID == (await phone.identity.id), "where the panel should open")
     model.discard(try #require(model.unsentReplies.first))
     #expect(model.unsentReplies.isEmpty)
+    await app.stop(phone)
+  }
+
+  /// It has left the network without a word, which the Mac notices only after a while.
+  @Test func repliesToAPhoneThatIsGone() async throws {
+    try await start()
+    try await notify()
+    let (notification, device) = (try first(), try app.device)
+    await phone.vanish()
+    // On one Mac the system takes a lot before it notices that nobody reads.
+    let filler = Packet(type: "kdeconnect.ping", body: ["message": .string(String(repeating: "x", count: 200_000))])
+    for _ in 0..<40 { Task { [app] in try? await app.manager.send(filler, to: device.id) } }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await !model.reply("Hello", to: notification, on: device))
+    #expect(model.unsentReplies.map(\.text) == ["Hello"] && model.unsentReplies.first?.problem == .notConfirmed)
+    #expect(model.answered == nil && model.sendingBanners.isEmpty)
+    await app.stop(phone)
+  }
+
+  /// Answering or dismissing a banner can start the app, before the phone has connected.
+  @Test func bannersWaitForThePhone() async throws {
+    try await start()
+    try await notify()
+    try await disconnect()
+    model.patience.connection = .seconds(5)
+    let (reply, dismissal) = (try await banner(.reply("Early")), try await banner(.dismiss))
+    let responses = Task { [model] in
+      await model.respond(to: reply)
+      await model.respond(to: dismissal)
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    try await app.connect(phone)
+    #expect(try await phone.received("kdeconnect.notification.reply").string("message") == "Early")
+    // It is dismissed as soon as it is listed.
+    try await phone.send(Packet(type: "kdeconnect.notification", body: ["id": .string("a"), "title": .string("Ann"), "isClearable": .bool(true)]))
+    await responses.value
+    try await app.soon("dismissed") { try app.device.notifications.isEmpty }
+    #expect(model.unsentReplies.isEmpty && app.banners.notices.isEmpty)
     await app.stop(phone)
   }
 
@@ -227,6 +267,20 @@ struct NotificationTests {
     try await app.soon("shown") { app.banners.shown == ["a"] }
     model.unpair(try app.device)
     try await app.soon("forgotten") { app.banners.shown.isEmpty && app.icons.url(for: "ab", device: id) == nil }
+    await app.stop(phone)
+  }
+
+  /// Its banner is still waiting for the icon at that moment.
+  @Test func unpairingStopsWaitingBanners() async throws {
+    try await start()
+    var packet = Packet(type: "kdeconnect.notification", body: ["id": .string("a"), "title": .string("Ann"), "payloadHash": .string("ab")])
+    packet.payloadSize = 100
+    try await phone.send(packet, payload: [UInt8](repeating: 1, count: 100), fault: .stall)
+    try await app.soon("listed") { try app.device.notifications.count == 1 }
+    #expect(app.banners.shown.isEmpty)
+    model.unpair(try app.device)
+    try await Task.sleep(for: .milliseconds(1300))
+    #expect(app.banners.shown.isEmpty)
     await app.stop(phone)
   }
 

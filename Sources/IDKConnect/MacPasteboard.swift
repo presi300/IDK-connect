@@ -27,11 +27,14 @@ import KDEConnectKit
     }
   }
 
+  // Copied files bring their names as text.
+  var hasText: Bool { !isPrivate && types.contains(.string) && !types.contains(.fileURL) }
+  private var isPrivate: Bool { !types.isDisjoint(with: Self.privateTypes) }
+  private var types: Set<NSPasteboard.PasteboardType> { Set(pasteboard.types ?? []) }
+
   func content() -> PasteboardContent {
-    let types = Set(pasteboard.types ?? [])
-    if !types.isDisjoint(with: Self.privateTypes) { return .privateText }
-    // Copied files bring their names as text.
-    guard types.contains(.string), !types.contains(.fileURL), let text = pasteboard.string(forType: .string), !text.isEmpty else { return .nothing }
+    if isPrivate { return .privateText }
+    guard hasText, let text = pasteboard.string(forType: .string), !text.isEmpty else { return .nothing }
     return .text(text)
   }
 

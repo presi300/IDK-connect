@@ -2,6 +2,7 @@ import Foundation
 import NIOCore
 import NIOSSL
 import NIOTLS
+import Synchronization
 
 /// An encrypted connection to a device whose identity has been checked.
 public final class Link: Sendable {
@@ -26,6 +27,30 @@ public final class Link: Sendable {
 
   public func send(_ packet: Packet) async throws {
     try await channel.writeAndFlush(ByteBuffer(bytes: packet.encoded())).get()
+  }
+
+  /// Returns once the device's system has everything that was sent. A device that has just gone doesn't show otherwise,
+  /// because this Mac keeps the bytes and tries again for a while.
+  func sendConfirmed(_ packet: Packet, within limit: Duration) async throws {
+    let bytes = ByteBuffer(bytes: try packet.encoded())
+    let written = channel.eventLoop.makePromise(of: Void.self), progress = Progress()
+    written.futureResult.whenComplete { progress.set($0) }
+    channel.writeAndFlush(bytes, promise: written)
+    let deadline = ContinuousClock.now + limit
+    while ContinuousClock.now < deadline {
+      if let result = progress.result {
+        try result.get()
+        if try await channel.getOption(SocketOptions.unconfirmedBytes).get() == 0 { return }
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    throw ManagerError.notConfirmed
+  }
+
+  private final class Progress: Sendable {
+    private let state = Mutex<Result<Void, any Error>?>(nil)
+    var result: Result<Void, any Error>? { state.withLock { $0 } }
+    func set(_ result: Result<Void, any Error>) { state.withLock { $0 = result } }
   }
 
   /// Sends without waiting, so a device that stopped reading can't hold us up. Order is kept.

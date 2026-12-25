@@ -42,8 +42,8 @@ public struct NotificationList: Sendable {
     guard !id.isEmpty, id.utf8.count <= 1000 else { return .none }
     let index = all.firstIndex { $0.id == id }
     if packet.bool("isCancel") == true {
-      guard let index else { return .none }
-      all.remove(at: index)
+      // Its banner may still be there even if it isn't in the list.
+      if let index { all.remove(at: index) }
       return .removed(id)
     }
 

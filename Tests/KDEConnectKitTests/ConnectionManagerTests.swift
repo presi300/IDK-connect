@@ -446,7 +446,8 @@ struct ConnectionManagerTests {
     #expect(await harness.handler(id)?.disconnections == 1)
     try await harness.waitFor("unpaired", id) { $0.pairing == .unpaired }
     try await phone.send(Packet(type: "kdeconnect.ping"))
-    try await Task.sleep(for: .milliseconds(50))
+    // The Mac answers that it isn't paired. Pairing before that arrives would look like a refusal.
+    #expect(try await phone.received("kdeconnect.pair").bool("pair") == false)
     #expect(await harness.handler(id)?.received.isEmpty == true)
     // And it can be paired again straight away.
     try await harness.pair(phone)

@@ -327,6 +327,33 @@ struct ReliabilityTests {
     await phone.stop()
   }
 
+  /// Sending succeeds as soon as this Mac's own system has the bytes. That says nothing about the device.
+  @Test func sentIsNotConfirmed() async throws {
+    let mac = try DeviceIdentity.generate(name: "Mac", type: .laptop, now: .now)
+    let phone = try SimulatedPhone()
+    let handshaker = Handshaker(identity: mac, capabilities: { _ in .init() }, trusted: { _ in nil })
+    let link = try await handshaker.connect(host: "127.0.0.1", port: phone.start(), deviceID: phone.identity.id, protocolVersion: 8)
+    try await phone.waitUntilConnected()
+    let small = Packet(type: "kdeconnect.ping", body: ["message": .string("Hello")])
+    try await link.sendConfirmed(small, within: .seconds(5))
+    #expect(try await phone.received("kdeconnect.ping").string("message") == "Hello")
+
+    await phone.vanish()
+    // Until nothing more is taken at the other end, but this end still has room.
+    let filler = Packet(type: "kdeconnect.ping", body: ["message": .string(String(repeating: "x", count: 8_000))])
+    func isStuck() async throws -> Bool { try await link.channel.getOption(SocketOptions.unconfirmedBytes).get() > 0 }
+    try await eventually("bytes that stay unconfirmed", within: .seconds(20)) {
+      try await link.send(filler)
+      guard try await isStuck() else { return false }
+      try await Task.sleep(for: .milliseconds(300))
+      return try await isStuck()
+    }
+    try await link.send(small)
+    await #expect(throws: ManagerError.notConfirmed) { try await link.sendConfirmed(small, within: .milliseconds(300)) }
+    await link.close()
+    await phone.stop()
+  }
+
   @Test func readingKeepsTheQueueOpen() async throws {
     let mac = try DeviceIdentity.generate(name: "Mac", type: .laptop, now: .now)
     let phone = try SimulatedPhone()

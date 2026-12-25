@@ -7,6 +7,8 @@ import Foundation
   var access: PasteboardAccess { get }
   /// Looks at the kinds of content first, and reads text only if there is some and it isn't marked private.
   func content() -> PasteboardContent
+  /// Whether there is text that `content` would read.
+  var hasText: Bool { get }
   /// Reads text also if it is private. Only for when the user has confirmed it.
   func privateText() -> String?
   /// Returns the change count afterwards.

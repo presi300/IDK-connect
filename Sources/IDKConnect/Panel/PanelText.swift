@@ -76,6 +76,14 @@ func nowPlayingSubtitle(_ player: PhonePlayer) -> String {
   [player.artist, player.name == player.title ? "" : player.name].filter { !$0.isEmpty }.joined(separator: ", ")
 }
 
+func unsentText(_ title: String, _ problem: UnsentReply.Problem) -> String {
+  switch problem {
+  case .notSent: "Your reply to \(title) wasn't sent."
+  case .notConfirmed: "Your reply to \(title) may not have arrived. Check your phone before trying again."
+  case .gone: "Your reply to \(title) wasn't sent. The phone no longer has this notification, so it can't be answered from here."
+  }
+}
+
 /// nil means there is nothing worth saying.
 func pairingFailureText(_ failure: PairingFailure) -> String? {
   switch failure {

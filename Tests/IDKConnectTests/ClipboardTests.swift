@@ -150,6 +150,9 @@ struct AppClipboardTests {
     model.checkClipboardAccess()
     #expect(model.clipboardAccess == .mustAsk && app.pasteboard.reads == 0)
     model.allowClipboard()
+    #expect(app.pasteboard.reads == 0 && !model.hasAskedForClipboard && model.result == "Copy some text first, then try again")
+    app.pasteboard.copy("text")
+    model.allowClipboard()
     #expect(app.pasteboard.reads == 1 && model.hasAskedForClipboard)
     app.pasteboard.access = .allowed
     model.checkClipboardAccess()

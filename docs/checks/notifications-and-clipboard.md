@@ -11,7 +11,7 @@ With the owner's phone. "Not run" means nobody has tried it.
 | Notifications already there when connecting are listed, without a burst of banners | Works |
 | Removing one on the phone removes it on the Mac | Works |
 | Icons arrive | 11 were fetched; whether they look right wasn't said |
-| Dismissing on the Mac, from the panel and from the banner | Not confirmed |
+| Dismissing on the Mac removes it on the phone | Works; not said whether from the panel, the banner or both |
 | Own reply doesn't come back as a new banner | Not confirmed |
 | A reply typed while Wi-Fi goes off is kept | Not run |
 | Several messages in one chat | Not run |
