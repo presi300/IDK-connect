@@ -16,7 +16,8 @@ final class LocalNotifier: NSObject, UserNotifier, UNUserNotificationCenterDeleg
   /// Asks the user, if they haven't been asked yet.
   func requestPermission() async { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
 
-  func isDenied() async -> Bool { await center.notificationSettings().authorizationStatus == .denied }
+  /// False also while the user hasn't answered yet.
+  func isAllowed() async -> Bool { await center.notificationSettings().authorizationStatus == .authorized }
 
   func notify(title: String, body: String, id: String) async {
     let content = UNMutableNotificationContent()

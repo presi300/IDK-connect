@@ -50,10 +50,13 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
 public struct ManagerSnapshot: Sendable, Equatable {
   public var devices: [DeviceSnapshot]
   public var nextAttempt: Date?
+  /// What stops every device from connecting, if that is known.
+  public var problem: Diagnosis?
 
-  public init(devices: [DeviceSnapshot], nextAttempt: Date?) {
+  public init(devices: [DeviceSnapshot], nextAttempt: Date?, problem: Diagnosis? = nil) {
     self.devices = devices
     self.nextAttempt = nextAttempt
+    self.problem = problem
   }
 }
 
@@ -79,8 +82,8 @@ public actor ConnectionManager {
     var pairing: PairingMachine
     var pairingFailure: PairingFailure?
     var pairingTimer: Task<Void, Never>?
-    /// The old device to remove if this pairing succeeds.
-    var replaces: String?
+    /// The settings it had, when it forgot this Mac and is asking to pair again.
+    var formerSettings: DeviceSettings?
     var features: Features?
     var battery: BatteryLevel?
     var identityMismatch = false
@@ -208,7 +211,8 @@ public actor ConnectionManager {
 
   private func snapshot() -> ManagerSnapshot {
     ManagerSnapshot(
-      devices: devices.values.map(snapshot).sorted { ($0.name, $0.id) < ($1.name, $1.id) }, nextAttempt: nextAttempt)
+      devices: devices.values.map(snapshot).sorted { ($0.name, $0.id) < ($1.name, $1.id) }, nextAttempt: nextAttempt,
+      problem: conditions.diagnosis == .notAnswering ? nil : conditions.diagnosis)
   }
 
   private func snapshot(_ device: Device) -> DeviceSnapshot {
@@ -313,6 +317,7 @@ public actor ConnectionManager {
   // MARK: Looking for devices
 
   private var missing: [TrustedDevice] { trusted.values.filter { devices[$0.id]?.soundLink == nil } }
+  private var welcomesStrangers: Bool { isVisible || isAdding }
   private var needsToLook: Bool { isRunning && (isAdding || !missing.isEmpty) }
 
   /// Makes sure we are looking exactly when there is something to look for.
@@ -363,7 +368,7 @@ public actor ConnectionManager {
   }
 
   private func handleFound(_ found: DiscoveredDevice) {
-    guard isRunning, trusted[found.id] != nil || isVisible || isAdding else { return }
+    guard isRunning, trusted[found.id] != nil || welcomesStrangers else { return }
     // Phones announce themselves again and again. Only a new address is news.
     if let link = devices[found.id]?.soundLink, link.remoteAddress == found.host { return }
     guard outgoing.admit(found.host, isKnown: trusted[found.id] != nil) else { return }
@@ -456,7 +461,7 @@ public actor ConnectionManager {
       let handshaker = Handshaker(identity: identity, capabilities: capabilities, trusted: { [weak self] id in
         claimed.withLock { $0 = id }
         return await self?.trusted[id]
-      }, proved: { [weak self] id in
+      }, welcomesStrangers: { [weak self] in await self?.welcomesStrangers ?? false }, proved: { [weak self] id in
         proved.withLock { $0 = id }
         await self?.beginReplacing(id)
       }, stepTimeout: stepTimeout)
@@ -549,7 +554,7 @@ public actor ConnectionManager {
     let current = devices[id]?.link
     if let current, current.peer.certificateDER != link.peer.certificateDER { return "another device is connected with this ID" }
     guard !isPaired else { return nil }
-    guard isVisible || isAdding else { return "not visible to new devices" }
+    guard welcomesStrangers else { return "not visible to new devices" }
     let strangers = devices.values.filter { $0.link != nil && trusted[$0.id] == nil && $0.id != id }
     if current == nil, strangers.count >= Self.unpairedLimit { return "too many unpaired devices" }
     if strangers.count(where: { $0.link?.remoteAddress == link.remoteAddress }) >= perAddressLimit { return "too many unpaired devices at one address" }
@@ -726,17 +731,24 @@ public actor ConnectionManager {
 
   // MARK: Pairing
 
-  public func requestPairing(_ id: String, replacing oldID: String? = nil) async {
-    guard devices[id]?.liveLink != nil else { return }
-    devices[id]?.replaces = oldID
+  public func requestPairing(_ id: String) async {
     await handlePairing(.userRequests, id)
   }
 
   /// `code` is the one the user compared. If another request has come since, that one isn't accepted.
-  public func acceptPairing(_ id: String, code: String, replacing oldID: String?) async {
+  public func acceptPairing(_ id: String, code: String) async {
     guard devices[id]?.pairing.state == .requestedByPeer(code: code) else { return }
-    devices[id]?.replaces = oldID
     await handlePairing(.userAccepts, id)
+  }
+
+  /// Removes a missing device that the user says is the same one as `newID`, which keeps its settings.
+  public func replace(_ oldID: String, with newID: String) async {
+    guard oldID != newID, let old = trusted[oldID], trusted[newID] != nil, devices[oldID]?.link == nil else { return }
+    trusted[newID]?.settings = old.settings
+    await save(newID)
+    // It may have connected while that was being saved.
+    guard devices[oldID]?.link == nil else { return }
+    await forget(oldID)
   }
 
   public func cancelPairing(_ id: String) async { await handlePairing(.userCancels, id) }
@@ -769,6 +781,7 @@ public actor ConnectionManager {
     if effect.didUnpair {
       device.features = nil
       device.battery = nil
+      if case .requestedByPeer = device.pairing.state { device.formerSettings = trusted[id]?.settings }
       trusted[id] = nil
     }
     devices[id] = device
@@ -798,11 +811,10 @@ public actor ConnectionManager {
 
   /// Saves the new pairing. Without that it would be forgotten at the next launch, so it doesn't count.
   private func finishPairing(_ id: String, _ link: Link) async -> Bool {
-    let old = devices[id]?.replaces.flatMap { $0 == id ? nil : trusted[$0] }
-    devices[id]?.replaces = nil
     let device = TrustedDevice(
       id: id, name: link.peer.name, type: link.peer.type, certificateDER: link.peer.certificateDER, protocolVersion: link.peer.protocolVersion,
-      lastAddress: link.remoteAddress, lastSeen: now(), settings: old?.settings ?? .init())
+      lastAddress: link.remoteAddress, lastSeen: now(), settings: devices[id]?.formerSettings ?? .init())
+    devices[id]?.formerSettings = nil
     // Raised and trusted first: the device may send a lot as soon as it hears yes.
     trusted[id] = device
     limitPackets(from: id, to: PacketLimit.paired)
@@ -823,7 +835,6 @@ public actor ConnectionManager {
       return false
     }
     await log.add("paired", device: id)
-    if let old, devices[old.id]?.liveLink == nil { await forget(old.id) }
     return true
   }
 
@@ -892,7 +903,7 @@ public actor ConnectionManager {
   }
 
   private func closeUnwelcome() async {
-    guard !isVisible, !isAdding else { return }
+    guard !welcomesStrangers else { return }
     await disconnect(devices.keys.filter { trusted[$0] == nil }, because: "not visible to new devices")
   }
 

@@ -35,13 +35,22 @@ struct GeneralSettingsView: View {
 
   var body: some View {
     Form {
+      if !model.notificationsAllowed {
+        Section {
+          WarningText(text: "Notifications are off, so you won't hear about pings, a low battery or phones that want to pair.")
+          Button("Open Notification settings") {
+            let id = Bundle.main.bundleIdentifier ?? ""
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
+          }
+        }
+      }
       Section {
         TextField("This Mac's name", text: $name).onSubmit(rename)
         if name != model.macName { Button("Save name", action: rename) }
         if isWrongName { WarningText(text: "Use at least one letter or number.") }
         Toggle(isOn: $model.isVisible) {
           Text("Visible to new devices")
-          Text("When this is off, only paired devices can find this Mac, except while you add a device.")
+          Text("When this is off, new devices can't pair with this Mac, except while you add a device. Its name can still be seen on your network.")
         }
       }
       Section {

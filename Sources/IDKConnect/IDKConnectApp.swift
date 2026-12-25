@@ -23,6 +23,10 @@ enum IDKConnectApp {
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
   private var settingsWindow: NSWindow?
+  private var checkNotifications: () async -> Void = {}
+
+  /// The user may be coming back from System Settings.
+  func applicationDidBecomeActive(_ notification: Notification) { Task { await checkNotifications() } }
 
   func applicationDidFinishLaunching(_ notification: Notification) { Task { await launch() } }
 
@@ -49,10 +53,11 @@ enum IDKConnectApp {
 
     let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom,
                          macName: identity.name, identityStore: identityStore, log: log)
+    checkNotifications = { model.notificationsAllowed = await notifier.isAllowed() }
     model.openSettings = { [weak self] in self?.openSettings(model) }
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }
-      Task { model.notificationsDenied = await notifier.isDenied() }
+      Task { model.notificationsAllowed = await notifier.isAllowed() }
     }
     Task { await model.follow() }
     let connect = { [weak self] in
@@ -61,11 +66,13 @@ enum IDKConnectApp {
       let systemEvents = SystemEvents { await manager.handle($0) }
       systemEvents.start()
       self?.systemEvents = systemEvents
+      model.notificationsAllowed = await notifier.isAllowed()
       await notifier.requestPermission()
-      model.notificationsDenied = await notifier.isDenied()
+      model.notificationsAllowed = await notifier.isAllowed()
     }
     // Starting is what makes macOS ask for permission, so the user hears why first.
     if model.hasSeenWelcome {
+      if model.startupNotice != nil { statusItem?.open() }
       await connect()
     } else {
       model.onWelcomeFinished = { Task { await connect() } }

@@ -29,9 +29,15 @@ import Observation
   }
   /// What came of the last ping, shown briefly.
   private(set) var pingResult: String?
-  var notificationsDenied = false
+  /// Whether macOS shows our notifications.
+  var notificationsAllowed = true
   /// The device the user chose last.
   var selectedID: String? { didSet { defaults.set(selectedID, forKey: Self.selectionKey) } }
+
+  /// The device whose code is shown. It stays until that pairing ends, so that no other device can take its place
+  /// just as the user presses Pair.
+  private var pairingID: String?
+  private var possibleReplacement: (oldID: String, newID: String)?
 
   @ObservationIgnored let manager: ConnectionManager
   @ObservationIgnored var onWelcomeFinished: () -> Void = {}
@@ -46,6 +52,7 @@ import Observation
   private static let selectionKey = "selectedDevice"
   private static let welcomeKey = "hasSeenWelcome"
   private static let addressesKey = "savedAddresses"
+  private static let noticeKey = "pairingsWereLost"
   private static let hiddenKey = "hiddenFromNewDevices"
 
   init(manager: ConnectionManager, notifier: any UserNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil,
@@ -60,7 +67,9 @@ import Observation
     hasSeenWelcome = defaults.bool(forKey: Self.welcomeKey)
     savedAddresses = defaults.stringArray(forKey: Self.addressesKey) ?? []
     isVisible = !defaults.bool(forKey: Self.hiddenKey)
-    if recoveredFrom != nil {
+    // The damaged file is moved away at once, so a later launch wouldn't know about it.
+    if recoveredFrom != nil { defaults.set(true, forKey: Self.noticeKey) }
+    if defaults.bool(forKey: Self.noticeKey) {
       startupNotice = "Your paired devices couldn't be read, so you'll need to pair again. A copy of the old file was kept."
     }
   }
@@ -86,9 +95,7 @@ import Observation
     return .addDevice
   }
 
-  private var pairingDevice: DeviceSnapshot? {
-    incomingRequest ?? snapshot.devices.first { if case .requested = $0.pairing { true } else { false } }
-  }
+  private var pairingDevice: DeviceSnapshot? { snapshot.devices.first { $0.id == pairingID && $0.isPairing } }
 
   /// Whether to look for devices that aren't paired yet. Not while the panel is closed, except to finish pairing.
   var wantsNewDevices: Bool {
@@ -117,12 +124,24 @@ import Observation
   func tryNow() { Task { await manager.handle(.userTriedNow) } }
 
   func requestPairing(_ device: DeviceSnapshot) {
-    Task { await manager.requestPairing(device.id, replacing: device.likelyReinstallOf) }
+    Task { await manager.requestPairing(device.id) }
   }
 
   func accept(_ device: DeviceSnapshot) {
     guard let code = device.requestedCode else { return }
-    Task { await manager.acceptPairing(device.id, code: code, replacing: device.likelyReinstallOf) }
+    Task { await manager.acceptPairing(device.id, code: code) }
+  }
+
+  /// A device that was just paired, and the missing one it may be after a reinstall.
+  var replacement: (old: DeviceSnapshot, new: DeviceSnapshot)? {
+    guard let possibleReplacement, let old = pairedDevices.first(where: { $0.id == possibleReplacement.oldID }), old.connection != .connected,
+          let new = pairedDevices.first(where: { $0.id == possibleReplacement.newID }) else { return nil }
+    return (old, new)
+  }
+
+  func answerReplacement(isSame: Bool) {
+    if isSame, let replacement { Task { await manager.replace(replacement.old.id, with: replacement.new.id) } }
+    possibleReplacement = nil
   }
 
   func cancelPairing(_ device: DeviceSnapshot) { Task { await manager.cancelPairing(device.id) } }
@@ -176,10 +195,13 @@ import Observation
     for address in savedAddresses { try? await manager.addAddress(address) }
   }
 
-  /// Without notifications, the menu bar icon is the only way to say that a phone is asking to pair.
-  var needsBadge: Bool { notificationsDenied && incomingRequest != nil }
+  /// A notification is easily missed, so the menu bar icon also says that a phone is asking to pair.
+  var needsBadge: Bool { !isPanelOpen && incomingRequest != nil }
 
-  func dismissStartupNotice() { startupNotice = nil }
+  func dismissStartupNotice() {
+    startupNotice = nil
+    defaults.removeObject(forKey: Self.noticeKey)
+  }
 
   /// Keeps up with the manager until cancelled.
   func follow() async {
@@ -189,12 +211,14 @@ import Observation
   /// Returns the task that tells the user about a new request, if there is one.
   @discardableResult
   func show(_ snapshot: ManagerSnapshot) -> Task<Void, Never>? {
-    let unpaired = Set(newDevices.map(\.id))
+    let unpaired = Dictionary(newDevices.map { ($0.id, $0) }) { $1 }
     self.snapshot = snapshot
-    if let new = pairedDevices.first(where: { unpaired.contains($0.id) }) {
+    if let new = pairedDevices.first(where: { unpaired[$0.id] != nil }) {
+      if let oldID = unpaired[new.id]?.likelyReinstallOf { possibleReplacement = (oldID, new.id) }
       selectedID = new.id
       isAddingDevice = false
     }
+    if pairingDevice == nil { pairingID = snapshot.devices.first { $0.isPairing }?.id }
     updateSearch()
     let asking = snapshot.devices.filter { device in device.requestedCode.map { $0 != seenCodes[device.id] } ?? false }
     seenCodes = Dictionary(snapshot.devices.compactMap { device in device.requestedCode.map { (device.id, $0) } }) { $1 }
@@ -210,6 +234,13 @@ import Observation
 }
 
 extension DeviceSnapshot {
+  var isPairing: Bool {
+    switch pairing {
+    case .requested, .requestedByPeer: true
+    case .unpaired, .paired: false
+    }
+  }
+
   /// The code to compare when the device is asking to pair.
   var requestedCode: String? { if case .requestedByPeer(let code) = pairing { code } else { nil } }
 }

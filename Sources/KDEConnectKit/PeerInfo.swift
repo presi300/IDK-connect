@@ -1,6 +1,6 @@
 public enum HandshakeError: Error, Equatable {
   case timedOut, invalidIdentity, wrongTarget, unsupportedVersion(Int), versionDowngrade
-  case identityChanged, certificateMismatch, peerClosed
+  case identityChanged, certificateMismatch, peerClosed, notWelcome
 }
 
 /// What another device says about itself, with the certificate it proved it holds.

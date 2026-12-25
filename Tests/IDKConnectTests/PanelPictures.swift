@@ -21,7 +21,7 @@ struct PanelPictures {
     let manager = ConnectionManager(
       identity: try .generate(name: "Mac", type: .laptop, now: .now), trust: MemoryTrustStore(), discovery: LANDiscovery(),
       listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _, _ in [] })
-    let model = AppModel(manager: manager, notifier: SilentNotifier(), defaults: try #require(UserDefaults(suiteName: "pictures-\(UUID().uuidString)")),
+    let model = AppModel(manager: manager, notifier: SilentNotifier(), defaults: MemoryDefaults(),
                          recoveredFrom: damaged ? URL(filePath: "/x") : nil, macName: "Studio")
     if welcomed { model.finishWelcome() }
     model.show(ManagerSnapshot(devices: devices, nextAttempt: .now.addingTimeInterval(12)))
@@ -33,6 +33,11 @@ struct PanelPictures {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let adding = try model([phone(), phone(.connected, .unpaired, id: "b", name: "Pixel 9", failure: .clocksDiffer), phone(.connected, .unpaired, id: "c", name: "Kitchen tablet")])
     adding.isAddingDevice = true
+    let replacing = try model([phone(.disconnected(.notAnswering)), phone(.connected, .requested(code: "1"), id: "b", reinstallOf: "a")])
+    replacing.show(ManagerSnapshot(devices: [phone(.disconnected(.notAnswering)), phone(id: "b", battery: 70)], nextAttempt: nil))
+    let offline = try model([])
+    offline.show(ManagerSnapshot(devices: [], nextAttempt: nil, problem: .portsInUse))
+    let long = String(repeating: "W", count: 32)
     let states: [(String, AppModel)] = [
       ("connected", try model([phone(battery: 82)])),
       ("low-two-phones", try model([phone(battery: 9), phone(id: "b", name: "Work phone")])),
@@ -45,8 +50,12 @@ struct PanelPictures {
       ("asking", try model([phone(.connected, .requested(code: "4F2A 91C7"))])),
       ("adding", adding),
       ("empty-damaged", try model([], damaged: true)),
+      ("replacing", replacing),
+      ("adding-blocked", offline),
+      ("long-names", try model([phone(name: long, battery: 82), phone(id: "b", name: long)])),
       ("welcome", try model([], welcomed: false)),
     ]
+    states[0].1.notificationsAllowed = false
     for (name, dark) in [("light", false), ("dark", true)] {
       let panels = HStack(alignment: .top, spacing: 24) {
         ForEach(0..<4, id: \.self) { column in

@@ -196,11 +196,11 @@ final class Harness: Sendable {
   }
 
   /// Pairs with a phone that is already connected, starting from the phone.
-  func pair(_ phone: SimulatedPhone, replacing old: String? = nil) async throws {
+  func pair(_ phone: SimulatedPhone) async throws {
     let id = await phone.identity.id
     let asking = Task { try await phone.pair() }
     let code = try await waitForCode(id)
-    await manager.acceptPairing(id, code: code, replacing: old)
+    await manager.acceptPairing(id, code: code)
     try await asking.value
     try await waitFor("paired", id) { $0.pairing == .paired }
   }

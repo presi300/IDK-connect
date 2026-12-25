@@ -16,8 +16,9 @@ struct DeviceView: View {
           status
         }
         Spacer(minLength: 0)
-        if let battery = device.battery { batteryText(battery) }
+        if let battery = device.battery { batteryText(battery).fixedSize() }
       }
+      if let replacement = model.replacement, replacement.new.id == device.id { ReplaceView(model: model, old: replacement.old) }
       switch device.connection {
       case .connected: actions
       case .connecting: tryAgain
@@ -39,11 +40,11 @@ struct DeviceView: View {
         }
       } label: {
         HStack(spacing: 6) {
-          Text(device.name).font(.system(size: 17, weight: .semibold))
+          Text(device.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
           Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
         }
       }
-      .menuStyle(.button).buttonStyle(.plain).fixedSize()
+      .menuStyle(.button).buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
       .accessibilityLabel("Device: \(device.name)")
     } else {
       Text(device.name).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
@@ -110,6 +111,24 @@ struct ReinstallView: View {
       if let failure = device.pairingFailure.flatMap(pairingFailureText) { WarningText(text: failure) }
       Button("Pair \(device.name)") { model.requestPairing(device) }.buttonStyle(PanelButtonStyle())
     }
+  }
+}
+
+/// After pairing: is this the phone we already knew? Only the user can tell.
+struct ReplaceView: View {
+  let model: AppModel
+  let old: DeviceSnapshot
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("You already had a phone called \(old.name)").fontWeight(.semibold)
+      Text("If this is the same phone with KDE Connect reinstalled, the old entry can be removed. Its settings are kept.").foregroundStyle(.secondary)
+      HStack(spacing: 8) {
+        Button("Different phone") { model.answerReplacement(isSame: false) }.buttonStyle(PanelButtonStyle())
+        Button("Same phone") { model.answerReplacement(isSame: true) }.buttonStyle(PanelButtonStyle())
+      }
+    }
+    .fixedSize(horizontal: false, vertical: true)
   }
 }
 

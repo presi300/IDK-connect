@@ -293,8 +293,11 @@ struct ConnectionManagerTests {
 
     await harness.manager.setVisibleToNewDevices(false)
     try await phone.waitUntilDisconnected()
+    // Turned away before the encrypted part, or the phone would list this Mac for a moment.
+    let connections = await phone.connectionCount
     try? await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
-    try await phone.waitUntilDisconnected()
+    try await eventually("turned away") { await harness.log.text().contains("notWelcome") }
+    #expect(await phone.connectionCount == connections)
     await harness.discovery.find(phone.identity, port: try phone.start())
     try await Task.sleep(for: .milliseconds(50))
     #expect(harness.device(id) == nil && phone.arrivals.isEmpty)
@@ -423,7 +426,7 @@ struct ConnectionManagerTests {
     try await harness.waitUntilConnected(id)
     let asking = Task { try await phone.pair() }
     let code = try await harness.waitForCode(id)
-    await harness.manager.acceptPairing(id, code: code, replacing: nil)
+    await harness.manager.acceptPairing(id, code: code)
     await #expect(throws: PhoneError.rejected) { try await asking.value }
     try await harness.waitFor("failure", id) { $0.pairing == .unpaired && $0.pairingFailure == .notSaved }
     await harness.manager.stop()
@@ -509,7 +512,7 @@ struct ConnectionManagerTests {
     await two.stop()
   }
 
-  @Test func suggestsReinstallAndReplacingKeepsSettings() async throws {
+  @Test func suggestsReinstallAndReplacesOnlyWhenTold() async throws {
     let phone = try SimulatedPhone()
     let oldID = await phone.identity.id
     var device = trusted(await phone.identity)
@@ -523,12 +526,61 @@ struct ConnectionManagerTests {
     try await harness.waitFor("suggestion", newID) { $0.likelyReinstallOf == oldID }
     #expect(await harness.trust.all().map(\.id) == [oldID])
 
-    try await harness.pair(phone, replacing: oldID)
+    // It could just as well be someone else's phone with the same name.
+    try await harness.pair(phone)
+    #expect(Set(await harness.trust.all().map(\.id)) == [oldID, newID])
+    #expect(await harness.trust.device(id: newID)?.settings.lowBatteryAlert == true)
+
+    await harness.manager.replace(oldID, with: newID)
     #expect(await harness.trust.all().map(\.id) == [newID])
     #expect(await harness.trust.device(id: newID)?.settings.lowBatteryAlert == false)
-    #expect(harness.device(oldID) == nil)
+    try await eventually("gone") { harness.device(oldID) == nil }
     await harness.manager.stop()
     await phone.stop()
+  }
+
+  @Test func replacesOnlyAMissingDevice() async throws {
+    let mine = try SimulatedPhone(), other = try SimulatedPhone()
+    let mineID = await mine.identity.id, otherID = await other.identity.id
+    let harness = try await started(pairedWith: [mine, other])
+    try await mine.connect(toPort: harness.port(), targetID: harness.mac.id)
+    try await harness.waitUntilConnected(mineID)
+    await harness.manager.replace(mineID, with: otherID)
+    await harness.manager.replace(otherID, with: otherID)
+    await harness.manager.replace(otherID, with: "nobody")
+    #expect(await harness.trust.all().count == 2)
+    await harness.manager.stop()
+    await mine.stop()
+  }
+
+  @Test func pairingAgainKeepsSettings() async throws {
+    let phone = try SimulatedPhone()
+    let id = await phone.identity.id
+    var device = trusted(await phone.identity)
+    device.settings.lowBatteryAlert = false
+    let harness = try await Harness(paired: [device])
+    await harness.manager.start()
+    try await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
+    try await harness.waitUntilConnected(id)
+    try await harness.pair(phone)
+    #expect(await harness.trust.device(id: id)?.settings.lowBatteryAlert == false)
+    await harness.manager.stop()
+    await phone.stop()
+  }
+
+  /// With nothing paired, no device can carry the reason.
+  @Test func saysWhatIsWrongWithoutAnyDevice() async throws {
+    let harness = try await started()
+    #expect(harness.latest.problem == nil)
+    await harness.discovery.report(.localNetworkDenied)
+    try await eventually("denied") { harness.latest.problem == .localNetworkDenied }
+    await harness.discovery.report(.portsInUse)
+    try await eventually("ports") { harness.latest.problem == .portsInUse }
+    await harness.discovery.report(nil)
+    try await eventually("solved") { harness.latest.problem == nil }
+    await harness.manager.handle(.networkChanged(addresses: []))
+    try await eventually("offline") { harness.latest.problem == .noNetwork }
+    await harness.manager.stop()
   }
 
   @Test func noReinstallHintWhenOldDeviceIsConnected() async throws {

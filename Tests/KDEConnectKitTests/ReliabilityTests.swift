@@ -204,7 +204,7 @@ struct ReliabilityTests {
     let tricking = Task { try await impostor.pair() }
     #expect(try await harness.waitForCode(id) != shown)
     // The user compared the first code and presses Pair now.
-    await harness.manager.acceptPairing(id, code: shown, replacing: nil)
+    await harness.manager.acceptPairing(id, code: shown)
     #expect(await harness.trust.all().isEmpty)
     #expect(harness.device(id)?.pairing != .paired)
     asking.cancel()

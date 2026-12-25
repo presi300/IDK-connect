@@ -5,6 +5,8 @@ import SwiftUI
 struct PairingView: View {
   let model: AppModel
   let device: DeviceSnapshot
+  /// Off for a moment, so that a click meant for what was here before doesn't count.
+  @State private var canAccept = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -22,7 +24,11 @@ struct PairingView: View {
         // Neither is the default button, so pressing Return by habit can't pair.
         HStack(spacing: 8) {
           Button("Don't pair") { model.cancelPairing(device) }.buttonStyle(PanelButtonStyle())
-          Button("Pair") { model.accept(device) }.buttonStyle(PanelButtonStyle(isMain: true))
+          Button("Pair") { model.accept(device) }.buttonStyle(PanelButtonStyle(isMain: true)).disabled(!canAccept)
+            .task {
+              try? await Task.sleep(for: .milliseconds(700))
+              canAccept = true
+            }
         }
       } else {
         HStack {

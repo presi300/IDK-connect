@@ -9,14 +9,16 @@ struct AddDeviceView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       PanelTitle(title: "Add a device", subtitle: "Open KDE Connect on your phone, on the same Wi-Fi as this Mac.")
-      if model.newDevices.isEmpty {
+      if let problem = model.snapshot.problem {
+        DiagnosisView(diagnosis: problem)
+        Button("Try now") { model.tryNow() }.buttonStyle(PanelButtonStyle(isMain: problem != .localNetworkDenied))
+      } else if model.newDevices.isEmpty {
         HStack {
           ProgressView().controlSize(.small)
           Text("Looking for devices").foregroundStyle(.secondary)
         }
-      } else {
-        ForEach(model.newDevices) { device in row(device) }
       }
+      ForEach(model.newDevices) { device in row(device) }
       if isEnteringAddress {
         AddressField(model: model) { isEnteringAddress = false }
       } else {

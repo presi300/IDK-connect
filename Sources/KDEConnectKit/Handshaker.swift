@@ -12,15 +12,18 @@ public struct Handshaker: Sendable {
   private let capabilities: Capabilities
   private let trusted: @Sendable (String) async -> TrustedDevice?
   private let proved: @Sendable (String) async -> Void
+  private let welcomesStrangers: @Sendable () async -> Bool
   private let stepTimeout: Duration
 
-  /// `proved` is called when a trusted device has shown its certificate, before it hears our full identity.
+  /// `welcomesStrangers` tells whether devices we don't trust may connect to us. `proved` is called when a trusted device has shown its certificate, before it hears our full identity.
   public init(identity: DeviceIdentity, capabilities: Capabilities, trusted: @escaping @Sendable (String) async -> TrustedDevice?,
+              welcomesStrangers: @escaping @Sendable () async -> Bool = { true },
               proved: @escaping @Sendable (String) async -> Void = { _ in }, stepTimeout: Duration = .seconds(5)) {
     self.identity = identity
     self.capabilities = capabilities
     self.trusted = trusted
     self.proved = proved
+    self.welcomesStrangers = welcomesStrangers
     self.stepTimeout = stepTimeout
   }
 
@@ -84,6 +87,8 @@ public struct Handshaker: Sendable {
       deviceID = claimed.id
       version = claimed.protocolVersion
       device = await trusted(deviceID)
+      // Before the encrypted part, after which the other device would list us.
+      if device == nil, await !welcomesStrangers() { throw HandshakeError.notWelcome }
       try check(version: version, against: device)
     } catch {
       channel.close(promise: nil)

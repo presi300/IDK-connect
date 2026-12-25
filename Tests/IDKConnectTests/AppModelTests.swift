@@ -11,12 +11,10 @@ private actor RecordingNotifier: UserNotifier {
 @MainActor
 struct AppModelTests {
   private let notifier = RecordingNotifier()
-  private let defaults: UserDefaults
+  private let defaults: UserDefaults = MemoryDefaults()
   private let manager: ConnectionManager
 
   init() throws {
-    let suite = "idkconnect-tests-\(UUID().uuidString)"
-    defaults = try #require(UserDefaults(suiteName: suite))
     // Never started, so nothing here touches the network.
     manager = ConnectionManager(
       identity: try .generate(name: "Mac", type: .laptop, now: .now), trust: MemoryTrustStore(), discovery: LANDiscovery(),
@@ -89,22 +87,54 @@ struct AppModelTests {
     #expect(await notifier.titles.isEmpty)
   }
 
-  @Test func badgeWhenNotificationsDenied() {
+  /// The notification may never have been seen, whatever the permission says.
+  @Test func badgeWhileARequestWaits() {
     let model = model()
     model.show(snapshot(device("b", .requestedByPeer(code: "1"))))
-    #expect(!model.needsBadge)
-    model.notificationsDenied = true
     #expect(model.needsBadge)
+    model.isPanelOpen = true
+    #expect(!model.needsBadge)
+    model.isPanelOpen = false
     model.show(snapshot(device("b", .unpaired)))
     #expect(!model.needsBadge)
   }
 
-  @Test func noticeWhenPairedDevicesWereDamaged() {
+  @Test func damagedDevicesNoticeStaysUntilDismissed() {
     #expect(model().startupNotice == nil)
-    let model = model(recoveredFrom: URL(filePath: "/tmp/devices-damaged.json"))
-    #expect(model.startupNotice == "Your paired devices couldn't be read, so you'll need to pair again. A copy of the old file was kept.")
-    model.dismissStartupNotice()
-    #expect(model.startupNotice == nil)
+    let text = "Your paired devices couldn't be read, so you'll need to pair again. A copy of the old file was kept."
+    #expect(model(recoveredFrom: URL(filePath: "/tmp/devices-damaged.json")).startupNotice == text)
+    // The damaged file has been moved by now, so only the preferences still know.
+    let next = model()
+    #expect(next.startupNotice == text)
+    next.dismissStartupNotice()
+    #expect(next.startupNotice == nil)
+    #expect(model().startupNotice == nil)
+  }
+
+  // MARK: Same name
+
+  @Test func asksBeforeReplacingAfterPairing() {
+    let model = welcomed()
+    let old = device("a", connection: .disconnected(.notAnswering))
+    var new = device("b", .requestedByPeer(code: "1"))
+    new.likelyReinstallOf = "a"
+    model.show(snapshot(old, new))
+    #expect(model.replacement == nil)
+    model.show(snapshot(old, device("b")))
+    #expect(model.replacement?.old.id == "a" && model.replacement?.new.id == "b")
+    // It answered after all, so it can't be the same phone.
+    model.show(snapshot(device("a"), device("b")))
+    #expect(model.replacement == nil)
+    model.show(snapshot(old, device("b")))
+    model.answerReplacement(isSame: false)
+    #expect(model.replacement == nil)
+  }
+
+  @Test func doesNotAskAboutOtherPairings() {
+    let model = welcomed()
+    model.show(snapshot(device("a", connection: .disconnected(.notAnswering)), device("b", .requestedByPeer(code: "1"))))
+    model.show(snapshot(device("a", connection: .disconnected(.notAnswering)), device("b")))
+    #expect(model.replacement == nil)
   }
 
   // MARK: Which screen
@@ -121,15 +151,23 @@ struct AppModelTests {
     #expect(model().screen == .addDevice)
   }
 
-  @Test func pairingComesBeforeEverythingElse() {
+  /// The user may be about to press Pair, so nothing may take the place of what is shown.
+  @Test func pairingStaysUntilItEnds() {
     let model = welcomed()
     model.isAddingDevice = true
-    let asked = device("b", .requested(code: "1"))
-    model.show(snapshot(device("a"), asked))
-    #expect(model.screen == .pairing(asked))
-    let asking = device("c", .requestedByPeer(code: "2"))
-    model.show(snapshot(device("a"), asked, asking))
-    #expect(model.screen == .pairing(asking))
+    let mine = device("m", .requested(code: "1")), before = device("a", .requestedByPeer(code: "2")), after = device("z", .requestedByPeer(code: "3"))
+    model.show(snapshot(mine))
+    #expect(model.screen == .pairing(mine))
+    model.show(snapshot(before, mine, after))
+    #expect(model.screen == .pairing(mine))
+    model.show(snapshot(before, after))
+    #expect(model.screen == .pairing(before))
+    model.show(snapshot(after))
+    #expect(model.screen == .pairing(after))
+    model.show(snapshot(before, after))
+    #expect(model.screen == .pairing(after))
+    model.show(snapshot())
+    #expect(model.screen == .addDevice)
   }
 
   @Test func showsTheNewDeviceAfterPairing() {

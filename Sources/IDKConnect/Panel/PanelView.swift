@@ -18,7 +18,7 @@ struct PanelView: View {
       switch model.screen {
       case .welcome: WelcomeView(model: model)
       case .addDevice: AddDeviceView(model: model)
-      case .pairing(let device): PairingView(model: model, device: device)
+      case .pairing(let device): PairingView(model: model, device: device).id(device.id)
       case .device(let device): DeviceView(model: model, device: device).id(device.id)
       }
       if model.hasSeenWelcome {
