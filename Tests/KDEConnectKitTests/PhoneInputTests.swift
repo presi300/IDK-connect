@@ -440,8 +440,10 @@ struct PhoneControlTests {
     #expect(try await phone.received("kdeconnect.mousepad.request").string("key") == "first")
     try await #require(box.channel).setOption(.autoRead, value: false).get()
     try await Task.sleep(for: .milliseconds(100))
-    for number in 0..<250 {
-      session.add { $0.type("late \(number)") }
+    // Far more than macOS takes, which differs between Macs, but not too many keys for the sender.
+    let count = 180, padding = String(repeating: ".", count: 900)
+    for number in 0..<count {
+      session.add { $0.type("late \(number)\(padding)") }
       try await Task.sleep(for: .milliseconds(1))
     }
     if isReplaced {
@@ -455,8 +457,8 @@ struct PhoneControlTests {
       try await Task.sleep(for: .milliseconds(300))
       var late = 0
       while (try? await phone.received("kdeconnect.mousepad.request", within: .milliseconds(200))) != nil { late += 1 }
-      // The relay takes some even though it doesn't read. Without a limit, all 250 arrive.
-      #expect(late < 125, "only what was on its way already")
+      // The relay takes some even though it doesn't read. Without a limit, all arrive.
+      #expect(late < count - 40, "only what was on its way already")
     }
     session.finish()
     try? await network.close()
