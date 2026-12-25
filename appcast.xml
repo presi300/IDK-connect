@@ -3,13 +3,13 @@
   <channel>
     <title>IDK Connect</title>
     <item>
-      <title>0.1.0-beta.4</title>
-      <pubDate>Fri, 25 Dec 2026 20:51:11 +0000</pubDate>
-      <sparkle:version>4</sparkle:version>
-      <sparkle:shortVersionString>0.1.0-beta.4</sparkle:shortVersionString>
+      <title>0.5</title>
+      <pubDate>Fri, 25 Dec 2026 21:57:55 +0000</pubDate>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>0.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="markdown"><![CDATA[- Your phone can be a presentation remote: change slides, start and end the presentation, and point at things by tilting the phone. Turn on "Control this Mac" in Settings, then choose the presentation remote in KDE Connect on the phone.]]></description>
-      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.1.0-beta.4/IDK-Connect-0.1.0-beta.4.dmg" type="application/octet-stream" sparkle:edSignature="S1u2wA0XQM2UhdOClA1xpP/HJ32Z8+pzHzr1dRVfVq8Ud4/YBIB1nd6K2xEdqgzkUFUunHsFIS53307mTkrABA==" length="8073814"/>
+      <description sparkle:format="markdown"><![CDATA[- Your phone can run commands on this Mac: lock the screen, turn off the display, start the screen saver, or run a shortcut or a command of your own. Add them in Settings, under Commands, and turn it on for your phone there. They then appear in KDE Connect on the phone, under Run command.]]></description>
+      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.5/IDK-Connect-0.5.dmg" type="application/octet-stream" sparkle:edSignature="oCITZYFzIdUjniPXPuydj1qDOXsL+hYFtPjvdBb0MVHIfuvXQy+0zyNUSscGf1GtAeOhkWF6IfDrSUTZ+OdUAw==" length="8178893"/>
     </item>
   </channel>
 </rss>
