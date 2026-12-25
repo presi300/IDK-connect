@@ -13,3 +13,6 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | Changing the volume or output on the Mac | the phone follows | not run |
 | Connecting or removing headphones | the list changes | not run |
 | Screen without a volume of its own | the slider goes back to full | not run |
+| The phone's volume keys | change the output in use | only on the page for media controls, see V3 in `docs/decisions.md` |
+
+The owner tried it and said "mostly works", naming only the volume keys. The rows weren't reported one by one.

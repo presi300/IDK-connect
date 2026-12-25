@@ -173,3 +173,4 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - C7 media isn't paused during calls, only muted. macOS offers a combined play and pause key, so the app must know whether something is playing. Core Audio says which apps have their sound output open: measured on 2026-12-25, TIDAL closed it at once when paused (two of two), but the browser Helium only about 10 seconds later (two of two). A call in that time would start a paused video. The owner decided to leave it out as too inconsistent
 - V1 changing real outputs has no automated test, since tests must not change this Mac's sound
 - V2 outputs that other apps add, such as Steam's, are listed too, because macOS offers them as well
+- V3 the phone's volume keys change the Mac's volume only on the page for media controls, because the Mac never says that something is playing. Saying so would be unreliable (see C7) and would take the keys away from the phone's own volume

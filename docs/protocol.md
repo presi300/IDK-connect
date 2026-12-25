@@ -370,6 +370,7 @@ The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mous
 
 - The phone changes what it shows only when the computer reports it. So report every change, also those the phone asked for, and those that couldn't be done.
 - When the chosen output changes, the phone's selector asks for that output again. Ignore a request for the one that is already chosen, and report the old one as not chosen before the new one as chosen. Otherwise the phone can switch it back.
+- The phone's volume keys change the chosen output on the page for media controls **[phone]**. Elsewhere they do so only while the phone shows its media notification, which first appears once a player says `isPlaying: true` **[source]**.
 - The phone always shows a slider. For an output without a volume of its own, such as many HDMI screens, IDK Connect says 100 and puts the slider back. **[choice]**
 - IDK Connect counts from 0 to 100, collects changes for a tenth of a second, and sends the whole list again when an output comes, goes or is renamed. **[choice]**
 
