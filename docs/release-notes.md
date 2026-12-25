@@ -6,7 +6,7 @@ This is a test version. Please expect mistakes.
 - battery level both ways, mobile signal, ping, and ringing the phone or the Mac
 - phone notifications on the Mac, with replies and buttons
 - clipboard, and sending files both ways
-- media control both ways, and muting the Mac during calls
+- media control both ways, the volume of each of the Mac's sound outputs, and muting the Mac during calls
 - controlling the Mac from the phone, and the phone from the Mac
 - running shortcuts, commands and a few actions on the Mac from the phone
 - a presentation remote, with a pointer you move by tilting the phone

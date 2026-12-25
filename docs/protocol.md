@@ -357,6 +357,22 @@ The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mous
 - **If you don't know whether something is playing,** as on macOS, say `isPlaying: false`, `canPlay: true`, `canPause: false`. The phone then always shows a play button and sends `PlayPause`, which works either way. **[phone]**
 - The phone needs access to notifications for its own media to be controlled.
 
+### Sound outputs
+
+`kdeconnect.systemvolume` describes the computer's outputs and `kdeconnect.systemvolume.request` changes them. The phone shows them with its media controls. **[source]**
+
+| Direction | Fields |
+|---|---|
+| To the computer | `requestSinks: true` |
+| To the phone, all outputs | `sinkList`, a real list and not text. Each has `name` (an ID), `description` (what the phone shows), `volume`, `maxVolume`, `muted`, `enabled` (sound goes there now) |
+| To the phone, a change | `name` and any of `volume`, `muted`, `enabled` |
+| To the computer, a change | `name` and one of `volume`, `muted`, `enabled: true` |
+
+- The phone changes what it shows only when the computer reports it. So report every change, also those the phone asked for, and those that couldn't be done.
+- When the chosen output changes, the phone's selector asks for that output again. Ignore a request for the one that is already chosen, and report the old one as not chosen before the new one as chosen. Otherwise the phone can switch it back.
+- The phone always shows a slider. For an output without a volume of its own, such as many HDMI screens, IDK Connect says 100 and puts the slider back. **[choice]**
+- IDK Connect counts from 0 to 100, collects changes for a tenth of a second, and sends the whole list again when an output comes, goes or is renamed. **[choice]**
+
 ## Ringing and calls
 
 Tried with a small test on 2026-12-26. Checks with the finished features are in `docs/checks/daily-features.md`.

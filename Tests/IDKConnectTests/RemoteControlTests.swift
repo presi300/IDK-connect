@@ -74,6 +74,7 @@ struct RemoteControlTests {
     let accepted = await phone.peerCapabilities.incoming
     #expect(accepted.contains("kdeconnect.mpris.request") && !accepted.contains("kdeconnect.mousepad.request"))
     #expect(try await phone.received("kdeconnect.mpris").strings("playerList") == ["Mac"])
+    #expect(try await phone.received("kdeconnect.systemvolume").body["sinkList"] != nil)
     model.setMacMedia(false, for: try device)
     try await phone.waitUntilDisconnected()
     try await connect(phone)

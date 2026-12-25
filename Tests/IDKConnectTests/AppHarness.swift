@@ -23,7 +23,11 @@ struct NoInput: InputSink {
   func discardTyping() {}
 }
 
-struct NoMedia: VolumeControl, MediaKeys {
+struct NoMedia: VolumeControl, SoundOutputs, MediaKeys {
+  func outputs() async -> [SoundOutput] { [SoundOutput(id: "in", name: "Speakers", volume: 40, isMuted: false, isDefault: true)] }
+  func setVolume(_ volume: Int, of id: String) async {}
+  func setMuted(_ isMuted: Bool, _ id: String) async {}
+  func choose(_ id: String) async {}
   func level() async -> Int? { nil }
   func set(_ level: Int) async {}
   func press(_ key: MediaKey) async {}

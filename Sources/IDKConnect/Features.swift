@@ -24,7 +24,7 @@ final class Features: Sendable {
   private let permission: any InputPermission
   private let input: any InputSink
   private let slides: any SlidePointer
-  private let volume: any VolumeControl
+  private let volume: any VolumeControl & SoundOutputs
   private let keys: any MediaKeys
   private let power: any PowerSource
   private let calls: any CallPresenter
@@ -34,7 +34,7 @@ final class Features: Sendable {
   private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
 
   init(trust: any TrustStore, notifier: any UserNotifier, presenter: any NotificationPresenter, icons: IconStore, clipboard: ClipboardMonitor, permission: any InputPermission,
-       input: any InputSink, slides: any SlidePointer, volume: any VolumeControl, keys: any MediaKeys, power: any PowerSource,
+       input: any InputSink, slides: any SlidePointer, volume: any VolumeControl & SoundOutputs, keys: any MediaKeys, power: any PowerSource,
        calls: any CallPresenter, callObserver: (any CallObserver)? = nil, log: ConnectionLog? = nil) {
     self.calls = calls
     self.callObserver = callObserver
@@ -127,6 +127,8 @@ final class Features: Sendable {
         onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateNotifications($1, for: id, from: $0) }))
     }
     if context.settings.remoteInput, permission.isGranted { features.append(RemoteInputHandler(sink: input, slides: slides, clock: ContinuousClock(), log: log)) }
+    // Unlike the media keys, this needs no permission.
+    if context.settings.macMedia { features.append(SoundOutputHandler(outputs: volume, clock: ContinuousClock())) }
     if context.settings.macMedia, permission.isGranted {
       features.append(MacMediaHandler(
         playerName: { [weak self] in await self?.manager.withLock { $0 }?.name ?? "Mac" }, volume: volume, keys: keys, clock: ContinuousClock()))

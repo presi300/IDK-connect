@@ -189,7 +189,7 @@ struct DeviceSettingsView: View {
         }
         Toggle(isOn: Binding(get: { device.settings.macMedia }, set: { model.setMacMedia($0, for: device) })) {
           Text("Control media on this Mac")
-          Text("Play, pause, skip and change the volume from the phone.")
+          Text("Play, pause, skip, change the volume and choose the sound output from the phone.")
         }
         Toggle(isOn: Binding(get: { device.settings.runsCommands }, set: { model.setRunsCommands($0, for: device) })) {
           Text("Run commands on this Mac")
