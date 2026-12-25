@@ -7,6 +7,8 @@ final class Features: Sendable {
   let manager = Mutex<ConnectionManager?>(nil)
   private let trust: any TrustStore
   private let notifier: any UserNotifier
+  private let presenter: any NotificationPresenter
+  private let icons: IconStore
   private let permission: any InputPermission
   private let input: any InputSink
   private let volume: any VolumeControl
@@ -14,11 +16,13 @@ final class Features: Sendable {
   private let log: ConnectionLog?
   private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
 
-  init(trust: any TrustStore, notifier: any UserNotifier, permission: any InputPermission, input: any InputSink, volume: any VolumeControl,
-       keys: any MediaKeys, log: ConnectionLog? = nil) {
+  init(trust: any TrustStore, notifier: any UserNotifier, presenter: any NotificationPresenter, icons: IconStore, permission: any InputPermission,
+       input: any InputSink, volume: any VolumeControl, keys: any MediaKeys, log: ConnectionLog? = nil) {
     self.log = log
     self.trust = trust
     self.notifier = notifier
+    self.presenter = presenter
+    self.icons = icons
     self.permission = permission
     self.input = input
     self.volume = volume
@@ -37,6 +41,12 @@ final class Features: Sendable {
   /// How many devices have a battery alert to remember.
   var alertCount: Int { batteryAlerts.withLock { $0.count } }
 
+  /// Takes away what the device has left on this Mac.
+  @Sendable func forgetNotifications(from id: String) async {
+    await presenter.remove(await presenter.shown(from: id), from: id)
+    icons.removeAll(for: id)
+  }
+
   func make(_ context: FeatureContext) -> [any FeatureHandler] {
     let id = context.id, name = context.name
     var features: [any FeatureHandler] = [
@@ -46,6 +56,16 @@ final class Features: Sendable {
       PingHandler(deviceName: name, notifier: notifier),
       PhoneMediaHandler(now: { Date() }, onChange: { [weak self] player in await self?.manager.withLock { $0 }?.updateMedia(player, for: id) }),
     ]
+    if context.settings.notifications {
+      features.append(NotificationHandler(
+        deviceID: id, presenter: presenter, icons: icons, clock: ContinuousClock(), now: { Date() },
+        fetch: { [weak self] packet in
+          guard let manager = self?.manager.withLock({ $0 }) else { throw ManagerError.notConnected }
+          return try await manager.fetchPayload(of: packet, from: id, limit: 1_048_576)
+        },
+        decline: { [weak self] in await self?.manager.withLock { $0 }?.declinePayload(of: $0, from: id) },
+        onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateNotifications($0, for: id) }))
+    }
     if context.settings.remoteInput, permission.isGranted { features.append(RemoteInputHandler(sink: input, clock: ContinuousClock(), log: log)) }
     if context.settings.macMedia, permission.isGranted {
       features.append(MacMediaHandler(

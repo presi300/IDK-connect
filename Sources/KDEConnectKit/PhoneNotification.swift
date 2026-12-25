@@ -13,6 +13,9 @@ public struct PhoneNotification: Sendable, Equatable, Identifiable {
   public var iconHash: String?
   /// The saved icon.
   public var icon: URL?
+  /// When it was sent, if known. Those that were already there may not say.
+  public var time: Date?
+  /// For the order.
   public var arrived: Date
 
   public init(id: String, arrived: Date) {
@@ -55,17 +58,21 @@ public struct NotificationList: Sendable {
     new.replyID = packet.string("requestReplyId").flatMap { $0.isEmpty ? nil : $0 }
     new.iconHash = packet.string("payloadHash").flatMap(Self.safeHash)
 
+    let sent = Self.time(packet).map { min($0, now) }
+    new.arrived = sent ?? now
+    new.time = sent ?? (new.isSilent ? nil : now)
+
     if let index {
       let old = all[index]
       if old.iconHash == new.iconHash { new.icon = old.icon }
       if (old.title, old.text) == (new.title, new.text) {
-        new.arrived = old.arrived
+        (new.arrived, new.time) = (old.arrived, old.time)
         all[index] = new
         return .updated(new, showBanner: false)
       }
       all.remove(at: index)
     }
-    all.insert(new, at: 0)
+    all.insert(new, at: all.firstIndex { $0.arrived <= new.arrived } ?? all.endIndex)
     if all.count > Self.most { all.removeLast(all.count - Self.most) }
     return .updated(new, showBanner: !new.isSilent)
   }
@@ -79,6 +86,12 @@ public struct NotificationList: Sendable {
   private static func text(_ packet: Packet, _ key: String, _ longest: Int) -> String {
     let scalars = (packet.string(key) ?? "").unicodeScalars.prefix(longest)
     return String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Milliseconds since 1970, as text or a number.
+  private static func time(_ packet: Packet) -> Date? {
+    guard let milliseconds = packet.string("time").flatMap(Double.init) ?? packet.double("time"), milliseconds > 0, milliseconds.isFinite else { return nil }
+    return Date(timeIntervalSince1970: milliseconds / 1000)
   }
 
   /// The hash becomes a file name, so nothing else is allowed.

@@ -37,7 +37,7 @@ struct GeneralSettingsView: View {
     Form {
       if !model.notificationsAllowed {
         Section {
-          WarningText(text: "Notifications are off, so you won't hear about pings, a low battery or phones that want to pair.")
+          WarningText(text: "Notifications are off, so your phone's notifications only appear in the panel, and you won't hear about pings, a low battery or phones that want to pair.")
           Button("Open Notification settings") {
             let id = Bundle.main.bundleIdentifier ?? ""
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
@@ -107,6 +107,13 @@ struct DeviceSettingsView: View {
   var body: some View {
     Form {
       Section {
+        Toggle(isOn: Binding(get: { device.settings.notifications }, set: { model.setNotifications($0, for: device) })) {
+          Text("Notifications")
+          Text("Show this phone's notifications on the Mac.")
+          if device.settings.notifications, !model.notificationsAllowed {
+            Text("They appear only in the panel until notifications are allowed for IDK Connect.")
+          }
+        }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
           Text("When the phone drops below 20%")

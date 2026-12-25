@@ -1,95 +1,24 @@
 import Foundation
 import KDEConnectKit
 import SimulatedPhone
-import Synchronization
 import Testing
 @testable import IDKConnect
 
-private final class ChangingPermission: InputPermission {
-  private let state = Mutex((isGranted: false, requests: 0))
-  var isGranted: Bool {
-    get { state.withLock { $0.isGranted } }
-    set { state.withLock { $0.isGranted = newValue } }
-  }
-  var requests: Int { state.withLock { $0.requests } }
-  func request() { state.withLock { $0.requests += 1 } }
-}
-
-private struct NoInput: InputSink {
-  let isAllowed = true
-  func surface() -> InputSurface { InputSurface(pointer: .zero, displays: []) }
-  func post(_ events: [InputEvent]) {}
-  func discardTyping() {}
-}
-
-private struct NoMedia: VolumeControl, MediaKeys {
-  func level() async -> Int? { nil }
-  func set(_ level: Int) async {}
-  func press(_ key: MediaKey) async {}
-  var changes: AsyncStream<Void> { AsyncStream { _ in } }
-}
-
-private struct SilentNotifier: UserNotifier { func notify(title: String, body: String, id: String) async {} }
-
-/// Announces nothing, so no test reaches a real phone.
-private actor NoDiscovery: Discovery {
-  let found = AsyncStream<DiscoveredDevice> { _ in }
-  let problems = AsyncStream<DiscoveryProblem?> { _ in }
-  private(set) var port: Int?
-  func start(identity: DeviceIdentity, tcpPort: Int) { port = tcpPort }
-  func announce(to savedAddresses: [String]) {}
-  func invite(_ address: String) {}
-  func stop() {}
-}
-
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct RemoteControlTests {
-  private let permission = ChangingPermission()
-  private let discovery = NoDiscovery()
-  private let trust = MemoryTrustStore()
-  private let mac: DeviceIdentity
-  private let manager: ConnectionManager
-  private let model: AppModel
+  private let app: AppHarness
+  private var permission: ChangingPermission { app.permission }
+  private var trust: MemoryTrustStore { app.trust }
+  private var manager: ConnectionManager { app.manager }
+  private var model: AppModel { app.model }
+  private var device: DeviceSnapshot { get throws { try app.device } }
 
-  init() throws {
-    mac = try .generate(name: "Mac", type: .laptop, now: .now)
-    let features = Features(trust: trust, notifier: SilentNotifier(), permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
-    manager = ConnectionManager(
-      identity: mac, trust: trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"), clock: ContinuousClock(),
-      now: { Date() }, log: ConnectionLog(), handlers: features.make, usualPhonePort: 1)
-    model = AppModel(manager: manager, notifier: SilentNotifier(), defaults: MemoryDefaults(), permission: permission)
-    model.finishWelcome()
-  }
+  init() throws { app = try AppHarness() }
 
-  private func soon(_ what: Comment, _ condition: () async -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(5)
-    while await !condition() {
-      try #require(ContinuousClock.now < deadline, what)
-      try await Task.sleep(for: .milliseconds(5))
-    }
-  }
-
-  private func connect(_ phone: SimulatedPhone) async throws {
-    try await phone.connect(toPort: try #require(await discovery.port), targetID: mac.id)
-    let id = await phone.identity.id
-    try await soon("connected") { model.snapshot.devices.contains { $0.id == id && $0.connection == .connected } }
-  }
-
-  /// Starts the manager with this phone paired and connected.
-  private func start(_ phone: SimulatedPhone, settings: DeviceSettings = .init()) async throws {
-    let identity = await phone.identity
-    await trust.save(TrustedDevice(id: identity.id, name: identity.name, type: .phone, certificateDER: identity.certificateDER, protocolVersion: 8, settings: settings))
-    Task { [model] in await model.follow() }
-    await manager.start()
-    try await connect(phone)
-  }
-
-  private func stop(_ phone: SimulatedPhone) async {
-    await manager.stop()
-    await phone.stop()
-  }
-
-  private var device: DeviceSnapshot { get throws { try #require(model.pairedDevices.first) } }
+  private func soon(_ what: Comment, _ condition: () async throws -> Bool) async throws { try await app.soon(what, condition) }
+  private func connect(_ phone: SimulatedPhone) async throws { try await app.connect(phone) }
+  private func start(_ phone: SimulatedPhone, settings: DeviceSettings = .init()) async throws { try await app.start(phone, settings: settings) }
+  private func stop(_ phone: SimulatedPhone) async { await app.stop(phone) }
 
   @Test func asksOnlyWhenTurnedOn() async throws {
     let phone = try SimulatedPhone()
@@ -182,7 +111,7 @@ struct RemoteControlTests {
 
   /// The manager asks about every device that tries to connect, also unpaired ones.
   @Test func askingLeavesNothingBehind() {
-    let features = Features(trust: trust, notifier: SilentNotifier(), permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
+    let features = Features(trust: trust, notifier: app.banners, presenter: app.banners, icons: app.icons, permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
     for number in 0..<50 { _ = features.make(FeatureContext(id: "\(number)", name: "Stranger", settings: .init())) }
     #expect(features.alertCount == 0)
   }

@@ -21,10 +21,12 @@ struct DeviceView: View {
       if let replacement = model.replacement, replacement.new.id == device.id { ReplaceView(model: model, old: replacement.old) }
       if model.offer?.id == device.id { OfferView(model: model, device: device) }
       if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
+      ForEach(model.unsentReplies.filter { $0.deviceID == device.id }) { UnsentReplyView(model: model, reply: $0) }
       switch device.connection {
       case .connected:
         actions
         if let player = device.media { NowPlayingView(player: player) { model.control($0, player.name, on: device) } }
+        if !device.notifications.isEmpty { NotificationsView(model: model, device: device) }
       case .connecting: tryAgain
       case .disconnected(let diagnosis):
         DiagnosisView(diagnosis: diagnosis)

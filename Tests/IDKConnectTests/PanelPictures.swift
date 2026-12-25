@@ -46,6 +46,22 @@ struct PanelPictures {
     return device
   }
 
+  private func notified(_ count: Int, connection: ConnectionState = .connected, _ change: (inout PhoneNotification) -> Void = { _ in }) -> DeviceSnapshot {
+    var device = phone(connection, battery: 82)
+    device.notifications = (0..<count).map { number in
+      var notification = PhoneNotification(id: "\(number)", arrived: .now)
+      notification.appName = ["Signal", "Calendar", "Mail"][number % 3]
+      notification.title = ["Ann", "Dentist at 14:30", "Your parcel is on its way"][number % 3]
+      notification.text = ["Are you coming tonight? We could meet at the station at seven.", "Tomorrow", "It should arrive on Monday between 9:00 and 12:00."][number % 3]
+      notification.time = .now.addingTimeInterval(-90_000 * Double(number % 2))
+      notification.isClearable = number != 1
+      notification.replyID = number % 3 == 0 ? "r" : nil
+      change(&notification)
+      return notification
+    }
+    return device
+  }
+
   @Test func draw() async throws {
     let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -56,7 +72,20 @@ struct PanelPictures {
     let offline = try model([])
     offline.show(ManagerSnapshot(devices: [], nextAttempt: nil, problem: .portsInUse))
     let long = String(repeating: "W", count: 32)
+    let replying = try model([notified(2)])
+    replying.drafts[BannerID(device: "a", notification: "0")] = "Yes, see you at the station"
+    let unsent = try model([notified(1)])
+    await unsent.reply("Yes, see you at the station at seven", to: unsent.selected!.notifications[0], on: unsent.selected!)
+    let lost = try model([notified(1)])
+    lost.drafts[BannerID(device: "a", notification: "0")] = "Half a reply"
+    lost.show(ManagerSnapshot(devices: [phone(.disconnected(.notAnswering))], nextAttempt: nil))
     let states: [(String, AppModel)] = [
+      ("notified", try model([notified(1)])),
+      ("notified-many", try model([notified(20)])),
+      ("notified-long", try model([notified(1) { $0.title = long + long; $0.appName = long + long; $0.text = String(repeating: "Lorem ipsum ", count: 60) }])),
+      ("replying", replying),
+      ("unsent", unsent),
+      ("unsent-offline", lost),
       ("connected", try model([phone(battery: 82)])),
       ("low-two-phones", try model([phone(battery: 9), phone(id: "b", name: "Work phone")])),
       ("connecting", try model([phone(.connecting)])),
@@ -80,12 +109,13 @@ struct PanelPictures {
       ("welcome", try model([], welcomed: false)),
     ]
     let controlled = try model([phone { $0.remoteInput = true }])
-    states[0].1.notificationsAllowed = false
+    controlled.notificationsAllowed = false
+    states[6].1.notificationsAllowed = false
     for (name, dark) in [("light", false), ("dark", true)] {
       let panels = HStack(alignment: .top, spacing: 24) {
-        ForEach(0..<4, id: \.self) { column in
+        ForEach(0..<6, id: \.self) { column in
           VStack(spacing: 24) {
-            ForEach(Array(stride(from: column, to: states.count, by: 4)), id: \.self) { index in
+            ForEach(Array(stride(from: column, to: states.count, by: 6)), id: \.self) { index in
               PanelView(model: states[index].1).background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 14))
             }
           }
@@ -93,7 +123,7 @@ struct PanelPictures {
       }
       try draw(panels.padding(24).background(dark ? Color.black : Color.gray), dark: dark, to: folder.appending(path: "panel-\(name).png"))
       let settings = HStack(spacing: 24) {
-        GeneralSettingsView(model: states[0].1).frame(width: 480, height: 440)
+        GeneralSettingsView(model: states[6].1).frame(width: 480, height: 440)
         DeviceSettingsView(model: controlled, device: controlled.pairedDevices[0]).frame(width: 480, height: 440)
       }
       try draw(settings.background(Color(nsColor: .windowBackgroundColor)), dark: dark, to: folder.appending(path: "settings-\(name).png"))

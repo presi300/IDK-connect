@@ -21,6 +21,7 @@ struct NotificationListTests {
     ]), now: start)))
     var expected = PhoneNotification(id: "0|chat|5", arrived: start)
     (expected.appName, expected.title, expected.text) = ("Chat", "Ann", "Hi")
+    expected.time = start
     (expected.isClearable, expected.replyID, expected.iconHash) = (true, "r1", "0abf")
     #expect(notification == expected && showBanner && list.all == [expected])
   }
@@ -45,6 +46,17 @@ struct NotificationListTests {
     #expect(list.all.map(\.id) == ["b", "a"] && list.all.last?.replyID == "new" && list.all.last?.arrived == start)
     #expect(updated(list.receive(packet("a", ["text": .string("Hello?")]), now: start + 3))?.1 == true)
     #expect(list.all.map(\.id) == ["a", "b"] && list.all.first?.arrived == start + 3)
+  }
+
+  @Test func usesThePhonesTime() {
+    var list = NotificationList()
+    func at(_ seconds: Int) -> [String: JSONValue] { ["silent": .bool(true), "time": .string("\(seconds)000")] }
+    _ = list.receive(packet("old", at(500)), now: start)
+    _ = list.receive(packet("older", at(400)), now: start)
+    _ = list.receive(packet("unknown", ["silent": .bool(true)]), now: start)
+    _ = list.receive(packet("future", at(5000)), now: start + 1)
+    #expect(list.all.map(\.id) == ["future", "unknown", "old", "older"])
+    #expect(list.all.map { $0.time?.timeIntervalSince1970 } == [1001, nil, 500, 400])
   }
 
   @Test func cancelRemoves() {

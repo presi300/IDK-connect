@@ -3,7 +3,7 @@ import KDEConnectKit
 import SimulatedPhone
 
 // A pretend phone for trying the app by hand:
-//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--media] [--play-pause] [--volume <level>]
+//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--notify] [--media] [--play-pause] [--volume <level>]
 // The last two really act on this Mac, if "Control media on this Mac" is on.
 
 func option(_ name: String) -> String? {
@@ -56,6 +56,34 @@ if let percent = option("--battery").flatMap(Int64.init) {
   try await phone.send(Packet(type: "kdeconnect.battery", body: [
     "currentCharge": .int(percent), "isCharging": .bool(false), "thresholdEvent": .int(0)]))
   print("sent battery \(percent)%")
+}
+if CommandLine.arguments.contains("--notify") {
+  func notification(_ id: String, _ title: String, _ text: String, _ more: [String: JSONValue] = [:]) -> Packet {
+    Packet(type: "kdeconnect.notification", body: [
+      "id": .string(id), "appName": .string("Test Chat"), "title": .string(title), "text": .string(text), "isClearable": .bool(true),
+      "time": .string(String(Int(Date().timeIntervalSince1970 * 1000)))].merging(more) { $1 })
+  }
+  let icon = Array(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR42u3OIQEAAAgDMOIQkbB0gRg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAcerfPsiAn+fgkAAAAASUVORK5CYII=")!)
+  try await phone.send(notification("chat", "Ann", "Are you coming?", ["requestReplyId": .string("reply-1"), "payloadHash": .string("a1b2c3")]), payload: icon)
+  try await phone.send(notification("plain", "Download finished", "holiday.jpg"))
+  try await phone.send(notification("fixed", "Backup running", "This can't be dismissed", ["isClearable": .bool(false)]))
+  try await phone.send(notification("short", "Gone soon", "The phone takes this back after 5 seconds"))
+  print("sent 4 notifications")
+  Task {
+    while true {
+      let reply = try await phone.received("kdeconnect.notification.reply", within: .seconds(86_400))
+      print("reply to \(reply.string("requestReplyId") ?? "nothing"), \(reply.string("message")?.count ?? 0) characters")
+    }
+  }
+  Task {
+    while true {
+      let request = try await phone.received("kdeconnect.notification.request", within: .seconds(86_400))
+      print(request.string("cancel").map { "dismissed \($0)" } ?? "asked for the list")
+    }
+  }
+  try await Task.sleep(for: .seconds(5))
+  try await phone.send(Packet(type: "kdeconnect.notification", body: ["id": .string("short"), "isCancel": .bool(true)]))
+  print("took one back")
 }
 if CommandLine.arguments.contains("--play-pause") || option("--volume") != nil {
   let players = try await phone.received("kdeconnect.mpris").strings("playerList") ?? []

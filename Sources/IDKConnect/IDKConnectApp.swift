@@ -44,8 +44,8 @@ enum IDKConnectApp {
     let trust = FileTrustStore(directory: directory)
     let notifier = LocalNotifier { [weak self] in self?.statusItem?.open() }
     let permission = AccessibilityPermission()
-    let features = Features(trust: trust, notifier: notifier, permission: permission, input: MacInput(permission: permission),
-                            volume: MacVolume(), keys: MacMediaKeys(), log: log)
+    let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
+                            permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
@@ -64,6 +64,8 @@ enum IDKConnectApp {
         if model.usesInput { await model.checkPermission() }
       }
     }
+    model.forgetNotifications = features.forgetNotifications
+    notifier.respond = { await model.respond(to: $0) }
     model.openSettings = { [weak self] in self?.openSettings(model) }
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }

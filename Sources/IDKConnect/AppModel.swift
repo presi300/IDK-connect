@@ -33,6 +33,12 @@ import Observation
   var notificationsAllowed = true
   /// Whether macOS lets us post input.
   private(set) var isInputAllowed: Bool
+  /// Replies being typed.
+  var drafts: [BannerID: String] = [:]
+  /// Replies that didn't go out. They stay until they are sent or discarded.
+  private(set) var unsentReplies: [UnsentReply] = []
+  /// The notification that was just answered, shown briefly.
+  private(set) var answered: BannerID?
   /// The device the user chose last.
   var selectedID: String? { didSet { defaults.set(selectedID, forKey: Self.selectionKey) } }
 
@@ -44,6 +50,7 @@ import Observation
   @ObservationIgnored let manager: ConnectionManager
   @ObservationIgnored var onWelcomeFinished: () -> Void = {}
   @ObservationIgnored var openSettings: () -> Void = {}
+  @ObservationIgnored var forgetNotifications: (String) async -> Void = { _ in }
   @ObservationIgnored let log: ConnectionLog
   @ObservationIgnored private var lastCommand: Task<Void, Never>?
   @ObservationIgnored private let permission: any InputPermission
@@ -158,6 +165,93 @@ import Observation
     Task { await manager.changeSettings(for: device.id) { $0.lowBatteryAlert = isOn } }
   }
 
+  // MARK: Notifications
+
+  func setNotifications(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task {
+      await manager.changeSettings(for: device.id) { $0.notifications = isOn }
+      if !isOn { await forgetNotifications(device.id) }
+    }
+  }
+
+  private func current(_ notificationID: String, _ deviceID: String) -> PhoneNotification? {
+    snapshot.devices.first { $0.id == deviceID }?.notifications.first { $0.id == notificationID }
+  }
+
+  func dismiss(_ notification: PhoneNotification, on device: DeviceSnapshot) async {
+    guard notification.isClearable else { return }
+    try? await manager.dismiss(notification.id, on: device.id)
+  }
+
+  /// Returns whether it was sent. If not, it is among the unsent ones.
+  @discardableResult
+  func reply(_ text: String, to notification: PhoneNotification, on device: DeviceSnapshot) async -> Bool {
+    drafts[BannerID(device: device.id, notification: notification.id)] = nil
+    let reply = UnsentReply(deviceID: device.id, notificationID: notification.id, title: notification.heading, text: text)
+    return await send(reply, replyID: notification.replyID)
+  }
+
+  func sendAgain(_ reply: UnsentReply) async {
+    // Taken out first, so that a second click doesn't send it twice.
+    guard let index = unsentReplies.firstIndex(where: { $0.id == reply.id }) else { return }
+    unsentReplies.remove(at: index)
+    await send(reply, replyID: nil)
+  }
+
+  func discard(_ reply: UnsentReply) { unsentReplies.removeAll { $0.id == reply.id } }
+
+  /// `replyID` is used if the phone hasn't listed the notification, which may be because it has only just connected.
+  @discardableResult
+  private func send(_ reply: UnsentReply, replyID: String?) async -> Bool {
+    guard !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    var unsent = reply
+    // The ID for replying may have changed since.
+    if let replyID = current(reply.notificationID, reply.deviceID)?.replyID ?? replyID {
+      do {
+        try await manager.reply(reply.text, to: replyID, on: reply.deviceID)
+        let banner = BannerID(device: reply.deviceID, notification: reply.notificationID)
+        answered = banner
+        Task {
+          try? await Task.sleep(for: .seconds(3))
+          if answered == banner { answered = nil }
+        }
+        return true
+      } catch {
+        unsent.isGone = false
+      }
+    } else {
+      unsent.isGone = snapshot.devices.contains { $0.id == reply.deviceID && $0.connection == .connected }
+    }
+    unsentReplies.append(unsent)
+    return false
+  }
+
+  /// Does what the user chose in a banner.
+  func respond(to response: BannerResponse) async {
+    switch response.choice {
+    case .open: selectedID = response.device
+    case .dismiss:
+      guard current(response.notification, response.device)?.isClearable == true else { return }
+      try? await manager.dismiss(response.notification, on: response.device)
+    case .reply(let text):
+      let reply = UnsentReply(deviceID: response.device, notificationID: response.notification, title: response.title, text: text)
+      guard await !send(reply, replyID: response.replyID), unsentReplies.contains(where: { $0.id == reply.id }), !isPanelOpen else { return }
+      // The panel, which shows the unsent text, is probably closed.
+      await notifier.notify(title: "Your reply wasn't sent", body: "Open IDK Connect to try again.", id: LocalNotifier.unsentPrefix + reply.id.uuidString)
+    }
+  }
+
+  /// What was being typed is kept when its notification goes away.
+  private func rescueDrafts(from old: ManagerSnapshot) {
+    for (banner, text) in drafts where current(banner.notification, banner.device) == nil {
+      drafts[banner] = nil
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+      let device = old.devices.first { $0.id == banner.device }
+      let title = device?.notifications.first { $0.id == banner.notification }?.heading ?? device?.name ?? ""
+      unsentReplies.append(UnsentReply(deviceID: banner.device, notificationID: banner.notification, title: title, text: text))
+    }
+  }
+
   // MARK: Control of this Mac
 
   func setRemoteInput(_ isOn: Bool, for device: DeviceSnapshot) {
@@ -270,7 +364,13 @@ import Observation
   @discardableResult
   func show(_ snapshot: ManagerSnapshot) -> Task<Void, Never>? {
     let unpaired = Dictionary(newDevices.map { ($0.id, $0) }) { $1 }
+    let old = self.snapshot, paired = Set(pairedDevices.map(\.id))
     self.snapshot = snapshot
+    rescueDrafts(from: old)
+    for id in paired.subtracting(pairedDevices.map(\.id)) {
+      unsentReplies.removeAll { $0.deviceID == id }
+      Task { [forgetNotifications] in await forgetNotifications(id) }
+    }
     if let new = pairedDevices.first(where: { unpaired[$0.id] != nil }) {
       if let oldID = unpaired[new.id]?.likelyReinstallOf { possibleReplacement = (oldID, new.id) }
       selectedID = new.id
@@ -289,6 +389,11 @@ import Observation
       }
     }
   }
+}
+
+extension PhoneNotification {
+  /// Whom or what it is about.
+  var heading: String { title.isEmpty ? appName : title }
 }
 
 extension DeviceSnapshot {

@@ -9,7 +9,7 @@ struct WelcomeView: View {
       LinkLineView(state: .pairing)
       PanelTitle(title: "Connect your phone to this Mac", subtitle: "macOS will ask you to allow two things.")
       reason("network", "Local network", "To find your phone and stay connected to it. Nothing is sent over the internet.")
-      reason("bell", "Notifications", "To tell you when a phone asks to pair or its battery is low.")
+      reason("bell", "Notifications", "To show your phone's notifications, and tell you when a phone asks to pair or its battery is low.")
       Button("Continue") { model.finishWelcome() }.buttonStyle(PanelButtonStyle(isMain: true)).keyboardShortcut(.defaultAction)
     }
   }
