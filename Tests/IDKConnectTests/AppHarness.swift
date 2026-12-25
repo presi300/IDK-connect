@@ -92,7 +92,7 @@ extension AppModel {
     let nowhere = FileManager.default.temporaryDirectory.appending(path: "idk-nowhere")
     self.init(manager: manager, notifier: notifier, defaults: defaults, recoveredFrom: recoveredFrom, macName: macName, permission: permission, pasteboard: pasteboard,
               clipboard: ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() }),
-              transfers: Transfers(identity: try .generate(name: "Mac", type: .laptop, now: .now), inbox: FileInbox(incoming: nowhere, downloads: nowhere), connection: { nil }), opener: RecordingOpener())
+              transfers: Transfers(identity: try .generate(name: "Mac", type: .laptop, now: .now), inbox: FileInbox(incoming: nowhere, downloads: nowhere), connection: { nil }), opener: RecordingOpener(), loginItem: FakeLoginItem())
   }
 }
 
@@ -101,6 +101,21 @@ extension Transfer {
     var transfer = Transfer(deviceID: deviceID, direction: direction, files: files, name: name, total: total)
     (transfer.state, transfer.finished, transfer.bytes, transfer.saved) = (state, finished, bytes, saved)
     return transfer
+  }
+}
+
+/// A login item that only exists here.
+@MainActor final class FakeLoginItem: LoginItem {
+  struct Refused: Error {}
+  var state = LoginItemState.off
+  var isInApplications = true
+  /// What macOS makes of switching it on.
+  var next = LoginItemState.on
+  var fails = false
+  nonisolated init() {}
+  func set(_ on: Bool) throws {
+    if fails { throw Refused() }
+    state = on ? next : .off
   }
 }
 
@@ -133,6 +148,7 @@ actor NoDiscovery: Discovery {
   let icons = IconStore(folder: FileManager.default.temporaryDirectory.appending(path: "idk-icons-\(UUID().uuidString)"))
   let pasteboard = TestPasteboard()
   let opener = RecordingOpener()
+  let login = FakeLoginItem()
   let folder = FileManager.default.temporaryDirectory.appending(path: "idk-files-\(UUID().uuidString)")
   var downloads: URL { folder.appending(path: "Downloads") }
   let transfers: Transfers
@@ -156,7 +172,7 @@ actor NoDiscovery: Discovery {
       identity: mac, inbox: FileInbox(incoming: folder.appending(path: "Incoming"), downloads: folder.appending(path: "Downloads")), ports: first...(first + 25),
       host: "127.0.0.1", timing: timing, connection: { manager }, onFinish: { await shares.finished($0) })
     features.sharing.withLock { [transfers] in $0 = (transfers, shares) }
-    model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission, pasteboard: pasteboard, clipboard: monitor, transfers: transfers, opener: opener)
+    model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission, pasteboard: pasteboard, clipboard: monitor, transfers: transfers, opener: opener, loginItem: login)
     shares.model = model
     model.forgetNotifications = features.forgetNotifications
     model.patience = (.milliseconds(300), .milliseconds(300), .milliseconds(500))

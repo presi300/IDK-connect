@@ -72,6 +72,8 @@ import Observation
   @ObservationIgnored private let transferrer: Transfers
   @ObservationIgnored private let clipboard: ClipboardMonitor
   @ObservationIgnored private let opener: any Opener
+  @ObservationIgnored private let loginItem: any LoginItem
+  @ObservationIgnored var openPanel: () -> Void = {}
   @ObservationIgnored private var activity: (any NSObjectProtocol)?
   @ObservationIgnored private var lastLink: ContinuousClock.Instant?
   @ObservationIgnored var forgetNotifications: (String) async -> Void = { _ in }
@@ -98,11 +100,12 @@ import Observation
   init(manager: ConnectionManager, notifier: any AppNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil,
        macName: String = "", identityStore: IdentityStore? = nil, log: ConnectionLog = ConnectionLog(),
        permission: any InputPermission = AccessibilityPermission(), pasteboard: any Clipboard,
-       clipboard: ClipboardMonitor, transfers: Transfers, opener: any Opener = MacOpener()) {
+       clipboard: ClipboardMonitor, transfers: Transfers, opener: any Opener = MacOpener(), loginItem: any LoginItem = MacLoginItem()) {
     self.manager = manager
     self.clipboard = clipboard
     transferrer = transfers
     self.opener = opener
+    self.loginItem = loginItem
     self.notifier = notifier
     self.defaults = defaults
     self.macName = macName
@@ -112,6 +115,7 @@ import Observation
     self.pasteboard = pasteboard
     clipboardAccess = pasteboard.access
     isInputAllowed = permission.isGranted
+    loginState = loginItem.state
     selectedID = defaults.string(forKey: Self.selectionKey)
     hasSeenWelcome = defaults.bool(forKey: Self.welcomeKey)
     savedAddresses = defaults.stringArray(forKey: Self.addressesKey) ?? []
@@ -261,6 +265,56 @@ import Observation
       result = nil
     }
   }
+
+  // MARK: Opening at login
+
+  private(set) var loginState = LoginItemState.off
+  private(set) var loginProblem: String?
+  /// macOS keeps this setting, and the user can change it in System Settings too.
+  var opensAtLogin: Bool {
+    get { loginState != .off }
+    set {
+      loginProblem = nil
+      do { try loginItem.set(newValue) } catch { loginProblem = "macOS didn't accept the change. Try it in System Settings, under Login Items." }
+      loginState = loginItem.state
+    }
+  }
+  var canOpenAtLogin: Bool { loginItem.isInApplications || opensAtLogin }
+  func checkLoginItem() { loginState = loginItem.state }
+
+  // MARK: Files from Finder
+
+  private(set) var handovers: [Handover] = []
+  func handOver(_ files: [URL]) async {
+    var handover = Handover(files: files, state: .waiting)
+    if connectedDevices.isEmpty {
+      // Finder may just have started the app.
+      handovers.append(handover)
+      openPanel()
+      let isWanted = { self.handovers.contains { $0.id == handover.id } }
+      if hasSeenWelcome { await wait(for: patience.connection) { !connectedDevices.isEmpty || !isWanted() } }
+      guard isWanted() else { return }
+      discard(handover)
+    }
+    let connected = connectedDevices, chosen = pairedDevices.first { $0.id == selectedID } ?? pairedDevices.first
+    // Files must never go to a phone that the user didn't have in mind.
+    if connected.count == 1, let device = connected.first, pairedDevices.count == 1 || device.id == selectedID {
+      return await share(.files(files), to: device)
+    }
+    handover.state = connected.isEmpty ? .notSent(phone: chosen?.name) : .asking
+    handovers.append(handover)
+    openPanel()
+  }
+
+  func send(_ handover: Handover, to device: DeviceSnapshot) async {
+    guard handovers.contains(where: { $0.id == handover.id }) else { return }
+    discard(handover)
+    selectedID = device.id
+    await share(.files(handover.files), to: device)
+  }
+
+  func discard(_ handover: Handover) { handovers.removeAll { $0.id == handover.id } }
+  var connectedDevices: [DeviceSnapshot] { pairedDevices.filter { $0.connection == .connected } }
 
   // MARK: Sharing
 

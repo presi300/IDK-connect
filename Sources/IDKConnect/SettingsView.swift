@@ -1,5 +1,6 @@
 import AppKit
 import KDEConnectKit
+import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
@@ -54,6 +55,18 @@ struct GeneralSettingsView: View {
         }
       }
       Section {
+        Toggle(isOn: $model.opensAtLogin) {
+          Text("Open at login")
+          if !model.canOpenAtLogin { Text("Move IDK Connect to your Applications folder first.") }
+        }
+        .disabled(!model.canOpenAtLogin)
+        if model.loginState == .needsApproval {
+          WarningText(text: "Allow IDK Connect in Login Items, or it won't open.")
+          Button("Open Login Items settings") { SMAppService.openSystemSettingsLoginItems() }
+        }
+        if let problem = model.loginProblem { WarningText(text: problem) }
+      }
+      Section {
         ForEach(model.savedAddresses, id: \.self) { address in
           HStack {
             Text(address)
@@ -77,7 +90,10 @@ struct GeneralSettingsView: View {
     }
     .formStyle(.grouped)
     .navigationTitle("General")
-    .onAppear { name = model.macName }
+    .onAppear {
+      name = model.macName
+      model.checkLoginItem()
+    }
   }
 
   private func rename() {
@@ -119,6 +135,10 @@ struct DeviceSettingsView: View {
           Text("Copied text is sent to the phone and back. Text that password managers mark as private is never sent automatically. Android usually needs a tap on the phone to send its clipboard.")
         }
         if device.settings.clipboard, model.clipboardAccess != .allowed { ClipboardPausedView(model: model) }
+        Toggle(isOn: Binding(get: { device.settings.files }, set: { model.setFiles($0, for: device) })) {
+          Text("Receive files and links")
+          Text("Files go to your Downloads folder. Links open in your browser, and text is copied.")
+        }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
           Text("When the phone drops below 20%")

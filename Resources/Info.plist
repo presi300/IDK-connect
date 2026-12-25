@@ -16,6 +16,15 @@
   <array><string>_kdeconnect._udp</string></array>
   <key>NSDownloadsFolderUsageDescription</key>
   <string>Files you send from your phone are saved in your Downloads folder.</string>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Send to Phone with IDK Connect</string></dict>
+      <key>NSMessage</key><string>send</string>
+      <key>NSPortName</key><string>IDK Connect</string>
+      <key>NSSendFileTypes</key><array><string>public.item</string></array>
+    </dict>
+  </array>
   <key>NSLocalNetworkUsageDescription</key>
   <string>IDK Connect uses your local network to find and stay connected to your phone.</string>
 </dict>

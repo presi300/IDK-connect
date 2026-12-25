@@ -95,6 +95,8 @@ struct PanelPictures {
     await refused.sendClipboard(to: refused.selected!)
     let dropping = try model([phone(battery: 82)])
     dropping.isDraggingOver = true
+    let handed = try model([phone(battery: 82), phone(id: "b", name: "Work phone")])
+    await handed.handOver([URL(filePath: "/tmp/holiday.jpg")])
     let states: [(String, AppModel)] = [
       ("sending", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday at the sea 2026.mov", total: 120_000_000, state: .running, finished: 1, bytes: 34_000_000),
                                     .sample(deviceID: "a", direction: .toDevice, name: "notes.pdf", total: 9, state: .waiting)])),
@@ -103,6 +105,7 @@ struct PanelPictures {
       ("transfer-failed", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday.mov", total: 9, state: .failed(.connectionLost), finished: 2),
                                             .sample(deviceID: "a", direction: .fromDevice, name: "a.jpg", total: 9, state: .failed(.noAccessToDownloads))])),
       ("dropping", dropping),
+      ("handed-over", handed),
       ("private", asking),
       ("clipboard-paused", try model([phone(battery: 82)], pasteboard: paused)),
       ("clipboard-denied", refused),

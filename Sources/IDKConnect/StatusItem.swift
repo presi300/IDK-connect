@@ -73,9 +73,19 @@ import SwiftUI
     if popover.isShown { popover.performClose(nil) } else { open() }
   }
 
+  static func menuItems(for model: AppModel) -> [NSMenuItem] {
+    let send = ActionItem("Send files…", key: "") { if let device = model.selected { model.chooseFiles(device) } }
+    send.isEnabled = model.canShare
+    return [
+      send, ActionItem("Settings…", key: ",") { model.openSettings() }, .separator(),
+      NSMenuItem(title: "Quit IDK Connect", action: #selector(NSApplication.terminate), keyEquivalent: "q"),
+    ]
+  }
+
   private func showMenu() {
     let menu = NSMenu()
-    menu.addItem(withTitle: "Quit IDK Connect", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+    menu.autoenablesItems = false
+    Self.menuItems(for: model).forEach(menu.addItem)
     // Set only while it is open, or a left click would show it too.
     item.menu = menu
     item.button?.performClick(nil)
@@ -109,4 +119,17 @@ import SwiftUI
     image.isTemplate = true
     return image
   }
+}
+
+/// A menu item that does what it is given.
+private final class ActionItem: NSMenuItem {
+  private let run: () -> Void
+
+  init(_ title: String, key: String, run: @escaping () -> Void) {
+    self.run = run
+    super.init(title: title, action: #selector(chosen), keyEquivalent: key)
+    target = self
+  }
+  required init(coder: NSCoder) { fatalError("not used") }
+  @objc private func chosen() { run() }
 }

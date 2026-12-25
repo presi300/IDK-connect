@@ -20,6 +20,7 @@ enum IDKConnectApp {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
   private var manager: ConnectionManager?
   private var transfers: Transfers?
+  private let finderService = FinderService()
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
   private var settingsWindow: NSWindow?
@@ -31,7 +32,8 @@ enum IDKConnectApp {
   func applicationDidBecomeActive(_ notification: Notification) { Task { await checkPermissions() } }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    // Before launching has finished, or macOS doesn't pass on the banner that started the app.
+    // Both before launching has finished, or macOS doesn't pass on the files or the banner that started the app.
+    NSApp.servicesProvider = finderService
     let notifier = LocalNotifier { [weak self] in self?.openPanel() }
     Task { await launch(notifier) }
   }
@@ -74,6 +76,7 @@ enum IDKConnectApp {
                          macName: identity.name, identityStore: identityStore, log: log, permission: permission, pasteboard: pasteboard, clipboard: clipboard, transfers: transfers)
     shares.model = model
     checkPermissions = {
+      model.checkLoginItem()
       model.notificationsAllowed = await notifier.isAllowed()
       model.checkClipboardAccess()
       await model.checkPermission()
@@ -95,6 +98,8 @@ enum IDKConnectApp {
       Task { model.notificationsAllowed = await notifier.isAllowed() }
     }
     if wantsPanel { statusItem?.open() }
+    model.openPanel = { [weak self] in self?.openPanel() }
+    finderService.deliver = { files in Task { await model.handOver(files) } }
     Task { await model.follow() }
     Task { await model.followTransfers() }
     let connect = { [weak self] in

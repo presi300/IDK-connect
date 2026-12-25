@@ -15,6 +15,10 @@ struct PanelView: View {
         }
         Divider()
       }
+      if !model.handovers.isEmpty {
+        ForEach(model.handovers) { HandoverView(model: model, handover: $0) }
+        Divider()
+      }
       switch model.screen {
       case .welcome: WelcomeView(model: model)
       case .addDevice: AddDeviceView(model: model)

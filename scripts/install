@@ -1,0 +1,31 @@
+#!/bin/bash
+# Builds a release version and puts it into /Applications, replacing an older IDK Connect there.
+#   scripts/install [<folder>]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+folder="${1:-/Applications}" id=dev.idkconnect.mac
+[[ -d "$folder" ]] || { echo "there is no folder $folder" >&2; exit 1; }
+target="$folder/IDK Connect.app" new="$folder/.IDK Connect.new.app" old="$folder/.IDK Connect.old.app"
+if [[ -e "$target" || -L "$target" ]]; then
+  found="$(plutil -extract CFBundleIdentifier raw "$target/Contents/Info.plist" 2>/dev/null || true)"
+  [[ ! -L "$target" && "$found" == "$id" ]] || { echo "$target is something else, so it stays as it is" >&2; exit 1; }
+fi
+scripts/bundle --release
+if pgrep -xq IDKConnect; then
+  echo "asking the running IDK Connect to quit"
+  osascript -e "tell application id \"$id\" to quit"
+  for _ in $(seq 20); do pgrep -xq IDKConnect || break; sleep 0.5; done
+  if pgrep -xq IDKConnect; then echo "IDK Connect is still running. Quit it and try again." >&2; exit 1; fi
+fi
+# The old version goes only once the new one is there completely.
+rm -rf "$new" "$old"
+ditto "build/IDK Connect.app" "$new"
+codesign --verify --strict "$new"
+if [[ -e "$target" ]]; then mv "$target" "$old"; fi
+if ! mv "$new" "$target"; then
+  if [[ -e "$old" ]]; then mv "$old" "$target"; fi
+  exit 1
+fi
+rm -rf "$old"
+echo "installed $target"
+open "$target"
