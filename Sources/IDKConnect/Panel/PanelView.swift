@@ -15,6 +15,14 @@ struct PanelView: View {
         }
         Divider()
       }
+      if model.hasSeenWelcome, let version = model.updates.available {
+        HStack {
+          Text("Version \(version) is available").fixedSize(horizontal: false, vertical: true)
+          Spacer()
+          Button("See what's new") { model.showUpdate() }
+        }
+        Divider()
+      }
       if !model.handovers.isEmpty {
         ForEach(model.handovers) { HandoverView(model: model, handover: $0) }
         Divider()

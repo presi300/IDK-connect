@@ -70,6 +70,7 @@ import Observation
   private var pairingID: String?
   private var possibleReplacement: (oldID: String, newID: String)?
 
+  @ObservationIgnored let updates = UpdateModel()
   @ObservationIgnored let manager: ConnectionManager
   @ObservationIgnored var onWelcomeFinished: () -> Void = {}
   @ObservationIgnored var openSettings: () -> Void = {}
@@ -189,6 +190,11 @@ import Observation
   }
 
   // MARK: What the user does
+
+  func showUpdate() {
+    closePanel()
+    updates.updater?.showUpdate()
+  }
 
   func tryNow() { Task { await manager.handle(.userTriedNow) } }
 

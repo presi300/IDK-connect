@@ -15,6 +15,8 @@ Test versions are under [Releases](https://github.com/presi300/IDK-connect/relea
 
 Quit the official KDE Connect app first, because both use the same ports.
 
+Once a day, the app asks GitHub whether there is a new version, and installs it only if you agree. GitHub sees your IP address and which version you have, but nothing about your phone. You can turn this off in Settings.
+
 ## Build
 
 You need Swift 6.2 or later, for example from Apple's Command Line Tools. Xcode isn't needed.
@@ -23,7 +25,7 @@ You need Swift 6.2 or later, for example from Apple's Command Line Tools. Xcode 
 - `scripts/install` builds it and puts it into the Applications folder
 - `scripts/test` runs the tests
 - `scripts/release` packs the app into a disk image for others
-- `scripts/publish <tag>` does that and puts it on GitHub as a release
+- `scripts/publish` does that, puts it on GitHub as a release and tells the installed apps about it
 
 What is known about the protocol is in [docs/protocol.md](docs/protocol.md).
 

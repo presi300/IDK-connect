@@ -1,0 +1,1 @@
+- IDK Connect now looks for new versions once a day and can install them itself. You can turn this off in Settings.

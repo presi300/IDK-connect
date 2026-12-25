@@ -66,6 +66,7 @@ struct GeneralSettingsView: View {
         }
         if let problem = model.loginProblem { WarningText(text: problem) }
       }
+      UpdateSection(updates: model.updates)
       Section {
         ForEach(model.savedAddresses, id: \.self) { address in
           HStack {
@@ -111,6 +112,25 @@ struct GeneralSettingsView: View {
       hasCopied = true
       try? await Task.sleep(for: .seconds(2))
       hasCopied = false
+    }
+  }
+}
+
+private struct UpdateSection: View {
+  @Bindable var updates: UpdateModel
+
+  var body: some View {
+    Section {
+      if let updater = updates.updater {
+        Toggle(isOn: $updates.checksAutomatically) {
+          Text("Check for updates automatically")
+          Text("Once a day, on GitHub. Nothing is installed without asking you.")
+        }
+        LabeledContent("Version \(updates.version)") { Button("Check now") { updater.showUpdate() } }
+      } else {
+        LabeledContent("Version \(updates.version)") {}
+        Text("Move IDK Connect to your Applications folder to get updates.").foregroundStyle(.secondary)
+      }
     }
   }
 }

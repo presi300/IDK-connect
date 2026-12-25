@@ -20,6 +20,7 @@ enum IDKConnectApp {
   private var manager: ConnectionManager?
   private var transfers: Transfers?
   private var muter: CallMuter?
+  private var updater: SparkleUpdater?
   private let finderService = FinderService()
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
@@ -117,6 +118,7 @@ enum IDKConnectApp {
       controlWindow?.show()
     }
     model.closeControl = { [weak self] in self?.controlWindow?.window.close() }
+    updater = SparkleUpdater.start(for: model.updates, isInApplications: MacLoginItem().isInApplications)
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }
       model.checkClipboardAccess()

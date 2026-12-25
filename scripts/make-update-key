@@ -1,0 +1,19 @@
+#!/bin/bash
+# Makes the key that updates are signed with. It stays in the login keychain, and the app gets the public half.
+#   scripts/make-update-key
+# Keep a copy somewhere safe. Without the key, everyone has to download the app by hand again:
+#   .build/artifacts/sparkle/Sparkle/bin/generate_keys -x <file>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tool=.build/artifacts/sparkle/Sparkle/bin/generate_keys
+[[ -x "$tool" ]] || swift package resolve
+"$tool" >/dev/null
+key="$("$tool" -p)"
+if present="$(plutil -extract SUPublicEDKey raw Resources/Info.plist 2>/dev/null)"; then
+  [[ "$present" == "$key" ]] || { echo "the app expects another key: $present" >&2; exit 1; }
+else
+  sed -i '' "s|^  <key>SUFeedURL</key>|  <key>SUPublicEDKey</key><string>$key</string>\\
+&|" Resources/Info.plist
+fi
+plutil -lint -s Resources/Info.plist
+echo "The app expects updates signed with the key in your keychain."

@@ -32,6 +32,13 @@ binary="$app/Contents/MacOS/IDKConnect"
 # These notes for debuggers name folders too. The names of functions stay, for crash reports.
 if [[ "$configuration" == release ]]; then strip -S "$binary" 2>/dev/null; fi
 
+# Sparkle installs the updates. Its services are only for sandboxed apps.
+sparkle="$app/Contents/Frameworks/Sparkle.framework"
+ditto .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework "$sparkle"
+rm -rf "$sparkle/XPCServices" "$sparkle/Versions/B/XPCServices"
+for part in "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle"; do codesign --force --sign "$identity" "$part"; done
+install_name_tool -add_rpath @executable_path/../Frameworks "$binary" 2>/dev/null
+
 # macOS has this part of Swift only since version 26, so older ones need it from us.
 library=libswiftCompatibilitySpan.dylib
 if otool -L "$binary" | grep -q "@rpath/$library"; then
@@ -41,7 +48,6 @@ if otool -L "$binary" | grep -q "@rpath/$library"; then
   done < <(otool -l "$binary" | awk '/LC_RPATH/ { getline; getline; print $2 }')
   [[ -n "$found" ]] || { echo "$library is missing, and macOS 15 needs it" >&2; exit 1; }
   lipo "$found" -thin arm64 -output "$app/Contents/Frameworks/$library"
-  install_name_tool -add_rpath @executable_path/../Frameworks "$binary" 2>/dev/null
   codesign --force --sign "$identity" "$app/Contents/Frameworks/$library"
 fi
 
