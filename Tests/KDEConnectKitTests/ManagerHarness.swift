@@ -74,9 +74,11 @@ final class ManualClock: Clock, Sendable {
 
   /// Waits until something is sleeping for exactly this long from now.
   func waitForSleeper(_ duration: Duration) async throws {
-    try await eventually("sleep of \(duration)") {
-      state.withLock { state in state.sleepers.values.contains { $0.deadline == state.now.advanced(by: duration) } }
-    }
+    try await eventually("sleep of \(duration)") { isSleeping(for: duration) }
+  }
+
+  func isSleeping(for duration: Duration) -> Bool {
+    state.withLock { state in state.sleepers.values.contains { $0.deadline == state.now.advanced(by: duration) } }
   }
 }
 
