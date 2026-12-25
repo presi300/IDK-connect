@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import KDEConnectKit
 import Observation
@@ -49,6 +50,10 @@ import Observation
   private(set) var sendingBanners: Set<BannerID> = []
   /// The notification that was just answered, shown briefly.
   private(set) var answered: BannerID?
+  /// Files on their way, and those that need attention.
+  private(set) var transfers: [Transfer] = [] { didSet { stayAwake() } }
+  /// Something that could be sent is held over the panel or the menu bar icon.
+  var isDraggingOver = false
   /// The device the user chose last.
   var selectedID: String? { didSet { defaults.set(selectedID, forKey: Self.selectionKey) } }
 
@@ -60,6 +65,15 @@ import Observation
   @ObservationIgnored let manager: ConnectionManager
   @ObservationIgnored var onWelcomeFinished: () -> Void = {}
   @ObservationIgnored var openSettings: () -> Void = {}
+  /// Lets the user choose files in a window.
+  @ObservationIgnored var chooseFiles: (DeviceSnapshot) -> Void = { _ in }
+  /// How long a finished transfer stays in the panel.
+  @ObservationIgnored var finishedStay: Duration = .seconds(5)
+  @ObservationIgnored private let transferrer: Transfers
+  @ObservationIgnored private let clipboard: ClipboardMonitor
+  @ObservationIgnored private let opener: any Opener
+  @ObservationIgnored private var activity: (any NSObjectProtocol)?
+  @ObservationIgnored private var lastLink: ContinuousClock.Instant?
   @ObservationIgnored var forgetNotifications: (String) async -> Void = { _ in }
   @ObservationIgnored let log: ConnectionLog
   @ObservationIgnored private var connectedSince: [String: ContinuousClock.Instant] = [:]
@@ -71,7 +85,7 @@ import Observation
   @ObservationIgnored private let pasteboard: any Clipboard
   @ObservationIgnored private let identityStore: IdentityStore?
   @ObservationIgnored private var search: (isOn: Bool, task: Task<Void, Never>?) = (false, nil)
-  @ObservationIgnored private let notifier: any UserNotifier
+  @ObservationIgnored private let notifier: any AppNotifier
   @ObservationIgnored private let defaults: UserDefaults
   /// The code last seen from each device that is asking to pair, so that each request is announced once.
   @ObservationIgnored private var seenCodes: [String: String] = [:]
@@ -81,10 +95,14 @@ import Observation
   private static let noticeKey = "pairingsWereLost"
   private static let hiddenKey = "hiddenFromNewDevices"
 
-  init(manager: ConnectionManager, notifier: any UserNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil,
+  init(manager: ConnectionManager, notifier: any AppNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil,
        macName: String = "", identityStore: IdentityStore? = nil, log: ConnectionLog = ConnectionLog(),
-       permission: any InputPermission = AccessibilityPermission(), pasteboard: any Clipboard) {
+       permission: any InputPermission = AccessibilityPermission(), pasteboard: any Clipboard,
+       clipboard: ClipboardMonitor, transfers: Transfers, opener: any Opener = MacOpener()) {
     self.manager = manager
+    self.clipboard = clipboard
+    transferrer = transfers
+    self.opener = opener
     self.notifier = notifier
     self.defaults = defaults
     self.macName = macName
@@ -235,12 +253,125 @@ import Observation
   }
 
   /// Shows what came of something for a moment.
-  private func say(_ text: String) {
+  private func say(_ text: String, for time: Duration = .seconds(3)) {
     result = text
     resultTimer?.cancel()
     resultTimer = Task {
-      guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+      guard (try? await Task.sleep(for: time)) != nil else { return }
       result = nil
+    }
+  }
+
+  // MARK: Sharing
+
+  func setFiles(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task {
+      await manager.changeSettings(for: device.id) { $0.files = isOn }
+      if !isOn { await transferrer.stop(device.id, .fromDevice) }
+    }
+  }
+
+  /// Whether something dropped now would go somewhere.
+  var canShare: Bool {
+    guard case .device(let device) = screen else { return false }
+    return device.pairing == .paired && device.connection == .connected
+  }
+
+  /// Returns whether there was anything to send.
+  func drop(_ pasteboard: NSPasteboard) -> Bool {
+    guard canShare, let device = selected, let shared = Shared(pasteboard) else { return false }
+    Task { await share(shared, to: device) }
+    return true
+  }
+
+  func share(_ shared: Shared, to device: DeviceSnapshot) async {
+    switch shared {
+    case .files(let files):
+      do { try await transferrer.send(files, to: device.id) } catch {
+        let problem = transferProblem(error as? TransferError ?? .cannotRead)
+        say(problem, for: .seconds(6))
+        if !isPanelOpen { await notifier.notify(title: "Nothing was sent", body: problem, id: LocalNotifier.transferPrefix + UUID().uuidString, target: .panel) }
+      }
+    case .link(let link): await report("link") { try await manager.sendLink(link, to: device.id) }
+    case .text(let text):
+      guard ClipboardHistory.isSendable(text) else { return say("The text is too long to send") }
+      await report("text") { try await manager.sendText(text, to: device.id) }
+    }
+  }
+
+  private func report(_ what: String, _ send: () async throws -> Void) async {
+    do {
+      try await send()
+      say("\(what.capitalized) sent")
+    } catch {
+      say("The \(what) couldn't be sent")
+    }
+  }
+
+  func cancel(_ transfer: Transfer) async { await transferrer.cancel(transfer.id) }
+  func retry(_ transfer: Transfer) async { await transferrer.retry(transfer.id) }
+  func remove(_ transfer: Transfer) async { await transferrer.remove(transfer.id) }
+
+  var isTransferring: Bool { transfers.contains { !$0.state.isOver } }
+
+  /// Keeps this Mac from falling asleep by itself, and the app from being slowed down, while files are on their way.
+  private func stayAwake() {
+    if isTransferring, activity == nil {
+      activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Transferring files")
+    } else if !isTransferring, let activity {
+      ProcessInfo.processInfo.endActivity(activity)
+      self.activity = nil
+    }
+  }
+
+  /// Keeps up with the transfers until cancelled.
+  func followTransfers() async { for await transfers in transferrer.updates { show(transfers) } }
+  func show(_ transfers: [Transfer]) { self.transfers = transfers }
+
+  /// Called once for each transfer that is over.
+  func finished(_ transfer: Transfer) async {
+    let name = name(of: transfer.deviceID)
+    switch transfer.state {
+    case .cancelled: return await transferrer.remove(transfer.id)
+    case .failed(let error):
+      if !isPanelOpen { await notifier.notify(title: transferTitle(transfer), body: transferProblem(error), id: LocalNotifier.transferPrefix + transfer.id.uuidString, target: .panel) }
+    default:
+      let what = transfer.files == 1 ? transfer.name : "\(transfer.files) files"
+      if transfer.direction == .fromDevice {
+        await notifier.notify(title: "\(what) received", body: "From \(name), in your Downloads folder.", id: LocalNotifier.transferPrefix + transfer.id.uuidString, target: .files(transfer.saved))
+      } else if !isPanelOpen {
+        await notifier.notify(title: "\(what) sent", body: "To \(name).", id: LocalNotifier.transferPrefix + transfer.id.uuidString, target: .panel)
+      }
+      try? await Task.sleep(for: finishedStay)
+      await transferrer.remove(transfer.id)
+    }
+  }
+
+  private func name(of id: String) -> String { snapshot.devices.first { $0.id == id }?.name ?? "your phone" }
+
+  func receivedText(_ text: String, from id: String) async {
+    clipboard.place(text)
+    await notifier.notify(title: "Text copied from \(name(of: id))", body: String(text.prefix(200)), id: LocalNotifier.sharePrefix + UUID().uuidString, target: nil)
+  }
+
+  /// Opens a web link. A phone that sends many must not fill the screen with windows.
+  func receivedLink(_ text: String, from id: String) async {
+    let link = webLink(text)
+    if let link, lastLink.map({ ContinuousClock.now - $0 >= .seconds(2) }) ?? true {
+      lastLink = .now
+      return opener.open(link)
+    }
+    await notifier.notify(title: "Link from \(name(of: id))", body: String(text.prefix(200)), id: LocalNotifier.sharePrefix + UUID().uuidString, target: link.map { .link($0) })
+  }
+
+  /// Does what clicking a notification of ours stands for.
+  func open(_ target: BannerTarget) {
+    switch target {
+    case .panel: break
+    case .link(let link): if let link = webLink(link.absoluteString) { opener.open(link) }
+    case .files(let files):
+      let there = files.filter { FileManager.default.fileExists(atPath: $0.path) }
+      if !there.isEmpty { opener.reveal(there) }
     }
   }
 
@@ -486,7 +617,10 @@ import Observation
     }
     for id in paired.subtracting(pairedDevices.map(\.id)) {
       unsentReplies.removeAll { $0.deviceID == id }
-      Task { [forgetNotifications] in await forgetNotifications(id) }
+      Task { [forgetNotifications, transferrer] in
+        await transferrer.stop(id)
+        await forgetNotifications(id)
+      }
     }
     if let new = pairedDevices.first(where: { unpaired[$0.id] != nil }) {
       if let oldID = unpaired[new.id]?.likelyReinstallOf { possibleReplacement = (oldID, new.id) }

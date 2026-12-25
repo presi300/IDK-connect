@@ -230,6 +230,19 @@ struct PayloadStreamTests {
     await stop()
   }
 
+  /// Everything has left the app, but part of it is still in this Mac's own buffers. That must not count as sent.
+  @Test func writtenIsNotConfirmed() async throws {
+    var hasSeenIt = false
+    for size in stride(from: 200_000, through: 8_000_000, by: 200_000) where !hasSeenIt {
+      let written = Mutex<Int64>(0)
+      let (sending, packet) = try await offering(Self.pattern(size), pause: .milliseconds(200)) { count in written.withLock { $0 = count } }
+      _ = try await phone.fetch(packet, fault: .stopReading)
+      do { try await sending.value } catch { hasSeenIt = written.withLock { $0 } == Int64(size) }
+    }
+    #expect(hasSeenIt)
+    await stop()
+  }
+
   @Test func sourceThatFails() async throws {
     struct Gone: Error {}
     let ports = try await freePorts()

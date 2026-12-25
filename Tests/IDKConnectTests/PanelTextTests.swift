@@ -47,7 +47,8 @@ struct PanelTextTests {
   }
 
   @Test func everyLineStateHasAccessibilityText() {
-    let states: [LinkLineState] = [.connected(battery: 82), .connected(battery: nil), .connecting, .brokenNearMac, .brokenNearPhone, .pairing]
+    let states: [LinkLineState] = [.connected(battery: 82), .connected(battery: nil), .connecting, .brokenNearMac, .brokenNearPhone, .pairing,
+                                   .transferring(.toDevice, percent: 34), .transferring(.toDevice, percent: nil), .transferring(.fromDevice, percent: 34), .dropping]
     let texts = states.map(\.accessibilityText)
     #expect(texts.allSatisfy { !$0.isEmpty })
     #expect(Set(texts).count == states.count)

@@ -9,7 +9,7 @@ struct DeviceView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      LinkLineView(state: LinkLineState(device))
+      LinkLineView(state: LinkLineState(device, transfers: transfers, isDropping: model.isDraggingOver), battery: device.connection == .connected ? device.battery?.percent : nil)
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         VStack(alignment: .leading, spacing: 2) {
           name
@@ -22,6 +22,7 @@ struct DeviceView: View {
       if model.offer?.id == device.id { OfferView(model: model, device: device) }
       if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
       ForEach(model.unsentReplies.filter { $0.deviceID == device.id }) { UnsentReplyView(model: model, reply: $0) }
+      ForEach(transfers) { TransferView(model: model, transfer: $0) }
       switch device.connection {
       case .connected:
         actions
@@ -37,6 +38,8 @@ struct DeviceView: View {
       }
     }
   }
+
+  private var transfers: [Transfer] { model.transfers.filter { $0.deviceID == device.id } }
 
   @ViewBuilder private var name: some View {
     if model.pairedDevices.count > 1 {
@@ -59,7 +62,7 @@ struct DeviceView: View {
 
   @ViewBuilder private var status: some View {
     switch device.connection {
-    case .connected: Text("Connected").foregroundStyle(Color.link)
+    case .connected: Text(model.isDraggingOver ? "Drop to send" : "Connected").foregroundStyle(Color.link)
     case .connecting: Text("Connecting…").foregroundStyle(.secondary)
     case .disconnected: Text(lastSeenText).foregroundStyle(.secondary)
     }
@@ -85,13 +88,14 @@ struct DeviceView: View {
 
   private var actions: some View {
     VStack(alignment: .leading, spacing: 8) {
+      Button { model.chooseFiles(device) } label: { Label("Send files…", systemImage: "doc") }.buttonStyle(PanelButtonStyle(isMain: true))
       HStack(spacing: 8) {
         Button { Task { await model.sendClipboard(to: device) } } label: { Label("Clipboard", systemImage: "doc.on.clipboard") }
           .help("Send copied text to the phone").accessibilityLabel("Send clipboard")
         Button { model.ping(device) } label: { Label("Ping", systemImage: "bell") }
       }
       .buttonStyle(PanelButtonStyle())
-      if let result = model.result { Text(result).foregroundStyle(.secondary) }
+      if let result = model.result { Text(result).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       if model.privateQuestion?.deviceID == device.id { PrivateTextView(model: model) }
       if model.clipboardAccess == .denied || (device.settings.clipboard && model.clipboardAccess == .mustAsk) { ClipboardPausedView(model: model).buttonStyle(PanelButtonStyle()).padding(.top, 8) }
     }

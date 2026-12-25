@@ -19,6 +19,7 @@ enum IDKConnectApp {
 /// Puts the parts together and runs them.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
   private var manager: ConnectionManager?
+  private var transfers: Transfers?
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
   private var settingsWindow: NSWindow?
@@ -54,16 +55,24 @@ enum IDKConnectApp {
     let trust = FileTrustStore(directory: directory)
     let permission = AccessibilityPermission()
     let pasteboard = MacPasteboard()
+    let clipboard = ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() })
+    let shares = ModelShares()
+    let inbox = FileInbox(incoming: directory.appending(path: "Incoming"), downloads: .downloadsDirectory)
+    await inbox.removeLeftovers()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
-                            clipboard: ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() }), permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), log: log)
+                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
     features.manager.withLock { $0 = manager }
     self.manager = manager
+    let transfers = Transfers(identity: identity, inbox: inbox, log: log, connection: { manager }, onFinish: { await shares.finished($0) })
+    features.sharing.withLock { $0 = (transfers, shares) }
+    self.transfers = transfers
 
     let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom,
-                         macName: identity.name, identityStore: identityStore, log: log, permission: permission, pasteboard: pasteboard)
+                         macName: identity.name, identityStore: identityStore, log: log, permission: permission, pasteboard: pasteboard, clipboard: clipboard, transfers: transfers)
+    shares.model = model
     checkPermissions = {
       model.notificationsAllowed = await notifier.isAllowed()
       model.checkClipboardAccess()
@@ -76,7 +85,9 @@ enum IDKConnectApp {
       }
     }
     model.forgetNotifications = features.forgetNotifications
+    notifier.open = { model.open($0) }
     notifier.respond = { await model.respond(to: $0) }
+    model.chooseFiles = { [weak self] in self?.chooseFiles(for: $0, model) }
     model.openSettings = { [weak self] in self?.openSettings(model) }
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }
@@ -85,6 +96,7 @@ enum IDKConnectApp {
     }
     if wantsPanel { statusItem?.open() }
     Task { await model.follow() }
+    Task { await model.followTransfers() }
     let connect = { [weak self] in
       await model.restoreSettings()
       await manager.start()
@@ -102,6 +114,24 @@ enum IDKConnectApp {
     } else {
       model.onWelcomeFinished = { Task { await connect() } }
       statusItem?.open()
+    }
+  }
+
+  private func chooseFiles(for device: DeviceSnapshot, _ model: AppModel) {
+    // The panel would close anyway once the other window is in front.
+    statusItem?.close()
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = true
+    panel.message = "Choose files to send to \(device.name)"
+    panel.prompt = "Send"
+    NSApp.activate()
+    panel.begin { [weak self] answer in
+      guard answer == .OK else { return }
+      let files = panel.urls
+      Task {
+        self?.openPanel()
+        await model.share(.files(files), to: device)
+      }
     }
   }
 
@@ -138,7 +168,10 @@ enum IDKConnectApp {
     guard let manager else { return .terminateNow }
     self.manager = nil
     // Closing properly lets the phone notice at once, but quitting must not wait for a phone that is gone.
-    let stopping = Task { await manager.stop() }
+    let stopping = Task { [transfers] in
+      await transfers?.stopAll()
+      await manager.stop()
+    }
     Task {
       await withTaskGroup(of: Void.self) { group in
         group.addTask { await stopping.value }

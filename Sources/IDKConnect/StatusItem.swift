@@ -2,11 +2,12 @@ import AppKit
 import SwiftUI
 
 /// The menu bar icon and the panel it opens.
-@MainActor final class StatusItem: NSObject, NSPopoverDelegate {
+@MainActor final class StatusItem: NSObject, NSPopoverDelegate, NSWindowDelegate, NSDraggingDestination {
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   private let popover = NSPopover()
   private let model: AppModel
   private let onOpen: () -> Void
+  private var hovering: Task<Void, Never>?
 
   init(model: AppModel, onOpen: @escaping () -> Void) {
     self.model = model
@@ -20,7 +21,37 @@ import SwiftUI
     item.button?.target = self
     item.button?.action = #selector(clicked)
     item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    item.button?.window?.registerForDraggedTypes(Shared.types)
+    item.button?.window?.delegate = self
     updateIcon()
+  }
+
+  // MARK: Dropping on the icon
+
+  func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    guard model.canShare, Shared(sender.draggingPasteboard) != nil else { return [] }
+    model.isDraggingOver = true
+    item.button?.highlight(true)
+    // Staying there for a moment opens the panel, which shows where it would go.
+    hovering = Task {
+      guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+      open()
+    }
+    return .copy
+  }
+
+  func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { model.canShare ? .copy : [] }
+  func draggingExited(_ sender: (any NSDraggingInfo)?) { endDragging() }
+  func draggingEnded(_ sender: any NSDraggingInfo) { endDragging() }
+  func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    endDragging()
+    return model.drop(sender.draggingPasteboard)
+  }
+
+  private func endDragging() {
+    hovering?.cancel()
+    model.isDraggingOver = false
+    if !popover.isShown { item.button?.highlight(false) }
   }
 
   func open() {

@@ -34,5 +34,7 @@ struct PanelView: View {
     .font(.system(size: 13))
     .padding(18)
     .frame(width: 340, alignment: .leading)
+    .contentShape(.rect)
+    .onDrop(of: [.fileURL, .url, .text], delegate: PanelDrop(model: model))
   }
 }

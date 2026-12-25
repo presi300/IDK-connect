@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import KDEConnectKit
+@testable import KDEConnectKit
 import SimulatedPhone
 import Synchronization
 import Testing
@@ -31,7 +31,14 @@ struct NoMedia: VolumeControl, MediaKeys {
 }
 
 /// Remembers what the Mac would show.
-final class RecordingBanners: UserNotifier, NotificationPresenter {
+final class RecordingBanners: AppNotifier, NotificationPresenter {
+  private let targets = Mutex<[BannerTarget?]>([])
+  /// What clicking each notice does.
+  var noticeTargets: [BannerTarget?] { targets.withLock { $0 } }
+  func notify(title: String, body: String, id: String, target: BannerTarget?) async {
+    targets.withLock { $0.append(target) }
+    await notify(title: title, body: body, id: id)
+  }
   private let state = Mutex((notices: [String](), shown: [String](), removed: [String]()))
   var notices: [String] { state.withLock { $0.notices } }
   /// The phone's notifications that are on the Mac now.
@@ -73,6 +80,38 @@ final class RecordingBanners: UserNotifier, NotificationPresenter {
   deinit { Task { @MainActor [name] in NSPasteboard(name: name).releaseGlobally() } }
 }
 
+extension AppNotifier {
+  func notify(title: String, body: String, id: String, target: BannerTarget?) async { await notify(title: title, body: body, id: id) }
+}
+
+extension AppModel {
+  /// For tests that don't transfer anything.
+  convenience init(manager: ConnectionManager, notifier: any AppNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil, macName: String = "",
+                   permission: any InputPermission = AccessibilityPermission(), pasteboard: any Clipboard) throws {
+    let nowhere = FileManager.default.temporaryDirectory.appending(path: "idk-nowhere")
+    self.init(manager: manager, notifier: notifier, defaults: defaults, recoveredFrom: recoveredFrom, macName: macName, permission: permission, pasteboard: pasteboard,
+              clipboard: ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() }),
+              transfers: Transfers(identity: try .generate(name: "Mac", type: .laptop, now: .now), inbox: FileInbox(incoming: nowhere, downloads: nowhere), connection: { nil }), opener: RecordingOpener())
+  }
+}
+
+extension Transfer {
+  static func sample(deviceID: String, direction: Direction, files: Int = 1, name: String, total: Int64?, state: TransferState, finished: Int = 0, bytes: Int64 = 0, saved: [URL] = []) -> Transfer {
+    var transfer = Transfer(deviceID: deviceID, direction: direction, files: files, name: name, total: total)
+    (transfer.state, transfer.finished, transfer.bytes, transfer.saved) = (state, finished, bytes, saved)
+    return transfer
+  }
+}
+
+/// Remembers what would be opened.
+final class RecordingOpener: Opener {
+  private let state = Mutex((links: [String](), files: [[String]]()))
+  var links: [String] { state.withLock { $0.links } }
+  var files: [[String]] { state.withLock { $0.files } }
+  func open(_ link: URL) { state.withLock { $0.links.append(link.absoluteString) } }
+  func reveal(_ files: [URL]) { state.withLock { $0.files.append(files.map(\.lastPathComponent)) } }
+}
+
 /// Announces nothing, so no test reaches a real phone.
 actor NoDiscovery: Discovery {
   let found = AsyncStream<DiscoveredDevice> { _ in }
@@ -92,19 +131,32 @@ actor NoDiscovery: Discovery {
   let banners = RecordingBanners()
   let icons = IconStore(folder: FileManager.default.temporaryDirectory.appending(path: "idk-icons-\(UUID().uuidString)"))
   let pasteboard = TestPasteboard()
+  let opener = RecordingOpener()
+  let folder = FileManager.default.temporaryDirectory.appending(path: "idk-files-\(UUID().uuidString)")
+  var downloads: URL { folder.appending(path: "Downloads") }
+  let transfers: Transfers
   let mac: DeviceIdentity
   let manager: ConnectionManager
   let model: AppModel
 
   init() throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
-    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() }), permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
+    let monitor = ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() })
+    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
     let manager = ConnectionManager(
       identity: mac, trust: trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"), clock: ContinuousClock(),
       now: { Date() }, log: ConnectionLog(), handlers: features.make, usualPhonePort: 1)
     self.manager = manager
     features.manager.withLock { $0 = manager }
-    model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission, pasteboard: pasteboard)
+    let first = Int.random(in: 20_000...50_000), shares = ModelShares()
+    var timing = TransferTiming()
+    (timing.wait, timing.pause) = (.milliseconds(700), .milliseconds(700))
+    transfers = Transfers(
+      identity: mac, inbox: FileInbox(incoming: folder.appending(path: "Incoming"), downloads: folder.appending(path: "Downloads")), ports: first...(first + 25),
+      host: "127.0.0.1", timing: timing, connection: { manager }, onFinish: { await shares.finished($0) })
+    features.sharing.withLock { [transfers] in $0 = (transfers, shares) }
+    model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission, pasteboard: pasteboard, clipboard: monitor, transfers: transfers, opener: opener)
+    shares.model = model
     model.forgetNotifications = features.forgetNotifications
     model.patience = (.milliseconds(300), .milliseconds(300), .milliseconds(500))
     model.finishWelcome()
@@ -129,13 +181,16 @@ actor NoDiscovery: Discovery {
     let identity = await phone.identity
     await trust.save(TrustedDevice(id: identity.id, name: identity.name, type: .phone, certificateDER: identity.certificateDER, protocolVersion: 8, settings: settings))
     Task { [model] in await model.follow() }
+    Task { [model] in await model.followTransfers() }
     await manager.start()
     try await connect(phone)
   }
 
   func stop(_ phone: SimulatedPhone) async {
+    await transfers.stopAll()
     await manager.stop()
     await phone.stop()
+    try? FileManager.default.removeItem(at: folder)
   }
 
   var device: DeviceSnapshot { get throws { try #require(model.pairedDevices.first) } }

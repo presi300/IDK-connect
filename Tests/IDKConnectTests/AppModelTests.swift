@@ -3,7 +3,7 @@ import KDEConnectKit
 import Testing
 @testable import IDKConnect
 
-private actor RecordingNotifier: UserNotifier {
+private actor RecordingNotifier: AppNotifier {
   private(set) var titles: [String] = []
   func notify(title: String, body: String, id: String) { titles.append(title) }
 }
@@ -22,7 +22,7 @@ struct AppModelTests {
   }
 
   private func model(recoveredFrom: URL? = nil) -> AppModel {
-    AppModel(manager: manager, notifier: notifier, defaults: defaults, recoveredFrom: recoveredFrom, pasteboard: TestPasteboard())
+    try! AppModel(manager: manager, notifier: notifier, defaults: defaults, recoveredFrom: recoveredFrom, pasteboard: TestPasteboard())
   }
 
   private func device(_ id: String, _ pairing: PairingState = .paired, connection: ConnectionState = .connected) -> DeviceSnapshot {

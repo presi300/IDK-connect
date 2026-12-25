@@ -5,14 +5,22 @@ import KDEConnectKit
 
 enum LinkLineState: Hashable {
   case connected(battery: Int?), connecting, brokenNearMac, brokenNearPhone, pairing
+  case transferring(Transfer.Direction, percent: Int?), dropping
 
-  init(_ device: DeviceSnapshot) {
+  init(_ device: DeviceSnapshot, transfers: [Transfer] = [], isDropping: Bool = false) {
     guard device.pairing == .paired else {
       self = .pairing
       return
     }
     switch device.connection {
-    case .connected: self = .connected(battery: device.battery?.percent)
+    case .connected:
+      if isDropping {
+        self = .dropping
+      } else if let transfer = transfers.first(where: { $0.state == .running }) {
+        self = .transferring(transfer.direction, percent: transfer.fraction.map { Int($0 * 100) })
+      } else {
+        self = .connected(battery: device.battery?.percent)
+      }
     case .connecting: self = .connecting
     case .disconnected(.noNetwork), .disconnected(.localNetworkDenied), .disconnected(.portsInUse): self = .brokenNearMac
     case .disconnected(.notAnswering), .disconnected(.identityMismatch): self = .brokenNearPhone
@@ -27,6 +35,9 @@ enum LinkLineState: Hashable {
     case .brokenNearMac: "The link is broken near your Mac."
     case .brokenNearPhone: "The link is broken near your phone."
     case .pairing: "Your Mac and phone are waiting to be linked."
+    case .transferring(let direction, let percent):
+      "\(direction == .toDevice ? "Sending to your phone" : "Receiving from your phone")\(percent.map { ", \($0) percent" } ?? "")."
+    case .dropping: "Drop to send to your phone."
     }
   }
 }

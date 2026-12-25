@@ -3,6 +3,8 @@ import SwiftUI
 /// This Mac and the phone, and what is between them.
 struct LinkLineView: View {
   let state: LinkLineState
+  /// Shown whenever the phone is connected, whatever the line shows.
+  var battery: Int?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -18,7 +20,13 @@ struct LinkLineView: View {
   }
 
   /// The state without the battery level, which changes often and shouldn't cause a fade.
-  private var kind: LinkLineState { if case .connected = state { .connected(battery: nil) } else { state } }
+  private var kind: LinkLineState {
+    switch state {
+    case .connected: .connected(battery: nil)
+    case .transferring(let direction, _): .transferring(direction, percent: nil)
+    default: state
+    }
+  }
 
   private var drawing: some View {
     Canvas { context, size in
@@ -34,6 +42,13 @@ struct LinkLineView: View {
         line(CGPoint(x: x - 7, y: 25), CGPoint(x: x + 7, y: 39), Color.warning, width: 3.5)
         line(CGPoint(x: x + 7, y: 25), CGPoint(x: x - 7, y: 39), Color.warning, width: 3.5)
       }
+      /// A sheet with a folded corner.
+      func tile(at x: CGFloat) {
+        let sheet = CGRect(x: x - 9, y: 20, width: 18, height: 24)
+        context.fill(Path(roundedRect: sheet.insetBy(dx: -4, dy: -4), cornerRadius: 6), with: .style(.background))
+        context.fill(Path(roundedRect: sheet, cornerRadius: 3), with: .style(Color.link))
+        for y in [28.0, 33, 38] { line(CGPoint(x: x - 4.5, y: y), CGPoint(x: x + 4.5, y: y), Color.onLink, width: 1.5) }
+      }
       let dots: [CGFloat] = [0.1, 9.2]
 
       // The Mac.
@@ -41,15 +56,18 @@ struct LinkLineView: View {
       line(CGPoint(x: 2.5, y: 50), CGPoint(x: 53.5, y: 50), .primary)
 
       switch state {
-      case .connected(let battery):
-        link(from: 66, to: 250, Color.link)
-        if let battery, battery > 0 {
-          let height = 42 * CGFloat(battery) / 100
-          let level = CGRect(x: 266.5, y: 53 - height, width: 19, height: height)
-          context.fill(Path(roundedRect: level, cornerRadius: min(2.5, height / 2)), with: .style(Color.link))
-        }
+      case .connected: link(from: 66, to: 250, Color.link)
       case .connecting: link(from: 66, to: 250, .secondary, dash: dots)
       case .pairing: link(from: 66, to: 250, Color.link, dash: dots)
+      case .transferring(let direction, let percent):
+        link(from: 66, to: 250, Color.link)
+        // The line is narrower than the way, so that the tile covers neither device. Without motion it stays in the middle.
+        let way = reduceMotion ? 0.5 : percent.map { CGFloat($0) / 100 } ?? 0.5
+        tile(at: 82 + 152 * (direction == .toDevice ? way : 1 - way))
+      case .dropping:
+        link(from: 66, to: 248, Color.link)
+        line(CGPoint(x: 236, y: 21), CGPoint(x: 248, y: 32), Color.link)
+        line(CGPoint(x: 236, y: 43), CGPoint(x: 248, y: 32), Color.link)
       case .brokenNearMac:
         link(from: 66, to: 83, .secondary, dash: dots)
         cross(at: 102)
@@ -58,6 +76,12 @@ struct LinkLineView: View {
         link(from: 66, to: 196, .secondary)
         cross(at: 214)
         link(from: 233, to: 250, .secondary, dash: dots)
+      }
+
+      if let battery, battery > 0 {
+        let height = 42 * CGFloat(battery) / 100
+        let level = CGRect(x: 266.5, y: 53 - height, width: 19, height: height)
+        context.fill(Path(roundedRect: level, cornerRadius: min(2.5, height / 2)), with: .style(Color.link))
       }
 
       // The phone.

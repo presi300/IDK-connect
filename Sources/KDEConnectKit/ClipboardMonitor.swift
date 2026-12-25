@@ -70,6 +70,13 @@ import Foundation
     if isWanted { known = (pasteboard.write(text), time) }
   }
 
+  /// Copies text that a device shared apart from the exchange. It isn't sent on.
+  public func place(_ text: String) {
+    let time = now()
+    history.placed(text, now: time)
+    known = (pasteboard.write(text), time)
+  }
+
   private func watch() async {
     while (try? await clock.sleep(for: Self.interval)) != nil {
       guard pasteboard.changeCount != known?.count else {

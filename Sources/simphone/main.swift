@@ -3,7 +3,7 @@ import KDEConnectKit
 import SimulatedPhone
 
 // A pretend phone for trying the app by hand:
-//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--notify] [--clipboard <text>] [--media] [--play-pause] [--volume <level>]
+//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--notify] [--clipboard <text>] [--send <file>] [--receive <folder>] [--share <text or link>] [--media] [--play-pause] [--volume <level>]
 // The last two really act on this Mac, if "Control media on this Mac" is on.
 
 func option(_ name: String) -> String? {
@@ -66,6 +66,28 @@ if let text = option("--clipboard") {
   }
   try await phone.send(Packet(type: "kdeconnect.clipboard", body: ["content": .string(text)]))
   print("sent \(text.count) characters")
+}
+if let path = option("--send") {
+  let file = URL(filePath: path), content = Array(try Data(contentsOf: file))
+  try await phone.send(Packet(type: "kdeconnect.share.request", body: ["filename": .string(file.lastPathComponent), "numberOfFiles": .int(1), "totalPayloadSize": .int(Int64(content.count))]), payload: content)
+  print("offered a file of \(content.count) bytes")
+}
+if let text = option("--share") {
+  try await phone.send(Packet(type: "kdeconnect.share.request", body: [text.contains("://") ? "url" : "text": .string(text)]))
+  print("shared")
+}
+if let folder = option("--receive") {
+  Task {
+    while true {
+      let packet = try await phone.received("kdeconnect.share.request", within: .seconds(86_400))
+      guard let name = packet.string("filename") else { print("the Mac shared: \(packet.body.keys.sorted())"); continue }
+      do {
+        let content = packet.payloadPort == nil ? [] : try await phone.fetch(packet)
+        try Data(content).write(to: URL(filePath: folder).appending(path: name.replacing("/", with: "-")))
+        print("received \(content.count) of \(packet.payloadSize ?? 0) bytes")
+      } catch { print("receiving failed: \(error)") }
+    }
+  }
 }
 if CommandLine.arguments.contains("--notify") {
   func notification(_ id: String, _ title: String, _ text: String, _ more: [String: JSONValue] = [:]) -> Packet {

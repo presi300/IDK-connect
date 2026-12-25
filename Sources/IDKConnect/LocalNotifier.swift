@@ -6,14 +6,24 @@ import UserNotifications
 private let logger = Logger(subsystem: "dev.idkconnect.mac", category: "notifications")
 
 /// Shows this app's and the phones' notifications, and passes on what the user does with them.
-final class LocalNotifier: NSObject, UserNotifier, NotificationPresenter, UNUserNotificationCenterDelegate {
+final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserNotificationCenterDelegate {
   static let pairingPrefix = "pairing-"
   static let unsentPrefix = "unsent-"
+  static let transferPrefix = "transfer-"
+  static let sharePrefix = "share-"
   private var center: UNUserNotificationCenter { .current() }
   private let openPanel: @MainActor @Sendable () -> Void
 
   /// Answering a banner can start the app, so a response may come before anyone can take it.
   @MainActor private var waiting: [BannerResponse] = []
+  @MainActor private var waitingTargets: [BannerTarget] = []
+  /// Opens a link or shows files. Set before `respond`.
+  @MainActor var open: ((BannerTarget) -> Void)? {
+    didSet {
+      waitingTargets.forEach { open?($0) }
+      waitingTargets = []
+    }
+  }
   @MainActor var respond: ((BannerResponse) async -> Void)? {
     didSet {
       let responses = waiting
@@ -44,11 +54,19 @@ final class LocalNotifier: NSObject, UserNotifier, NotificationPresenter, UNUser
   /// False also while the user hasn't answered yet.
   func isAllowed() async -> Bool { await center.notificationSettings().authorizationStatus == .authorized }
 
-  func notify(title: String, body: String, id: String) async {
+  func notify(title: String, body: String, id: String) async { await notify(title: title, body: body, id: id, target: nil) }
+
+  func notify(title: String, body: String, id: String, target: BannerTarget?) async {
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
     content.sound = .default
+    switch target {
+    case .link(let link): content.userInfo["link"] = link.absoluteString
+    case .files(let files): content.userInfo["files"] = files.map(\.path)
+    case .panel: content.userInfo["panel"] = true
+    case nil: break
+    }
     try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
   }
 
@@ -62,11 +80,17 @@ final class LocalNotifier: NSObject, UserNotifier, NotificationPresenter, UNUser
                                      content: request.content, identifier: request.identifier) {
       if response.choice == .open { await openPanel() }
       await pass(on: response)
+    } else if response.actionIdentifier == UNNotificationDefaultActionIdentifier, request.identifier.hasPrefix(Self.transferPrefix) || request.identifier.hasPrefix(Self.sharePrefix) {
+      if request.content.userInfo["panel"] != nil { await openPanel() }
+      if let link = (request.content.userInfo["link"] as? String).flatMap({ URL(string: $0) }) { await go(to: .link(link)) }
+      if let files = request.content.userInfo["files"] as? [String] { await go(to: .files(files.map { URL(filePath: $0) })) }
     } else if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               [Self.pairingPrefix, Self.unsentPrefix].contains(where: request.identifier.hasPrefix) {
       await openPanel()
     }
   }
+
+  @MainActor private func go(to target: BannerTarget) { if let open { open(target) } else { waitingTargets.append(target) } }
 
   @MainActor private func pass(on response: BannerResponse) async {
     if let respond { await respond(response) } else { waiting.append(response) }

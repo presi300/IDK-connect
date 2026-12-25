@@ -5,6 +5,8 @@ import Synchronization
 /// Makes the features for each device. The manager also calls `make` just to learn what they are.
 final class Features: Sendable {
   let manager = Mutex<ConnectionManager?>(nil)
+  /// Set before the manager starts.
+  let sharing = Mutex<(transfers: Transfers, receiver: any ShareReceiver)?>(nil)
   private let trust: any TrustStore
   private let notifier: any UserNotifier
   private let presenter: any NotificationPresenter
@@ -62,6 +64,10 @@ final class Features: Sendable {
     ]
     // Both say that text may come from this Mac, because the button works either way.
     features.append(context.settings.clipboard ? ClipboardHandler(monitor: clipboard) : ClipboardButtonHandler())
+    if let (transfers, receiver) = sharing.withLock({ $0 }) {
+      features.append(context.settings.files
+        ? ShareHandler(deviceID: id, transfers: transfers, receiver: receiver) : ShareSendingHandler(deviceID: id, transfers: transfers))
+    }
     if context.settings.notifications {
       features.append(NotificationHandler(
         deviceID: id, presenter: WantedOnly(presenter: presenter, isWanted: wantsNotifications), icons: icons, clock: ContinuousClock(), now: { Date() },

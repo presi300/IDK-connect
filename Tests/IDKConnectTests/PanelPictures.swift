@@ -9,7 +9,7 @@ import Testing
 @MainActor
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["IDK_PICTURES"] != nil))
 struct PanelPictures {
-  private struct SilentNotifier: UserNotifier { func notify(title: String, body: String, id: String) async {} }
+  private struct SilentNotifier: AppNotifier { func notify(title: String, body: String, id: String) async {} }
 
   private func phone(_ connection: ConnectionState = .connected, _ pairing: PairingState = .paired, id: String = "a", name: String = "Nothing Phone 2a",
                      battery: Int? = nil, failure: PairingFailure? = nil, reinstallOf: String? = nil, settings change: (inout DeviceSettings) -> Void = { $0.hasSeenRemoteOffer = true }) -> DeviceSnapshot {
@@ -23,7 +23,7 @@ struct PanelPictures {
     let manager = ConnectionManager(
       identity: try .generate(name: "Mac", type: .laptop, now: .now), trust: MemoryTrustStore(), discovery: LANDiscovery(),
       listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _ in [] })
-    let model = AppModel(manager: manager, notifier: SilentNotifier(), defaults: MemoryDefaults(),
+    let model = try AppModel(manager: manager, notifier: SilentNotifier(), defaults: MemoryDefaults(),
                          recoveredFrom: damaged ? URL(filePath: "/x") : nil, macName: "Studio", permission: FakePermission(isGranted: false), pasteboard: pasteboard)
     if welcomed { model.finishWelcome() }
     model.show(ManagerSnapshot(devices: devices, nextAttempt: .now.addingTimeInterval(12)))
@@ -62,6 +62,12 @@ struct PanelPictures {
     return device
   }
 
+  private func transferring(_ transfers: [Transfer]) throws -> AppModel {
+    let model = try model([phone(battery: 82)])
+    model.show(transfers)
+    return model
+  }
+
   @Test func draw() async throws {
     let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -87,7 +93,16 @@ struct PanelPictures {
     await asking.sendClipboard(to: asking.selected!)
     let refused = try model([phone(battery: 82)], pasteboard: blocked)
     await refused.sendClipboard(to: refused.selected!)
+    let dropping = try model([phone(battery: 82)])
+    dropping.isDraggingOver = true
     let states: [(String, AppModel)] = [
+      ("sending", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday at the sea 2026.mov", total: 120_000_000, state: .running, finished: 1, bytes: 34_000_000),
+                                    .sample(deviceID: "a", direction: .toDevice, name: "notes.pdf", total: 9, state: .waiting)])),
+      ("receiving", try transferring([.sample(deviceID: "a", direction: .fromDevice, name: "IMG_2041.jpg", total: nil, state: .running, bytes: 3_400_000),
+                                      .sample(deviceID: "a", direction: .fromDevice, name: "a.jpg", total: 9, state: .done, saved: [URL(filePath: "/tmp/a.jpg")])])),
+      ("transfer-failed", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday.mov", total: 9, state: .failed(.connectionLost), finished: 2),
+                                            .sample(deviceID: "a", direction: .fromDevice, name: "a.jpg", total: 9, state: .failed(.noAccessToDownloads))])),
+      ("dropping", dropping),
       ("private", asking),
       ("clipboard-paused", try model([phone(battery: 82)], pasteboard: paused)),
       ("clipboard-denied", refused),
@@ -121,7 +136,8 @@ struct PanelPictures {
     ]
     let controlled = try model([phone { $0.remoteInput = true }])
     controlled.notificationsAllowed = false
-    states[9].1.notificationsAllowed = false
+    let connected = try #require(states.first { $0.0 == "connected" }?.1)
+    connected.notificationsAllowed = false
     for (name, dark) in [("light", false), ("dark", true)] {
       let panels = HStack(alignment: .top, spacing: 24) {
         ForEach(0..<6, id: \.self) { column in
@@ -134,7 +150,7 @@ struct PanelPictures {
       }
       try draw(panels.padding(24).background(dark ? Color.black : Color.gray), dark: dark, to: folder.appending(path: "panel-\(name).png"))
       let settings = HStack(spacing: 24) {
-        GeneralSettingsView(model: states[9].1).frame(width: 480, height: 440)
+        GeneralSettingsView(model: connected).frame(width: 480, height: 440)
         DeviceSettingsView(model: controlled, device: controlled.pairedDevices[0]).frame(width: 480, height: 560)
       }
       try draw(settings.background(Color(nsColor: .windowBackgroundColor)), dark: dark, to: folder.appending(path: "settings-\(name).png"))
