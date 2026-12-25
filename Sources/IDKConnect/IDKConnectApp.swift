@@ -67,7 +67,7 @@ enum IDKConnectApp {
     await inbox.removeLeftovers()
     let power = MacPower()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
-                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), power: power, log: log)
+                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), power: power, calls: notifier, log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
@@ -95,6 +95,7 @@ enum IDKConnectApp {
     }
     model.forgetNotifications = features.forgetNotifications
     notifier.open = { model.open($0) }
+    notifier.silence = { await model.silence($0) }
     notifier.respond = { await model.respond(to: $0) }
     model.chooseFiles = { [weak self] in self?.chooseFiles(for: $0, model) }
     model.openSettings = { [weak self] in self?.openSettings(model) }

@@ -54,7 +54,7 @@ struct BannerTests {
 
   @Test func categoriesAreLimited() {
     var categories = BannerCategories()
-    let usual: Set = [Banner.plainCategory, Banner.replyCategory]
+    let usual: Set = [Banner.plainCategory, Banner.replyCategory, CallBanner.category]
     func category(_ number: Int) -> UNNotificationCategory { Banner.category(replies: false, actions: ["\(number)"]) }
     var identifiers: Set<String> { Set(categories.all.map(\.identifier)) }
     func add(_ category: UNNotificationCategory) -> Bool { categories.add(category) }
@@ -70,7 +70,7 @@ struct BannerTests {
     #expect(Set(next.all.map(\.identifier)) == identifiers)
     let isNew = next.add(category(42))
     #expect(isNew)
-    #expect(next.all.count == BannerCategories.most + 2 && usual.isSubset(of: next.all.map(\.identifier)))
+    #expect(next.all.count == BannerCategories.most + 3 && usual.isSubset(of: next.all.map(\.identifier)))
   }
 
   @Test func bannerButtons() {

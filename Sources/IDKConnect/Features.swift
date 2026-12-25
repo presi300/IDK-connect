@@ -17,12 +17,17 @@ final class Features: Sendable {
   private let volume: any VolumeControl
   private let keys: any MediaKeys
   private let power: any PowerSource
+  private let calls: any CallPresenter
+  private let callObserver: (any CallObserver)?
   private let lowMacBatteries = Mutex<[String: LowMacBattery]>([:])
   private let log: ConnectionLog?
   private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
 
   init(trust: any TrustStore, notifier: any UserNotifier, presenter: any NotificationPresenter, icons: IconStore, clipboard: ClipboardMonitor, permission: any InputPermission,
-       input: any InputSink, volume: any VolumeControl, keys: any MediaKeys, power: any PowerSource, log: ConnectionLog? = nil) {
+       input: any InputSink, volume: any VolumeControl, keys: any MediaKeys, power: any PowerSource,
+       calls: any CallPresenter, callObserver: (any CallObserver)? = nil, log: ConnectionLog? = nil) {
+    self.calls = calls
+    self.callObserver = callObserver
     self.power = power
     self.log = log
     self.trust = trust
@@ -77,6 +82,14 @@ final class Features: Sendable {
     if context.settings.showsMacBattery, power.battery() != nil {
       features.append(MacBatteryHandler(power: power, memory: { [weak self] in self?.lowMacBattery(for: id) ?? .init() }))
     }
+    if context.settings.callAlerts {
+      features.append(CallHandler(deviceID: id, alerts: .init(
+        name: name, presenter: calls, canSilence: { [weak self] in await self?.manager.withLock { $0 }?.can(.silenceRinger, id) ?? false },
+        showsNotifications: { [weak self] in await self?.wantsNotifications(from: id) ?? true },
+        onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateCall($1, for: id, from: $0) }), observer: MutingOnly(trust: trust, observer: callObserver), log: log))
+    } else if context.settings.muteDuringCalls {
+      features.append(QuietCallHandler(deviceID: id, observer: MutingOnly(trust: trust, observer: callObserver), log: log))
+    }
     // Both say that text may come from this Mac, because the button works either way.
     features.append(context.settings.clipboard ? ClipboardHandler(monitor: clipboard) : ClipboardButtonHandler())
     if let (transfers, receiver) = sharing.withLock({ $0 }) {
@@ -103,6 +116,18 @@ final class Features: Sendable {
     }
     return features
   }
+}
+
+/// The user can switch muting on and off without a new connection.
+private struct MutingOnly: CallObserver {
+  let trust: any TrustStore
+  let observer: (any CallObserver)?
+
+  func callStarted(on id: String) async {
+    if await trust.device(id: id)?.settings.muteDuringCalls == true { await observer?.callStarted(on: id) }
+  }
+  func callEnded(on id: String) async { await observer?.callEnded(on: id) }
+  func phoneLost(_ id: String) async { await observer?.phoneLost(id) }
 }
 
 /// Shows nothing for a device that was just unpaired or switched off, even if it was already on its way.

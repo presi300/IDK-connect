@@ -31,7 +31,18 @@ struct NoMedia: VolumeControl, MediaKeys {
 }
 
 /// Remembers what the Mac would show.
-final class RecordingBanners: AppNotifier, NotificationPresenter {
+final class RecordingBanners: AppNotifier, NotificationPresenter, CallPresenter {
+  private let callState = Mutex((ringing: [String](), all: [String](), ended: [String]()))
+  /// Banners about calls that are on the Mac now, all there have been, and those about unanswered ones.
+  var ringing: [String] { callState.withLock { $0.ringing } }
+  var allCalls: [String] { callState.withLock { $0.all } }
+  var endedCalls: [String] { callState.withLock { $0.ended } }
+  func showCall(from caller: String?, on device: String, named name: String, canSilence: Bool) async {
+    let text = "\(caller ?? "nobody known") on \(name)\(canSilence ? ", can be silenced" : "")"
+    callState.withLock { ($0.ringing, $0.all) = ([text], $0.all + [text]) }
+  }
+  func removeCall(on device: String) async { callState.withLock { $0.ringing = [] } }
+  func callEnded(from caller: String?, on device: String, named name: String) async { callState.withLock { $0.ended.append(caller ?? "nobody known") } }
   private let targets = Mutex<[BannerTarget?]>([])
   /// What clicking each notice does.
   var noticeTargets: [BannerTarget?] { targets.withLock { $0 } }
@@ -143,6 +154,7 @@ actor NoDiscovery: Discovery {
 @MainActor final class AppHarness {
   let permission = ChangingPermission()
   let discovery = NoDiscovery()
+  let log = ConnectionLog()
   let trust = MemoryTrustStore()
   let banners = RecordingBanners()
   let icons = IconStore(folder: FileManager.default.temporaryDirectory.appending(path: "idk-icons-\(UUID().uuidString)"))
@@ -156,13 +168,13 @@ actor NoDiscovery: Discovery {
   let manager: ConnectionManager
   let model: AppModel
 
-  init(power: any PowerSource = FakeMacPower()) throws {
+  init(power: any PowerSource = FakeMacPower(), callObserver: (any CallObserver)? = nil) throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
     let monitor = ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() })
-    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia(), power: power)
+    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia(), power: power, calls: banners, callObserver: callObserver, log: log)
     let manager = ConnectionManager(
       identity: mac, trust: trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"), clock: ContinuousClock(),
-      now: { Date() }, log: ConnectionLog(), handlers: features.make, usualPhonePort: 1)
+      now: { Date() }, log: log, handlers: features.make, usualPhonePort: 1)
     self.manager = manager
     features.manager.withLock { $0 = manager }
     let first = Int.random(in: 20_000...50_000), shares = ModelShares()

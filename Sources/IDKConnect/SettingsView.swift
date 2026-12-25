@@ -139,6 +139,10 @@ struct DeviceSettingsView: View {
           Text("Receive files and links")
           Text("Files go to your Downloads folder. Links open in your browser, and text is copied.")
         }
+        Toggle(isOn: Binding(get: { device.settings.callAlerts }, set: { model.setCallAlerts($0, for: device) })) {
+          Text("Call alerts")
+          Text("KDE Connect on the phone needs access to phone calls and the call log, and to contacts for names.")
+        }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
           Text("When the phone drops below 20%")

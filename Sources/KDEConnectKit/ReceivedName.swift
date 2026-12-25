@@ -37,7 +37,7 @@ private func fitting(_ name: String, _ addition: String) -> String {
 }
 
 /// Characters that change the direction of text can make an .exe look like a .jpg. Others here break lines.
-private func turnsText(_ character: Unicode.Scalar) -> Bool {
+func turnsText(_ character: Unicode.Scalar) -> Bool {
   switch character.value {
   case 0x061C, 0x200E, 0x200F, 0x2028...0x202E, 0x2066...0x2069: true
   default: false

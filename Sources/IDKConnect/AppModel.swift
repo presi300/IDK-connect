@@ -672,6 +672,25 @@ import Observation
     }
   }
 
+  // MARK: Calls
+
+  /// Phones that have been asked to stop ringing for this call.
+  private(set) var silenced: Set<String> = []
+  func silence(_ id: String) async {
+    guard let device = snapshot.devices.first(where: { $0.id == id }), device.call?.phase == .ringing, silenced.insert(id).inserted else { return }
+    do {
+      try await manager.silenceRinger(id)
+      say("Asked \(device.name) to stop ringing")
+    } catch {
+      silenced.remove(id)
+      say("\(device.name) couldn't be asked to stop ringing.", for: .seconds(6))
+      await tellOutside("\(device.name) couldn't be asked to stop ringing", "Silence it on the phone.")
+    }
+  }
+  func setCallAlerts(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task { await manager.changeSettings(for: device.id) { $0.callAlerts = isOn } }
+  }
+
   // MARK: Ringing
 
   /// The device that the panel asks about before it rings.
@@ -757,10 +776,12 @@ import Observation
     let old = self.snapshot, paired = Set(pairedDevices.map(\.id))
     self.snapshot = snapshot
     rescueDrafts(from: old)
+    silenced.formIntersection(snapshot.devices.filter { $0.call?.phase == .ringing }.map(\.id))
     for device in snapshot.devices {
       let before = old.devices.first { $0.id == device.id }
       if device.pairing == .paired, before?.pairing == .paired {
         if device.connection == .connected, before?.connection != .connected { tell("Connected to \(device.name)") }
+        if let call = device.call, call.phase == .ringing, call != before?.call { tell("Incoming call from \(call.caller ?? "unknown caller")") }
         if device.connection != .connected, before?.connection == .connected { tell("\(device.name) disconnected") }
       }
       if let failure = device.pairingFailure, failure != before?.pairingFailure, let text = pairingFailureText(failure) { tell(text) }

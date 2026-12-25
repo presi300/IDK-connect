@@ -81,11 +81,27 @@ struct UnsentReply: Equatable, Identifiable {
   }
 }
 
+/// A banner about a phone that rings.
+enum CallBanner {
+  static let prefix = "call|", category = "call", silenceAction = "silence"
+  static func content(from caller: String?, named name: String, canSilence: Bool) -> UNMutableNotificationContent {
+    let content = UNMutableNotificationContent()
+    content.title = caller ?? "Unknown caller"
+    content.body = "Incoming call on \(name)"
+    content.sound = .default
+    if canSilence { content.categoryIdentifier = category }
+    return content
+  }
+}
+
 /// The kinds of banners macOS has been told about, each with its own buttons.
 /// A category never changes once made, so it can be passed around.
 struct BannerCategories: @unchecked Sendable {
   static let most = 40
-  private static var usual: [UNNotificationCategory] { [Banner.category(replies: false, actions: []), Banner.category(replies: true, actions: [])] }
+  private static var usual: [UNNotificationCategory] {
+    [Banner.category(replies: false, actions: []), Banner.category(replies: true, actions: []),
+     UNNotificationCategory(identifier: CallBanner.category, actions: [UNNotificationAction(identifier: CallBanner.silenceAction, title: "Silence phone", options: [])], intentIdentifiers: [])]
+  }
   /// The one used last comes last.
   private var others: [UNNotificationCategory]
   var all: Set<UNNotificationCategory> { Set(Self.usual + others) }

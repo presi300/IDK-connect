@@ -12,4 +12,5 @@ public actor FindPhoneHandler: FeatureHandler {
 /// Something the device can be asked to do, if it says so.
 public enum PhoneAbility: String, Sendable, CaseIterable {
   case ring = "kdeconnect.findmyphone.request"
+  case silenceRinger = "kdeconnect.telephony.request_mute"
 }

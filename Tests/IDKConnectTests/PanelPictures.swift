@@ -63,6 +63,12 @@ struct PanelPictures {
     return device
   }
 
+  private func calling(_ phase: PhoneCall.Phase, _ caller: String?) -> DeviceSnapshot {
+    var device = phone(battery: 82)
+    device.call = PhoneCall(phase: phase, caller: caller)
+    return device
+  }
+
   private func transferring(_ transfers: [Transfer]) throws -> AppModel {
     let model = try model([phone(battery: 82)])
     model.show(transfers)
@@ -107,6 +113,9 @@ struct PanelPictures {
       ("transfer-failed", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday.mov", total: 9, state: .failed(.connectionLost), finished: 2),
                                             .sample(deviceID: "a", direction: .fromDevice, name: "a.jpg", total: 9, state: .failed(.noAccessToDownloads))])),
       ("dropping", dropping),
+      ("call-ringing", try model([calling(.ringing, "Ann Example")])),
+      ("call-unknown", try model([calling(.ringing, nil)])),
+      ("call-talking", try model([calling(.talking, long)])),
       ("ring", ringing),
       ("handed-over", handed),
       ("private", asking),

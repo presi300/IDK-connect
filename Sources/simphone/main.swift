@@ -65,6 +65,27 @@ if let percent = option("--battery").flatMap(Int64.init) {
     "currentCharge": .int(percent), "isCharging": .bool(false), "thresholdEvent": .int(0)]))
   print("sent battery \(percent)%")
 }
+if let kind = option("--call") {
+  let packets: [(String, Bool, Double)] = switch kind {
+  case "answered": [("ringing", false, 5), ("talking", false, 5), ("talking", true, 0)]
+  case "missed": [("ringing", false, 8), ("ringing", true, 0), ("missedCall", false, 0)]
+  case "outgoing": [("talking", false, 8), ("talking", true, 0)]
+  default: []
+  }
+  Task {
+    while true {
+      _ = try await phone.received("kdeconnect.telephony.request_mute", within: .seconds(86_400))
+      print("asked to stop ringing")
+    }
+  }
+  for (event, isOver, wait) in packets {
+    var body: [String: JSONValue] = ["event": .string(event), "contactName": .string("Test Caller"), "phoneNumber": .string("5550100")]
+    if isOver { body["isCancel"] = .string("true") }
+    try await phone.send(Packet(type: "kdeconnect.telephony", body: body))
+    print("\(event)\(isOver ? " is over" : "")")
+    try await Task.sleep(for: .seconds(wait))
+  }
+}
 if let text = option("--clipboard") {
   Task {
     while true {

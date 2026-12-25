@@ -73,8 +73,14 @@ public struct Packet: Sendable, Equatable {
     if case .string(let value)? = body[key] { value } else { nil }
   }
 
+  /// Android sends some of them as text.
   public func bool(_ key: String) -> Bool? {
-    if case .bool(let value)? = body[key] { value } else { nil }
+    switch body[key] {
+    case .bool(let value): value
+    case .string("true"): true
+    case .string("false"): false
+    default: nil
+    }
   }
 
   public func int(_ key: String) -> Int64? {

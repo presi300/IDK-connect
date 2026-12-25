@@ -44,6 +44,12 @@ struct PacketTests {
     #expect(throws: PacketError.malformed) { try decode(json) }
   }
 
+  /// Android sends some of them as text.
+  @Test(arguments: [(.bool(true), true), (.string("true"), true), (.bool(false), false), (.string("false"), false), (.string("yes"), nil), (.int(1), nil), (.string(""), nil), (.null, nil)] as [(JSONValue, Bool?)])
+  func readsBooleansAsText(value: JSONValue, expected: Bool?) {
+    #expect(Packet(type: "t", body: ["b": value]).bool("b") == expected)
+  }
+
   @Test func readsTypedValues() {
     let packet = Packet(type: "t", body: ["s": .string("x"), "b": .bool(true), "i": .int(3), "d": .double(2.5), "a": .array([.string("p"), .int(1), .string("q")])])
     #expect(packet.string("s") == "x" && packet.bool("b") == true && packet.int("i") == 3)

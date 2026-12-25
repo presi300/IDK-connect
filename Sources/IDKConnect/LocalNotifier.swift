@@ -6,11 +6,12 @@ import UserNotifications
 private let logger = Logger(subsystem: "dev.idkconnect.mac", category: "notifications")
 
 /// Shows this app's and the phones' notifications, and passes on what the user does with them.
-final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserNotificationCenterDelegate {
+final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, CallPresenter, UNUserNotificationCenterDelegate {
   static let pairingPrefix = "pairing-"
   static let unsentPrefix = "unsent-"
   static let transferPrefix = "transfer-"
   static let sharePrefix = "share-"
+  static let endedCallPrefix = "ended-call-"
   private var center: UNUserNotificationCenter { .current() }
   private let openPanel: @MainActor @Sendable () -> Void
 
@@ -27,6 +28,8 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
       waitingTargets = []
     }
   }
+  /// Asks a phone to stop ringing.
+  @MainActor var silence: (@MainActor @Sendable (String) async -> Void)?
   @MainActor var respond: ((BannerResponse) async -> Void)? {
     didSet {
       let responses = waiting
@@ -39,7 +42,10 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
     self.openPanel = openPanel
     super.init()
     center.delegate = self
-    Task { [registrar] in await registrar.start() }
+    Task { [registrar] in
+      await removeOldCalls()
+      await registrar.start()
+    }
   }
 
   /// Asks the user, if they haven't been asked yet.
@@ -79,6 +85,10 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
     let request = response.notification.request
+    if response.actionIdentifier == CallBanner.silenceAction, request.identifier.hasPrefix(CallBanner.prefix) {
+      await silence?(String(request.identifier.dropFirst(CallBanner.prefix.count)))
+      return
+    }
     if let response = BannerResponse(action: response.actionIdentifier, text: (response as? UNTextInputNotificationResponse)?.userText,
                                      content: request.content, identifier: request.identifier) {
       if response.choice == .open { await openPanel() }
@@ -88,7 +98,7 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
       if let link = (request.content.userInfo["link"] as? String).flatMap({ URL(string: $0) }) { await go(to: .link(link)) }
       if let files = request.content.userInfo["files"] as? [String] { await go(to: .files(files.map { URL(filePath: $0) })) }
     } else if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              [Self.pairingPrefix, Self.unsentPrefix].contains(where: request.identifier.hasPrefix) {
+              [Self.pairingPrefix, Self.unsentPrefix, Self.endedCallPrefix, CallBanner.prefix].contains(where: request.identifier.hasPrefix) {
       await openPanel()
     }
   }
@@ -97,6 +107,28 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
 
   @MainActor private func pass(on response: BannerResponse) async {
     if let respond { await respond(response) } else { waiting.append(response) }
+  }
+
+  // MARK: Calls
+
+  func showCall(from caller: String?, on device: String, named name: String, canSilence: Bool) async {
+    await registrar.start()
+    try? await center.add(UNNotificationRequest(identifier: CallBanner.prefix + device, content: CallBanner.content(from: caller, named: name, canSilence: canSilence), trigger: nil))
+  }
+
+  func removeCall(on device: String) async {
+    center.removePendingNotificationRequests(withIdentifiers: [CallBanner.prefix + device])
+    center.removeDeliveredNotifications(withIdentifiers: [CallBanner.prefix + device])
+  }
+
+  func callEnded(from caller: String?, on device: String, named name: String) async {
+    await notify(title: "Call from \(caller ?? "unknown caller") ended", body: "On \(name)", id: Self.endedCallPrefix + UUID().uuidString)
+  }
+
+  /// If the app stopped during a call, its banner is still there.
+  private func removeOldCalls() async {
+    let old = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(CallBanner.prefix) }
+    center.removeDeliveredNotifications(withIdentifiers: old)
   }
 
   // MARK: The phones' notifications

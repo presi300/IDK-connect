@@ -34,13 +34,15 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
   public var media: PhonePlayer?
   /// Newest first.
   public var notifications: [PhoneNotification]
+  /// The call it is on, or that rings.
+  public var call: PhoneCall?
   /// What it can be asked to do now.
   public var abilities: Set<PhoneAbility>
 
   public init(id: String, name: String, type: DeviceType, connection: ConnectionState, pairing: PairingState,
               pairingFailure: PairingFailure? = nil, battery: BatteryLevel? = nil, lastSeen: Date? = nil, likelyReinstallOf: String? = nil,
               settings: DeviceSettings = .init(), media: PhonePlayer? = nil,
-              notifications: [PhoneNotification] = [], abilities: Set<PhoneAbility> = []) {
+              notifications: [PhoneNotification] = [], abilities: Set<PhoneAbility> = [], call: PhoneCall? = nil) {
     self.id = id
     self.name = name
     self.type = type
@@ -54,6 +56,7 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
     self.media = media
     self.notifications = notifications
     self.abilities = abilities
+    self.call = call
   }
 }
 
@@ -98,6 +101,7 @@ public actor ConnectionManager {
     var battery: BatteryLevel?
     var media: PhonePlayer?
     var notifications: [PhoneNotification] = []
+    var call: PhoneCall?
     var identityMismatch = false
     var toldItIsUnpaired = false
     /// Pairing requests with an impossible time on this connection.
@@ -225,7 +229,7 @@ public actor ConnectionManager {
       id: device.id, name: device.name, type: device.type, connection: connectionState(device), pairing: device.pairing.state,
       pairingFailure: device.pairingFailure, battery: device.battery, lastSeen: trusted[device.id]?.lastSeen,
       likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init(), media: device.media, notifications: device.notifications,
-      abilities: Set(PhoneAbility.allCases.filter { device.link?.peer.capabilities.incoming.contains($0.rawValue) == true }))
+      abilities: Set(PhoneAbility.allCases.filter { device.link?.peer.capabilities.incoming.contains($0.rawValue) == true }), call: device.call)
   }
 
   private func connectionState(_ device: Device) -> ConnectionState {
@@ -690,6 +694,7 @@ public actor ConnectionManager {
     device.battery = nil
     device.media = nil
     device.notifications = []
+    device.call = nil
     devices[id] = device
     attempts = 0
     return ending
@@ -824,6 +829,17 @@ public actor ConnectionManager {
 
   /// Asks the device to ring. It says nothing back, and can't be stopped from here.
   public func ring(_ id: String) async throws { try await sendConfirmed(Packet(type: PhoneAbility.ring.rawValue), to: id) }
+
+  /// Asks the device to stop ringing for this call. It says nothing back.
+  public func silenceRinger(_ id: String) async throws { try await sendConfirmed(Packet(type: PhoneAbility.silenceRinger.rawValue), to: id) }
+
+  public func updateCall(_ call: PhoneCall?, for id: String, from handler: CallHandler) {
+    guard devices[id]?.liveLink != nil, devices[id]?.features?.handlers.contains(where: { $0 === handler }) == true else { return }
+    devices[id]?.call = call
+    publish()
+  }
+
+  public func can(_ ability: PhoneAbility, _ id: String) -> Bool { devices[id]?.link?.peer.capabilities.incoming.contains(ability.rawValue) == true }
 
   private func share(_ body: [String: JSONValue], with id: String) async throws {
     try await sendConfirmed(Packet(type: "kdeconnect.share.request", body: body), to: id)
