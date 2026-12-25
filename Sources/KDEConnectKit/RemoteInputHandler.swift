@@ -23,6 +23,7 @@ public actor RemoteInputHandler: FeatureHandler {
     "key", "specialKey", "ctrl", "alt", "shift", "super",
   ]
   private var translator = InputTranslator()
+  private var timing = InputTiming()
 
   private static let keyboardState = Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)])
   private static let answerInterval: Duration = .milliseconds(15)
@@ -50,7 +51,10 @@ public actor RemoteInputHandler: FeatureHandler {
     let time = uptime()
     let events = translator.translate(packet, on: sink.surface(), at: time)
     if !events.isEmpty { sink.post(events) }
-    if packet.body["dx"] != nil { keepAwake(at: time) }
+    if packet.body["dx"] != nil {
+      keepAwake(at: time)
+      if let summary = timing.add(at: time) { await log?.add("remote input: \(summary)") }
+    }
     // Their names only, since the values may be what the user typed. A few are enough to investigate.
     let news = Set(packet.body.keys).subtracting(Self.knownFields).subtracting(unknownFields)
     guard !news.isEmpty, unknownFields.count < 20 else { return }

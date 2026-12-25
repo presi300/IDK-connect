@@ -180,6 +180,17 @@ struct RemoteInputHandlerTests {
     await handler.disconnected()
   }
 
+  @Test func summarizesTiming() {
+    var timing = InputTiming()
+    var time = Duration.zero
+    for number in 0..<41 {
+      #expect(timing.add(at: time) == nil)
+      time += number % 4 == 3 ? .milliseconds(40) : .zero
+    }
+    #expect(timing.add(at: time + .seconds(2)) == "41 movements, gaps in ms: median 0, 90% 40, longest 40, arrived together 75%")
+    #expect(timing.add(at: time + .seconds(4)) == nil, "too short to say anything")
+  }
+
   @Test func unpairedPhoneCannotControl() async throws {
     let phone = try SimulatedPhone()
     let harness = try await connected(phone, isPaired: false)
