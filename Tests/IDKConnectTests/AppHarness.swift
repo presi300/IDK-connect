@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import KDEConnectKit
 import SimulatedPhone
@@ -41,6 +42,36 @@ final class RecordingBanners: UserNotifier, NotificationPresenter {
   func shown(from device: String) async -> [String] { shown }
 }
 
+/// The real code, on a clipboard of its own.
+@MainActor final class TestPasteboard: Clipboard {
+  private let state = Mutex((access: PasteboardAccess.allowed, reads: 0, looks: 0))
+  let name = NSPasteboard.withUniqueName().name
+  private var real: MacPasteboard { MacPasteboard(NSPasteboard(name: name)) }
+  var access: PasteboardAccess { get { state.withLock { $0.access } } set { state.withLock { $0.access = newValue } } }
+  var reads: Int { state.withLock { $0.reads } }
+  var looks: Int { state.withLock { $0.looks } }
+  var changeCount: Int {
+    state.withLock { $0.looks += 1 }
+    return real.changeCount
+  }
+  func content() -> PasteboardContent {
+    state.withLock { $0.reads += 1 }
+    return real.content()
+  }
+  func privateText() -> String? { real.privateText() }
+  func write(_ text: String) -> Int { real.write(text) }
+
+  var text: String? { NSPasteboard(name: name).string(forType: .string) }
+  /// Copies text as another app would.
+  func copy(_ text: String?, marks: [String] = []) {
+    let pasteboard = NSPasteboard(name: name)
+    pasteboard.clearContents()
+    if let text { pasteboard.setString(text, forType: .string) }
+    for mark in marks { pasteboard.setData(Data(), forType: .init(mark)) }
+  }
+  deinit { Task { @MainActor [name] in NSPasteboard(name: name).releaseGlobally() } }
+}
+
 /// Announces nothing, so no test reaches a real phone.
 actor NoDiscovery: Discovery {
   let found = AsyncStream<DiscoveredDevice> { _ in }
@@ -59,19 +90,20 @@ actor NoDiscovery: Discovery {
   let trust = MemoryTrustStore()
   let banners = RecordingBanners()
   let icons = IconStore(folder: FileManager.default.temporaryDirectory.appending(path: "idk-icons-\(UUID().uuidString)"))
+  let pasteboard = TestPasteboard()
   let mac: DeviceIdentity
   let manager: ConnectionManager
   let model: AppModel
 
   init() throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
-    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
+    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() }), permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
     let manager = ConnectionManager(
       identity: mac, trust: trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"), clock: ContinuousClock(),
       now: { Date() }, log: ConnectionLog(), handlers: features.make, usualPhonePort: 1)
     self.manager = manager
     features.manager.withLock { $0 = manager }
-    model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission)
+    model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission, pasteboard: pasteboard)
     model.forgetNotifications = features.forgetNotifications
     model.finishWelcome()
   }

@@ -7,7 +7,7 @@ import Testing
 struct WaitTimedOut: Error, CustomStringConvertible { let description: String }
 
 /// Polls until `condition` holds.
-func eventually(_ what: String, within limit: Duration = .seconds(5), _ condition: () async throws -> Bool) async throws {
+func eventually(_ what: String, within limit: Duration = .seconds(5), isolation: isolated (any Actor)? = #isolation, _ condition: () async throws -> Bool) async throws {
   let deadline = ContinuousClock.now + limit
   while try await !condition() {
     if ContinuousClock.now > deadline { throw WaitTimedOut(description: "never happened: \(what)") }

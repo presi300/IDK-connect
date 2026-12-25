@@ -4,7 +4,7 @@ import Testing
 @testable import KDEConnectKit
 
 /// A clipboard of its own, so that no test touches the real one.
-final class FakePasteboard: Pasteboard {
+final class FakePasteboard: Clipboard {
   private struct State { var count = 10, content = PasteboardContent.nothing, access = PasteboardAccess.allowed, looks = 0, reads = 0, written: [String] = [] }
   private let state = Mutex(State())
   var changeCount: Int { state.withLock { $0.looks += 1; return $0.count } }
@@ -88,7 +88,7 @@ struct ClipboardHistoryTests {
   }
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@MainActor @Suite(.timeLimit(.minutes(1)))
 struct ClipboardMonitorTests {
   private final class Phone: Sendable {
     let key = UUID()
@@ -102,7 +102,7 @@ struct ClipboardMonitorTests {
 
   init() { monitor = ClipboardMonitor(pasteboard: pasteboard, clock: clock, now: { [clock] in clock.date }) }
 
-  private func join(_ phone: Phone) async { await monitor.join(phone.key) { packet in phone.packets.withLock { $0.append(packet) } } }
+  private func join(_ phone: Phone) { monitor.join(phone.key) { packet in phone.packets.withLock { $0.append(packet) } } }
 
   /// Until the next look at the clipboard, and the short wait before reading.
   private func look() async throws {
@@ -121,34 +121,34 @@ struct ClipboardMonitorTests {
 
   @Test func sendsNewTextOnce() async throws {
     pasteboard.copy(.text("before"))
-    await join(phone)
+    join(phone)
     try await look()
     #expect(phone.got.isEmpty && pasteboard.reads == 0, "existing text is not sent")
     try await copy(.text("new"))
     try await look()
     try await eventually("sent") { !phone.got.isEmpty }
     #expect(phone.got == ["new"] && phone.packets.withLock { $0.first?.type } == "kdeconnect.clipboard")
-    await monitor.leave(phone.key)
+    monitor.leave(phone.key)
   }
 
   @Test func sendsToEveryDevice() async throws {
-    await join(phone)
-    await join(other)
+    join(phone)
+    join(other)
     try await copy(.text("new"))
     try await eventually("sent") { phone.got == ["new"] && other.got == ["new"] }
   }
 
   @Test func neverSendsPrivateText() async throws {
-    await join(phone)
+    join(phone)
     try await copy(.privateText)
-    await join(other)
+    join(other)
     try await copy(.text("open"))
     try await eventually("sent") { phone.got == ["open"] && other.got == ["open"] }
   }
 
   /// Some apps copy first and mark it as private a moment later.
   @Test func waitsForThePrivateMark() async throws {
-    await join(phone)
+    join(phone)
     try await clock.waitForSleeper(.milliseconds(500))
     pasteboard.copy(.text("password"))
     clock.advance(by: .milliseconds(500))
@@ -162,9 +162,9 @@ struct ClipboardMonitorTests {
   }
 
   @Test func doesNotEcho() async throws {
-    await join(phone)
-    await join(other)
-    await monitor.receive(clipboard("theirs"), from: phone.key)
+    join(phone)
+    join(other)
+    monitor.receive(clipboard("theirs"), from: phone.key)
     #expect(pasteboard.written == ["theirs"])
     try await look()
     try await look()
@@ -174,23 +174,23 @@ struct ClipboardMonitorTests {
   }
 
   @Test func bothCopyAtOnce() async throws {
-    await join(phone)
+    join(phone)
     try await copy(.text("mine"))
     try await eventually("sent") { phone.got == ["mine"] }
-    await monitor.receive(clipboard("theirs"), from: phone.key)
-    await monitor.receive(clipboard("mine"), from: phone.key)
+    monitor.receive(clipboard("theirs"), from: phone.key)
+    monitor.receive(clipboard("mine"), from: phone.key)
     for _ in 0..<3 { try await look() }
     #expect(phone.got == ["mine"] && pasteboard.written == ["theirs", "mine"])
   }
 
   /// A copy that hasn't been looked at yet is newer than anything a connecting phone had.
   @Test func unseenCopyWinsOverConnect() async throws {
-    await join(phone)
+    join(phone)
     try await copy(.text("first"))
     clock.advance(by: .milliseconds(200))
     pasteboard.copy(.text("second"))
     let old = Packet(type: "kdeconnect.clipboard.connect", body: ["content": .string("old"), "timestamp": .int(Int64(clock.date.timeIntervalSince1970 * 1000) + 5000)])
-    await monitor.receive(old, from: phone.key)
+    monitor.receive(old, from: phone.key)
     #expect(pasteboard.written.isEmpty)
     clock.advance(by: .milliseconds(300))
     try await eventually("sent") {
@@ -200,18 +200,18 @@ struct ClipboardMonitorTests {
   }
 
   @Test func ignoresNonsense() async throws {
-    await join(phone)
+    join(phone)
     try await copy(.text("mine"))
-    await monitor.receive(Packet(type: "kdeconnect.clipboard"), from: phone.key)
-    await monitor.receive(Packet(type: "kdeconnect.clipboard.connect", body: ["content": .string("x")]), from: phone.key)
-    await monitor.receive(clipboard("x"), from: UUID())
+    monitor.receive(Packet(type: "kdeconnect.clipboard"), from: phone.key)
+    monitor.receive(Packet(type: "kdeconnect.clipboard.connect", body: ["content": .string("x")]), from: phone.key)
+    monitor.receive(clipboard("x"), from: UUID())
     #expect(pasteboard.written.isEmpty)
   }
 
   @Test func sendsConnectOnlyAfterAChange() async throws {
-    await join(phone)
+    join(phone)
     try await copy(.text("mine"))
-    await join(other)
+    join(other)
     try await eventually("told") { !other.got.isEmpty }
     let packet = try #require(other.packets.withLock { $0.first })
     #expect(packet.type == "kdeconnect.clipboard.connect" && packet.string("content") == "mine")
@@ -221,14 +221,14 @@ struct ClipboardMonitorTests {
   }
 
   @Test func copiesWhileDisconnectedAreToldOnReturn() async throws {
-    await join(phone)
+    join(phone)
     try await look()
-    await monitor.leave(phone.key)
+    monitor.leave(phone.key)
     let left = clock.date
     clock.advance(by: .seconds(600))
     pasteboard.copy(.text("meanwhile"))
     clock.advance(by: .seconds(600))
-    await join(phone)
+    join(phone)
     try await eventually("told") { phone.got == ["meanwhile"] }
     let packet = try #require(phone.packets.withLock { $0.first })
     #expect(packet.type == "kdeconnect.clipboard.connect")
@@ -238,9 +238,9 @@ struct ClipboardMonitorTests {
   @Test func watchesOnlyWhileSomeoneListens() async throws {
     try await Task.sleep(for: .milliseconds(20))
     #expect(pasteboard.looks == 0)
-    await join(phone)
+    join(phone)
     try await clock.waitForSleeper(.milliseconds(500))
-    await monitor.leave(phone.key)
+    monitor.leave(phone.key)
     try await Task.sleep(for: .milliseconds(20))
     let looks = pasteboard.looks
     #expect(looks > 0)
@@ -251,10 +251,10 @@ struct ClipboardMonitorTests {
 
   @Test(arguments: [PasteboardAccess.mustAsk, .denied]) func pausesWithoutAccess(access: PasteboardAccess) async throws {
     pasteboard.access = access
-    await join(phone)
+    join(phone)
     try await copy(.text("not read"))
     #expect(pasteboard.reads == 0)
-    await monitor.receive(clipboard("theirs"), from: phone.key)
+    monitor.receive(clipboard("theirs"), from: phone.key)
     #expect(pasteboard.written == ["theirs"])
     try await copy(.text("not read either"))
     pasteboard.access = .allowed

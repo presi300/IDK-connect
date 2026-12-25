@@ -114,6 +114,11 @@ struct DeviceSettingsView: View {
             Text("They appear only in the panel until notifications are allowed for IDK Connect.")
           }
         }
+        Toggle(isOn: Binding(get: { device.settings.clipboard }, set: { model.setClipboard($0, for: device) })) {
+          Text("Sync clipboard")
+          Text("Copied text is sent to the phone and back. Text that password managers mark as private is never sent automatically. Android usually needs a tap on the phone to send its clipboard.")
+        }
+        if device.settings.clipboard, model.clipboardAccess != .allowed { ClipboardPausedView(model: model) }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
           Text("When the phone drops below 20%")

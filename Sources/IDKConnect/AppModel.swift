@@ -11,7 +11,8 @@ import Observation
     didSet {
       if !isPanelOpen {
         isAddingDevice = false
-        pingResult = nil
+        result = nil
+        privateQuestion = nil
       }
       updateSearch()
     }
@@ -27,12 +28,18 @@ import Observation
       Task { [manager, isVisible] in await manager.setVisibleToNewDevices(isVisible) }
     }
   }
-  /// What came of the last ping, shown briefly.
-  private(set) var pingResult: String?
+  /// What came of the last ping or of sending the clipboard, shown briefly.
+  private(set) var result: String?
   /// Whether macOS shows our notifications.
   var notificationsAllowed = true
   /// Whether macOS lets us post input.
   private(set) var isInputAllowed: Bool
+  /// The phone that private text would go to if the user agrees, and which text that is.
+  private(set) var privateQuestion: (deviceID: String, changeCount: Int)?
+  /// Whether macOS lets us read what was copied.
+  private(set) var clipboardAccess: PasteboardAccess
+  /// macOS has had its chance to ask, so only its settings can help.
+  private(set) var hasAskedForClipboard = false
   /// Replies being typed.
   var drafts: [BannerID: String] = [:]
   /// Replies that didn't go out. They stay until they are sent or discarded.
@@ -52,8 +59,10 @@ import Observation
   @ObservationIgnored var openSettings: () -> Void = {}
   @ObservationIgnored var forgetNotifications: (String) async -> Void = { _ in }
   @ObservationIgnored let log: ConnectionLog
+  @ObservationIgnored private var resultTimer: Task<Void, Never>?
   @ObservationIgnored private var lastCommand: Task<Void, Never>?
   @ObservationIgnored private let permission: any InputPermission
+  @ObservationIgnored private let pasteboard: any Clipboard
   @ObservationIgnored private let identityStore: IdentityStore?
   @ObservationIgnored private var search: (isOn: Bool, task: Task<Void, Never>?) = (false, nil)
   @ObservationIgnored private let notifier: any UserNotifier
@@ -68,7 +77,7 @@ import Observation
 
   init(manager: ConnectionManager, notifier: any UserNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil,
        macName: String = "", identityStore: IdentityStore? = nil, log: ConnectionLog = ConnectionLog(),
-       permission: any InputPermission = AccessibilityPermission()) {
+       permission: any InputPermission = AccessibilityPermission(), pasteboard: any Clipboard) {
     self.manager = manager
     self.notifier = notifier
     self.defaults = defaults
@@ -76,6 +85,8 @@ import Observation
     self.identityStore = identityStore
     self.log = log
     self.permission = permission
+    self.pasteboard = pasteboard
+    clipboardAccess = pasteboard.access
     isInputAllowed = permission.isGranted
     selectedID = defaults.string(forKey: Self.selectionKey)
     hasSeenWelcome = defaults.bool(forKey: Self.welcomeKey)
@@ -163,6 +174,66 @@ import Observation
 
   func setLowBatteryAlert(_ isOn: Bool, for device: DeviceSnapshot) {
     Task { await manager.changeSettings(for: device.id) { $0.lowBatteryAlert = isOn } }
+  }
+
+  // MARK: Clipboard
+
+  func setClipboard(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task { await manager.changeSettings(for: device.id) { $0.clipboard = isOn } }
+  }
+
+  /// Sends what is on the clipboard now, also when it isn't kept in sync.
+  func sendClipboard(to device: DeviceSnapshot) async {
+    privateQuestion = nil
+    checkClipboardAccess()
+    guard clipboardAccess != .denied else { return say("The clipboard couldn't be sent") }
+    let count = pasteboard.changeCount
+    switch pasteboard.content() {
+    case .nothing: say("There's no text to send")
+    case .privateText: privateQuestion = (device.id, count)
+    case .text(let text): await sendClipboard(text, to: device.id)
+    }
+  }
+
+  func answerPrivateQuestion(send isSending: Bool) async {
+    guard let question = privateQuestion else { return }
+    privateQuestion = nil
+    guard isSending else { return }
+    let text = pasteboard.privateText()
+    // Checked after reading, so it is certainly the text that was asked about.
+    guard pasteboard.changeCount == question.changeCount else { return say("The clipboard has changed") }
+    await sendClipboard(text ?? "", to: question.deviceID)
+  }
+
+  private func sendClipboard(_ text: String, to id: String) async {
+    guard !text.isEmpty else { return say("There's no text to send") }
+    guard ClipboardHistory.isSendable(text) else { return say("The text is too long to send") }
+    do {
+      try await manager.send(Packet(type: "kdeconnect.clipboard", body: ["content": .string(text)]), to: id)
+      say("Clipboard sent")
+    } catch {
+      say("The clipboard couldn't be sent")
+    }
+  }
+
+  /// macOS doesn't tell when this changes.
+  func checkClipboardAccess() { if clipboardAccess != pasteboard.access { clipboardAccess = pasteboard.access } }
+
+  /// Reads the clipboard once, so that macOS asks the user.
+  func allowClipboard() {
+    _ = pasteboard.content()
+    hasAskedForClipboard = true
+    checkClipboardAccess()
+  }
+
+  /// Shows what came of something for a moment.
+  private func say(_ text: String) {
+    result = text
+    resultTimer?.cancel()
+    resultTimer = Task {
+      guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+      result = nil
+    }
   }
 
   // MARK: Notifications
@@ -309,12 +380,10 @@ import Observation
     Task {
       do {
         try await manager.send(Packet(type: "kdeconnect.ping"), to: device.id)
-        pingResult = "Ping sent"
+        say("Ping sent")
       } catch {
-        pingResult = "The ping couldn't be sent"
+        say("The ping couldn't be sent")
       }
-      try? await Task.sleep(for: .seconds(3))
-      pingResult = nil
     }
   }
 

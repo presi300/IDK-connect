@@ -19,12 +19,12 @@ struct PanelPictures {
                    battery: battery.map { BatteryLevel(percent: $0, charging: $0 > 50) }, lastSeen: .now.addingTimeInterval(-240), likelyReinstallOf: reinstallOf, settings: settings)
   }
 
-  private func model(_ devices: [DeviceSnapshot], welcomed: Bool = true, damaged: Bool = false) throws -> AppModel {
+  private func model(_ devices: [DeviceSnapshot], welcomed: Bool = true, damaged: Bool = false, pasteboard: TestPasteboard = .init()) throws -> AppModel {
     let manager = ConnectionManager(
       identity: try .generate(name: "Mac", type: .laptop, now: .now), trust: MemoryTrustStore(), discovery: LANDiscovery(),
       listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _ in [] })
     let model = AppModel(manager: manager, notifier: SilentNotifier(), defaults: MemoryDefaults(),
-                         recoveredFrom: damaged ? URL(filePath: "/x") : nil, macName: "Studio", permission: FakePermission(isGranted: false))
+                         recoveredFrom: damaged ? URL(filePath: "/x") : nil, macName: "Studio", permission: FakePermission(isGranted: false), pasteboard: pasteboard)
     if welcomed { model.finishWelcome() }
     model.show(ManagerSnapshot(devices: devices, nextAttempt: .now.addingTimeInterval(12)))
     return model
@@ -79,7 +79,18 @@ struct PanelPictures {
     let lost = try model([notified(1)])
     lost.drafts[BannerID(device: "a", notification: "0")] = "Half a reply"
     lost.show(ManagerSnapshot(devices: [phone(.disconnected(.notAnswering))], nextAttempt: nil))
+    let secret = TestPasteboard(), paused = TestPasteboard(), blocked = TestPasteboard()
+    secret.copy("secret", marks: ["org.nspasteboard.ConcealedType"])
+    paused.access = .mustAsk
+    blocked.access = .denied
+    let asking = try model([phone(battery: 82)], pasteboard: secret)
+    await asking.sendClipboard(to: asking.selected!)
+    let refused = try model([phone(battery: 82)], pasteboard: blocked)
+    await refused.sendClipboard(to: refused.selected!)
     let states: [(String, AppModel)] = [
+      ("private", asking),
+      ("clipboard-paused", try model([phone(battery: 82)], pasteboard: paused)),
+      ("clipboard-denied", refused),
       ("notified", try model([notified(1)])),
       ("notified-many", try model([notified(20)])),
       ("notified-long", try model([notified(1) { $0.title = long + long; $0.appName = long + long; $0.text = String(repeating: "Lorem ipsum ", count: 60) }])),
@@ -110,7 +121,7 @@ struct PanelPictures {
     ]
     let controlled = try model([phone { $0.remoteInput = true }])
     controlled.notificationsAllowed = false
-    states[6].1.notificationsAllowed = false
+    states[9].1.notificationsAllowed = false
     for (name, dark) in [("light", false), ("dark", true)] {
       let panels = HStack(alignment: .top, spacing: 24) {
         ForEach(0..<6, id: \.self) { column in
@@ -123,8 +134,8 @@ struct PanelPictures {
       }
       try draw(panels.padding(24).background(dark ? Color.black : Color.gray), dark: dark, to: folder.appending(path: "panel-\(name).png"))
       let settings = HStack(spacing: 24) {
-        GeneralSettingsView(model: states[6].1).frame(width: 480, height: 440)
-        DeviceSettingsView(model: controlled, device: controlled.pairedDevices[0]).frame(width: 480, height: 440)
+        GeneralSettingsView(model: states[9].1).frame(width: 480, height: 440)
+        DeviceSettingsView(model: controlled, device: controlled.pairedDevices[0]).frame(width: 480, height: 560)
       }
       try draw(settings.background(Color(nsColor: .windowBackgroundColor)), dark: dark, to: folder.appending(path: "settings-\(name).png"))
     }

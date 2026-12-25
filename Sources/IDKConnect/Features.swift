@@ -9,6 +9,7 @@ final class Features: Sendable {
   private let notifier: any UserNotifier
   private let presenter: any NotificationPresenter
   private let icons: IconStore
+  private let clipboard: ClipboardMonitor
   private let permission: any InputPermission
   private let input: any InputSink
   private let volume: any VolumeControl
@@ -16,13 +17,14 @@ final class Features: Sendable {
   private let log: ConnectionLog?
   private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
 
-  init(trust: any TrustStore, notifier: any UserNotifier, presenter: any NotificationPresenter, icons: IconStore, permission: any InputPermission,
+  init(trust: any TrustStore, notifier: any UserNotifier, presenter: any NotificationPresenter, icons: IconStore, clipboard: ClipboardMonitor, permission: any InputPermission,
        input: any InputSink, volume: any VolumeControl, keys: any MediaKeys, log: ConnectionLog? = nil) {
     self.log = log
     self.trust = trust
     self.notifier = notifier
     self.presenter = presenter
     self.icons = icons
+    self.clipboard = clipboard
     self.permission = permission
     self.input = input
     self.volume = volume
@@ -56,6 +58,8 @@ final class Features: Sendable {
       PingHandler(deviceName: name, notifier: notifier),
       PhoneMediaHandler(now: { Date() }, onChange: { [weak self] player in await self?.manager.withLock { $0 }?.updateMedia(player, for: id) }),
     ]
+    // Both say that text may come from this Mac, because the button works either way.
+    features.append(context.settings.clipboard ? ClipboardHandler(monitor: clipboard) : ClipboardButtonHandler())
     if context.settings.notifications {
       features.append(NotificationHandler(
         deviceID: id, presenter: presenter, icons: icons, clock: ContinuousClock(), now: { Date() },

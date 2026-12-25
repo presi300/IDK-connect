@@ -1,7 +1,7 @@
 import Foundation
 
-/// This Mac's clipboard.
-public protocol Pasteboard: Sendable {
+/// This Mac's clipboard. Only for the main thread: AppKit crashes if several threads use clipboards, even different ones.
+@MainActor public protocol Clipboard: Sendable {
   /// Changes whenever something is copied.
   var changeCount: Int { get }
   var access: PasteboardAccess { get }
@@ -14,7 +14,7 @@ public protocol Pasteboard: Sendable {
 }
 
 /// Exchanges copied text with the devices that take part.
-public actor ClipboardMonitor {
+@MainActor public final class ClipboardMonitor {
   private static let interval: Duration = .milliseconds(500)
   /// Some apps copy first and mark it as private a moment later.
   private static let patience: Duration = .milliseconds(100)
@@ -24,7 +24,7 @@ public actor ClipboardMonitor {
     /// Sends one after another, without a slow device holding up the others.
     var sending: Task<Void, Never>?
   }
-  private let pasteboard: any Pasteboard
+  private let pasteboard: any Clipboard
   private let clock: any Clock<Duration>
   private let now: @Sendable () -> Date
   private var members: [UUID: Member] = [:]
@@ -33,7 +33,7 @@ public actor ClipboardMonitor {
   /// The last change we know of, and when nothing newer was there. nil until someone takes part.
   private var known: (count: Int, date: Date)?
 
-  public init(pasteboard: any Pasteboard, clock: any Clock<Duration>, now: @escaping @Sendable () -> Date) {
+  public init(pasteboard: any Clipboard, clock: any Clock<Duration>, now: @escaping @Sendable () -> Date) {
     self.pasteboard = pasteboard
     self.clock = clock
     self.now = now

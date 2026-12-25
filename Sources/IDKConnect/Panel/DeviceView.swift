@@ -85,9 +85,15 @@ struct DeviceView: View {
 
   private var actions: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Button { model.ping(device) } label: { Label("Ping", systemImage: "bell") }
-        .buttonStyle(PanelButtonStyle())
-      if let result = model.pingResult { Text(result).foregroundStyle(.secondary) }
+      HStack(spacing: 8) {
+        Button { Task { await model.sendClipboard(to: device) } } label: { Label("Clipboard", systemImage: "doc.on.clipboard") }
+          .help("Send copied text to the phone").accessibilityLabel("Send clipboard")
+        Button { model.ping(device) } label: { Label("Ping", systemImage: "bell") }
+      }
+      .buttonStyle(PanelButtonStyle())
+      if let result = model.result { Text(result).foregroundStyle(.secondary) }
+      if model.privateQuestion?.deviceID == device.id { PrivateTextView(model: model) }
+      if model.clipboardAccess == .denied || (device.settings.clipboard && model.clipboardAccess == .mustAsk) { ClipboardPausedView(model: model).buttonStyle(PanelButtonStyle()).padding(.top, 8) }
     }
   }
 

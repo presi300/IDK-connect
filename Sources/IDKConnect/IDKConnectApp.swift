@@ -44,8 +44,9 @@ enum IDKConnectApp {
     let trust = FileTrustStore(directory: directory)
     let notifier = LocalNotifier { [weak self] in self?.statusItem?.open() }
     let permission = AccessibilityPermission()
+    let pasteboard = MacPasteboard()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
-                            permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), log: log)
+                            clipboard: ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() }), permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
@@ -53,9 +54,10 @@ enum IDKConnectApp {
     self.manager = manager
 
     let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom,
-                         macName: identity.name, identityStore: identityStore, log: log, permission: permission)
+                         macName: identity.name, identityStore: identityStore, log: log, permission: permission, pasteboard: pasteboard)
     checkPermissions = {
       model.notificationsAllowed = await notifier.isAllowed()
+      model.checkClipboardAccess()
       await model.checkPermission()
     }
     Task {
@@ -69,6 +71,7 @@ enum IDKConnectApp {
     model.openSettings = { [weak self] in self?.openSettings(model) }
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }
+      model.checkClipboardAccess()
       Task { model.notificationsAllowed = await notifier.isAllowed() }
     }
     Task { await model.follow() }

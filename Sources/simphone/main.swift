@@ -3,7 +3,7 @@ import KDEConnectKit
 import SimulatedPhone
 
 // A pretend phone for trying the app by hand:
-//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--notify] [--media] [--play-pause] [--volume <level>]
+//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--notify] [--clipboard <text>] [--media] [--play-pause] [--volume <level>]
 // The last two really act on this Mac, if "Control media on this Mac" is on.
 
 func option(_ name: String) -> String? {
@@ -56,6 +56,16 @@ if let percent = option("--battery").flatMap(Int64.init) {
   try await phone.send(Packet(type: "kdeconnect.battery", body: [
     "currentCharge": .int(percent), "isCharging": .bool(false), "thresholdEvent": .int(0)]))
   print("sent battery \(percent)%")
+}
+if let text = option("--clipboard") {
+  Task {
+    while true {
+      let packet = try await phone.received("kdeconnect.clipboard", within: .seconds(86_400))
+      print("the Mac sent \(packet.string("content")?.count ?? 0) characters")
+    }
+  }
+  try await phone.send(Packet(type: "kdeconnect.clipboard", body: ["content": .string(text)]))
+  print("sent \(text.count) characters")
 }
 if CommandLine.arguments.contains("--notify") {
   func notification(_ id: String, _ title: String, _ text: String, _ more: [String: JSONValue] = [:]) -> Packet {
