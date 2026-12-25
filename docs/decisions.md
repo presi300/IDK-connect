@@ -63,6 +63,35 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - Copied files are ignored - their names come along as text - cost if wrong: none.
 - Everything that touches the clipboard runs on the main thread - AppKit crashes otherwise, even for different clipboards - cost if wrong: the panel can freeze while macOS asks for permission.
 
+## Files, sharing and finishing
+
+- "under 1 MB waiting for write" is tested from the phone's side: while `write` is blocked, the phone can hand over only what system buffers hold (< 16 of 64 MB) - what NIO holds inside isn't visible without test hooks in the app - cost if wrong: somewhat more memory than planned; Task 7 measures the real memory.
+- The streaming tests use 20 and 32 MB, not 200 MB - bigger ones slowed other tests until they failed - cost if wrong: none, Task 7 sends 1 GB.
+- IncomingFile.finish has no `from deviceName` - quarantine has no field for a device; it names this app only - cost if wrong: none.
+- Another volume and a full disk are tested with a real 4 MB disk image - cost if wrong: about a second per test run.
+- Extra errors `stoppedByPhone` (phone closed the payload while the main connection is fine) and `notAll` (phone announced more files than came within 10 s) - "the connection was lost" would be wrong - cost if wrong: a less exact message.
+- Without numberOfFiles, an incoming batch is over after 1 s without another file - the packets don't say - cost if wrong: two quick separate shares show as one.
+- After a batch was cancelled or failed here, the phone's remaining files of that batch are declined - cost if wrong: an identical batch sent within 2 s is declined.
+- At most 16 files are fetched at once per app; more are declined - the phone sends one after another - cost if wrong: a failed file with another client.
+- The pause limit for files is 25 s, so that a loss shows within 30 - cost if wrong: a phone that sleeps for longer mid-transfer fails.
+- A finished send also gives a banner while the panel is closed - otherwise a drop on the icon or a send from Finder ends without a word - cost if wrong: one banner more.
+- Drops on the icon go through its window, not a view over the button - a view would take the clicks - cost if wrong: none if the owner's drop works.
+- "34 MB of 120 MB" instead of "34 of 120 MB" - correct also when the units differ - cost if wrong: none.
+- "sent" means the phone's system has everything, not that KDE Connect on it has read it - the protocol has no answer to a file - cost if wrong: a file the phone's app drops at the very end shows as sent.
+- Finder's files go out without asking only if exactly one phone is connected and it is the selected one; otherwise the panel asks - never send to a phone the user didn't pick - cost if wrong: one click more.
+- While waiting for a phone, the panel opens at once and says so, instead of 10 silent seconds - cost if wrong: the panel shows although the phone connects a second later.
+- The Finder item also appears for folders (public.item), which are refused with the explanation from the spec - cost if wrong: an item that can only say no.
+- Lists of more than 8 rows get a fixed height of 280 - measuring a long list would draw all of it - cost if wrong: a reply field that is scrolled away loses the keyboard focus, not its text.
+- Gray text is darker than the system's (5F5F5F/B0B0B0) - the system's reaches only 4.0 to 1 - cost if wrong: slightly less subtle.
+- 1 GB is tried with the real phone only, not simphone, which would hold it in memory on an 8 GB Mac - cost if wrong: a large-file bug shows later.
+- The review starts while the owner's checks are open - they need days - cost if wrong: later fixes aren't covered by the review.
+- Links open without asking, shared text replaces the clipboard - decided in the approved plan; only paired phones can - cost if wrong: a surprising page or lost clipboard
+- "Sent" means the phone's system has the data - the protocol has no answer from the app - cost: a phone out of space may show sent here
+- 16 files at once, 1 s batch end, identical batch refused for 2 s - reasonable limits - cost: a batch may split into two rows
+- A batch fails if the connection is down when its next file starts - Try again sends the rest - cost: one click
+- Fails if under 256 KB leaves in 25 s - not a normal home network - cost: very slow Wi-Fi can't send
+- Two copies of the app both offer the Finder item - owner checks after installing - cost: a double menu item until the build copy is removed
+
 ## Known small problems, left for later
 
 - Bonjour released without stop() could race a callback; harmless while the app keeps one instance.
@@ -78,3 +107,11 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - R11 listening to volume changes and switching outputs has no automated test
 - R13 clipboard access on macOS 15.0 to 15.x is untested; if macOS reports "default" while reading works, sync is paused for no reason
 - R14 answering a banner while the app isn't running has no test in the real app
+- F6 a file of unknown size can fill the disk; several files at once count the same free space
+- F7 the first file may fail if the owner answers the Downloads question after about 10 s
+- F8 with two phones, a failure banner may open the panel on the other phone
+- F9 Cancel during the last move leaves the file in Downloads, marked cancelled
+- F10 a new share within 10 s of an unfinished batch is counted into it
+- F11 opening a file on a dead network drive holds up all transfers
+- F12 saving fails if Downloads is on a disk without exclusive rename
+- F14 the panel can grow taller than the screen with very many failed transfers or unsent replies
