@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -I
+"""Prints how long each reconnection took, from a log copied in IDK Connect's settings.
+   scripts/connection-report <log>     or:  pbpaste | scripts/connection-report -"""
+import datetime, re, sys
+
+if len(sys.argv) != 2:
+    sys.exit(__doc__)
+text = sys.stdin.read() if sys.argv[1] == "-" else open(sys.argv[1], encoding="utf-8").read()
+# These have a line of their own, or were meant to happen.
+EXPECTED = ("the Mac slept", "the network changed", "stopping", "its features changed")
+STARTS = {"started": "started", "the Mac woke": "the Mac woke", "the network changed": "network changed"}
+
+events = []
+for line in text.splitlines():
+    match = re.match(r"(\S+T\S+) (?:\[(.*?)\] )?(.*)", line)
+    if match:
+        events.append((datetime.datetime.strptime(match[1], "%Y-%m-%dT%H:%M:%S.%f%z"), match[2], match[3]))
+
+totals = {}
+for index, (time, device, message) in enumerate(events):
+    reason = message.removeprefix("disconnected: ") if message.startswith("disconnected: ") else None
+    if message in STARTS:
+        kind, detail = STARTS[message], ""
+    elif reason and reason not in EXPECTED:
+        kind, detail = "connection lost", reason
+    else:
+        continue
+    seconds = None
+    for later, other, what in events[index + 1:]:
+        # Sleeping or quitting ends the wait. A network change often follows waking and doesn't.
+        if what in ("started", "the Mac woke"):
+            break
+        if what.startswith("connected") and (device is None or other == device):
+            seconds = (later - time).total_seconds()
+            break
+    result = "never" if seconds is None else f"{seconds:.1f} s"
+    print(f"{time:%Y-%m-%d %H:%M:%S}  {kind:<18}{result:>8}  {detail}".rstrip())
+    totals.setdefault(kind, []).append(seconds)
+
+for kind, times in totals.items():
+    good = [time for time in times if time is not None]
+    print(f"{kind}: {len(good)} of {len(times)} reconnected" + (f", slowest {max(good):.1f} s" if good else ""))
+if not totals:
+    print("nothing to count")

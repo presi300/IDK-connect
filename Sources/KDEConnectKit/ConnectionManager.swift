@@ -254,6 +254,7 @@ public actor ConnectionManager {
   public func start() async {
     guard !isRunning else { return }
     isRunning = true
+    await log.add("started")
     for device in await trust.all() {
       trusted[device.id] = device
       devices[device.id] = makeDevice(id: device.id, name: device.name, type: device.type, certificateDER: device.certificateDER)
@@ -946,9 +947,10 @@ public actor ConnectionManager {
 
   public func handle(_ event: SystemEvent) async {
     guard isRunning else { return }
-    var endings: [Ending] = []
+    var endings: [Ending] = [], news: String?
     switch event {
     case .woke:
+      news = "the Mac woke"
       // Connections rarely survive sleep, and a dead one can look alive for a long time.
       attempts = 0
       endings = devices.keys.compactMap { letGo($0, because: "the Mac slept") }
@@ -957,12 +959,15 @@ public actor ConnectionManager {
       attempts = 0
       let gone = devices.values.filter { device in device.link.map { !current.contains($0.localAddress) } ?? false }
       endings = gone.compactMap { letGo($0.id, because: "the network changed") }
+      // macOS reports many changes that don't matter to any connection.
+      if !gone.isEmpty || !devices.values.contains(where: { $0.link != nil }) { news = current.isEmpty ? "the network is gone" : "the network changed" }
     case .userTriedNow:
       attempts = 0
     case .userOpenedPanel:
       break
     }
     look(startingOver: true)
+    if let news { await log.add(news) }
     await finish(endings)
   }
 
