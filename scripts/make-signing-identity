@@ -1,0 +1,32 @@
+#!/bin/bash
+# Creates a certificate for signing IDK Connect on this Mac, so that macOS keeps its permissions when it is rebuilt.
+# It is self-signed, stays in the login keychain and means nothing to other Macs.
+set -euo pipefail
+name="IDK Connect Local Signing"
+if security find-certificate -c "$name" >/dev/null 2>&1; then
+  echo "\"$name\" exists already."
+  exit 0
+fi
+umask 077
+folder="$(mktemp -d)"
+trap 'rm -rf "$folder"' EXIT
+cat > "$folder/config" <<CONFIG
+[req]
+distinguished_name = subject
+x509_extensions = signing
+prompt = no
+[subject]
+CN = $name
+[signing]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+CONFIG
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config "$folder/config" \
+  -keyout "$folder/key.pem" -out "$folder/certificate.pem" 2>/dev/null
+/usr/bin/openssl rand -hex 24 > "$folder/password"
+/usr/bin/openssl pkcs12 -export -inkey "$folder/key.pem" -in "$folder/certificate.pem" -name "$name" \
+  -passout "file:$folder/password" -out "$folder/identity.p12"
+# Only codesign may use the key without asking.
+security import "$folder/identity.p12" -k "$(security login-keychain | tr -d ' "')" -P "$(cat "$folder/password")" -T /usr/bin/codesign
+echo "Created \"$name\". To remove it: security delete-identity -c \"$name\""

@@ -3,7 +3,7 @@
 #   scripts/bundle [--release] [--sign <identity>]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-configuration=debug identity=-
+configuration=debug identity=
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --release) configuration=release; shift ;;
@@ -11,6 +11,11 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+if [[ -z "$identity" ]]; then
+  # The certificate from scripts/make-signing-identity, if there is one. By its hash, since it isn't a trusted one.
+  identity="$(security find-identity -p codesigning | awk '/"IDK Connect Local Signing"/ { print $2; exit }')"
+fi
+if [[ -n "$identity" ]]; then echo "signing with $identity"; else identity=-; echo "signing ad hoc: macOS will forget permissions"; fi
 swift build -c "$configuration" --product IDKConnect
 app="build/IDK Connect.app"
 rm -rf "$app"
