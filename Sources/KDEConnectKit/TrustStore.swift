@@ -8,6 +8,9 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
   public var macMedia = false
   /// Whether the user has been asked about `remoteInput`.
   public var hasSeenRemoteOffer = false
+  public var notifications = true
+  /// Sends copied text to the device, and takes its text.
+  public var clipboard = true
 
   public init() {}
 
@@ -18,6 +21,8 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
     remoteInput = try container.decodeIfPresent(Bool.self, forKey: .remoteInput) ?? remoteInput
     macMedia = try container.decodeIfPresent(Bool.self, forKey: .macMedia) ?? macMedia
     hasSeenRemoteOffer = try container.decodeIfPresent(Bool.self, forKey: .hasSeenRemoteOffer) ?? hasSeenRemoteOffer
+    notifications = try container.decodeIfPresent(Bool.self, forKey: .notifications) ?? notifications
+    clipboard = try container.decodeIfPresent(Bool.self, forKey: .clipboard) ?? clipboard
   }
 }
 

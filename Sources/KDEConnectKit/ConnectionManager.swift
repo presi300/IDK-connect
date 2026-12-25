@@ -32,10 +32,13 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
   public var settings: DeviceSettings
   /// What is playing on it, or was last.
   public var media: PhonePlayer?
+  /// Newest first.
+  public var notifications: [PhoneNotification]
 
   public init(id: String, name: String, type: DeviceType, connection: ConnectionState, pairing: PairingState,
               pairingFailure: PairingFailure? = nil, battery: BatteryLevel? = nil, lastSeen: Date? = nil, likelyReinstallOf: String? = nil,
-              settings: DeviceSettings = .init(), media: PhonePlayer? = nil) {
+              settings: DeviceSettings = .init(), media: PhonePlayer? = nil,
+              notifications: [PhoneNotification] = []) {
     self.id = id
     self.name = name
     self.type = type
@@ -47,6 +50,7 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
     self.likelyReinstallOf = likelyReinstallOf
     self.settings = settings
     self.media = media
+    self.notifications = notifications
   }
 }
 
@@ -90,6 +94,7 @@ public actor ConnectionManager {
     var features: Features?
     var battery: BatteryLevel?
     var media: PhonePlayer?
+    var notifications: [PhoneNotification] = []
     var identityMismatch = false
     var toldItIsUnpaired = false
     /// Pairing requests with an impossible time on this connection.
@@ -216,7 +221,7 @@ public actor ConnectionManager {
     DeviceSnapshot(
       id: device.id, name: device.name, type: device.type, connection: connectionState(device), pairing: device.pairing.state,
       pairingFailure: device.pairingFailure, battery: device.battery, lastSeen: trusted[device.id]?.lastSeen,
-      likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init(), media: device.media)
+      likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init(), media: device.media, notifications: device.notifications)
   }
 
   private func connectionState(_ device: Device) -> ConnectionState {
@@ -679,6 +684,7 @@ public actor ConnectionManager {
     device.features = nil
     device.battery = nil
     device.media = nil
+    device.notifications = []
     devices[id] = device
     attempts = 0
     return ending
@@ -772,6 +778,22 @@ public actor ConnectionManager {
     publish()
   }
 
+  public func updateNotifications(_ notifications: [PhoneNotification], for id: String) {
+    guard devices[id]?.liveLink != nil, devices[id]?.notifications != notifications else { return }
+    devices[id]?.notifications = notifications
+    publish()
+  }
+
+  /// Dismisses a notification on the device.
+  public func dismiss(_ notificationID: String, on id: String) async throws {
+    try await send(Packet(type: "kdeconnect.notification.request", body: ["cancel": .string(notificationID)]), to: id)
+    for case let handler as NotificationHandler in devices[id]?.features?.handlers ?? [] { await handler.dismissed(notificationID) }
+  }
+
+  public func reply(_ text: String, to replyID: String, on id: String) async throws {
+    try await send(Packet(type: "kdeconnect.notification.reply", body: ["requestReplyId": .string(replyID), "message": .string(text)]), to: id)
+  }
+
   // MARK: Pairing
 
   public func requestPairing(_ id: String) async {
@@ -826,6 +848,7 @@ public actor ConnectionManager {
       device.features = nil
       device.battery = nil
       device.media = nil
+      device.notifications = []
       if case .requestedByPeer = device.pairing.state { device.formerSettings = trusted[id]?.settings }
       trusted[id] = nil
     }
