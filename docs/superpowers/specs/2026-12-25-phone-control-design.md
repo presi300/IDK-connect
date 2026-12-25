@@ -1,6 +1,6 @@
 # Controlling the phone from the Mac
 
-Date: 2026-12-25. Status: waiting for the owner's approval. Adds to the [version 1 design](2026-12-24-idk-connect-mac-design.md), whose priorities and rules still apply.
+Date: 2026-12-25. Status: approved by the owner on 2026-12-25. Adds to the [version 1 design](2026-12-24-idk-connect-mac-design.md), whose priorities and rules still apply.
 
 Lines marked **[call]** are the builder's choice. What is said about the phone comes from reading its app's current source, not from trying it, unless marked otherwise.
 
