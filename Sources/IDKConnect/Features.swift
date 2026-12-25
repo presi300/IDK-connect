@@ -9,15 +9,20 @@ final class Features: Sendable {
   private let notifier: any UserNotifier
   private let permission: any InputPermission
   private let input: any InputSink
+  private let volume: any VolumeControl
+  private let keys: any MediaKeys
   private let log: ConnectionLog?
   private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
 
-  init(trust: any TrustStore, notifier: any UserNotifier, permission: any InputPermission, input: any InputSink, log: ConnectionLog? = nil) {
+  init(trust: any TrustStore, notifier: any UserNotifier, permission: any InputPermission, input: any InputSink, volume: any VolumeControl,
+       keys: any MediaKeys, log: ConnectionLog? = nil) {
     self.log = log
     self.trust = trust
     self.notifier = notifier
     self.permission = permission
     self.input = input
+    self.volume = volume
+    self.keys = keys
   }
 
   func make(_ context: FeatureContext) -> [any FeatureHandler] {
@@ -35,6 +40,10 @@ final class Features: Sendable {
       PhoneMediaHandler(now: { Date() }, onChange: { [weak self] player in await self?.manager.withLock { $0 }?.updateMedia(player, for: id) }),
     ]
     if context.settings.remoteInput, permission.isGranted { features.append(RemoteInputHandler(sink: input, clock: ContinuousClock(), log: log)) }
+    if context.settings.macMedia, permission.isGranted {
+      features.append(MacMediaHandler(
+        playerName: { [weak self] in await self?.manager.withLock { $0 }?.name ?? "Mac" }, volume: volume, keys: keys, clock: ContinuousClock()))
+    }
     return features
   }
 }

@@ -898,6 +898,9 @@ public actor ConnectionManager {
     await finish(endings)
   }
 
+  /// The name of this Mac.
+  public var name: String { identity.name }
+
   /// Uses a new name for this Mac. Devices that are connected learn it when they next connect.
   public func updateIdentity(_ new: DeviceIdentity) async {
     guard new.id == identity.id, new.certificateDER == identity.certificateDER else { return }

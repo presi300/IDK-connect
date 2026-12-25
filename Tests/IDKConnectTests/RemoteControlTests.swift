@@ -21,6 +21,13 @@ private struct NoInput: InputSink {
   func post(_ events: [InputEvent]) {}
 }
 
+private struct NoMedia: VolumeControl, MediaKeys {
+  func level() async -> Int? { nil }
+  func set(_ level: Int) async {}
+  func press(_ key: MediaKey) async {}
+  var changes: AsyncStream<Void> { AsyncStream { _ in } }
+}
+
 private struct SilentNotifier: UserNotifier { func notify(title: String, body: String, id: String) async {} }
 
 /// Announces nothing, so no test reaches a real phone.
@@ -45,7 +52,7 @@ struct RemoteControlTests {
 
   init() throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
-    let features = Features(trust: trust, notifier: SilentNotifier(), permission: permission, input: NoInput())
+    let features = Features(trust: trust, notifier: SilentNotifier(), permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
     manager = ConnectionManager(
       identity: mac, trust: trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"), clock: ContinuousClock(),
       now: { Date() }, log: ConnectionLog(), handlers: features.make, usualPhonePort: 1)
@@ -124,6 +131,23 @@ struct RemoteControlTests {
     try await connect(phone)
     #expect(await !phone.peerCapabilities.incoming.contains("kdeconnect.mousepad.request"))
     #expect(model.permissionIsMissing)
+    await stop(phone)
+  }
+
+  /// Each switch gives the phone only its own feature.
+  @Test func mediaHasItsOwnSwitch() async throws {
+    permission.isGranted = true
+    let phone = try SimulatedPhone()
+    var settings = DeviceSettings()
+    settings.macMedia = true
+    try await start(phone, settings: settings)
+    let accepted = await phone.peerCapabilities.incoming
+    #expect(accepted.contains("kdeconnect.mpris.request") && !accepted.contains("kdeconnect.mousepad.request"))
+    #expect(try await phone.received("kdeconnect.mpris").strings("playerList") == ["Mac"])
+    model.setMacMedia(false, for: try device)
+    try await phone.waitUntilDisconnected()
+    try await connect(phone)
+    #expect(await !phone.peerCapabilities.incoming.contains("kdeconnect.mpris.request"))
     await stop(phone)
   }
 

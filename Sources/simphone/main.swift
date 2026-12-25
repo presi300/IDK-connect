@@ -3,7 +3,8 @@ import KDEConnectKit
 import SimulatedPhone
 
 // A pretend phone for trying the app by hand:
-//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--media]
+//   simphone [--name <name>] [--connect <host>] [--pair] [--battery <percent>] [--media] [--play-pause] [--volume <level>]
+// The last two really act on this Mac, if "Control media on this Mac" is on.
 
 func option(_ name: String) -> String? {
   guard let index = CommandLine.arguments.firstIndex(of: name), index + 1 < CommandLine.arguments.count else { return nil }
@@ -55,6 +56,17 @@ if let percent = option("--battery").flatMap(Int64.init) {
   try await phone.send(Packet(type: "kdeconnect.battery", body: [
     "currentCharge": .int(percent), "isCharging": .bool(false), "thresholdEvent": .int(0)]))
   print("sent battery \(percent)%")
+}
+if CommandLine.arguments.contains("--play-pause") || option("--volume") != nil {
+  let players = try await phone.received("kdeconnect.mpris").strings("playerList") ?? []
+  print("the Mac offers: \(players.joined(separator: ", "))")
+  if let player = players.first {
+    var body: [String: JSONValue] = ["player": .string(player), "requestVolume": .bool(true)]
+    if CommandLine.arguments.contains("--play-pause") { body["action"] = .string("PlayPause") }
+    if let level = option("--volume").flatMap(Int64.init) { body["setVolume"] = .int(level) }
+    try await phone.send(Packet(type: "kdeconnect.mpris.request", body: body))
+    print("the Mac says its volume is \(try await phone.received("kdeconnect.mpris").int("volume") ?? -1)")
+  }
 }
 if CommandLine.arguments.contains("--media") {
   var isPlaying = true, position = 72_000.0, since = Date(), volume: Int64 = 40, track = 1

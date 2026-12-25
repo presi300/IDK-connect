@@ -44,7 +44,8 @@ enum IDKConnectApp {
     let trust = FileTrustStore(directory: directory)
     let notifier = LocalNotifier { [weak self] in self?.statusItem?.open() }
     let permission = AccessibilityPermission()
-    let features = Features(trust: trust, notifier: notifier, permission: permission, input: MacInput(permission: permission), log: log)
+    let features = Features(trust: trust, notifier: notifier, permission: permission, input: MacInput(permission: permission),
+                            volume: MacVolume(), keys: MacMediaKeys(), log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
