@@ -6,6 +6,15 @@ An actually functional KDE connect client for macos
 
 It is a native menu bar app for macOS 15 or later on Apple silicon, and works with the KDE Connect app on Android. It isn't made by or connected to KDE.
 
+## Download
+
+Test versions are under [Releases](https://github.com/presi300/IDK-connect/releases). They aren't checked by Apple, so macOS blocks the app the first time:
+
+1. Unzip it, move IDK Connect to your Applications folder and open it. macOS says that it can't check the app.
+2. Open System Settings > Privacy & Security, scroll down and click Open Anyway.
+
+Quit the official KDE Connect app first, because both use the same ports.
+
 ## Build
 
 You need Swift 6.2 or later, for example from Apple's Command Line Tools. Xcode isn't needed.
@@ -13,8 +22,7 @@ You need Swift 6.2 or later, for example from Apple's Command Line Tools. Xcode 
 - `scripts/bundle --release` builds `build/IDK Connect.app`
 - `scripts/install` builds it and puts it into the Applications folder
 - `scripts/test` runs the tests
-
-Quit the official KDE Connect app first, because both use the same ports.
+- `scripts/release` packs the app for others
 
 What is known about the protocol is in [docs/protocol.md](docs/protocol.md).
 

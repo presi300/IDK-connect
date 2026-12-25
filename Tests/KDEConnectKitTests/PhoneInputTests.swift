@@ -296,7 +296,8 @@ struct PhoneInputSenderTests {
         return .init(unconfirmed: {
           try self.state.withLock { state in
             if state.isReplaced != isSecond { throw ManagerError.notConnected }
-            return isSecond || state.sent.isEmpty && state.unconfirmed < 1024 ? 0 : state.unconfirmed
+            // At first, unless the network is stalled, nothing is on its way.
+            return isSecond || (state.sent.isEmpty && state.unconfirmed < 1024) ? 0 : state.unconfirmed
           }
         }, send: { packet in self.state.withLock { $0.sent.append("\(isSecond ? 2 : 1) \(packet.string("key") ?? "")") } })
       }, onDoubt: { self.state.withLock { $0.doubts += 1 } }, onStop: { reason in self.state.withLock { $0.stops.append(reason) } })
@@ -429,12 +430,12 @@ struct PhoneControlTests {
   }
 
   @Test(arguments: [true, false]) func stalledNetwork(isReplaced: Bool) async throws {
-    let id = await phone.identity.id, box = ChannelBox(), stops = StopBox()
+    let id = await phone.identity.id, box = ChannelBox(), stops = StopBox(), doubts = Mutex(0)
     let network = try await stallingNetwork(box)
     try await phone.connect(toPort: try #require(network.localAddress?.port), targetID: harness.mac.id)
     try await phone.send(Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)]))
     try await harness.waitFor("in use", id) { $0.acceptsTyping == true }
-    let session = harness.manager.controlSession(id) { stops.add($0) }
+    let session = harness.manager.controlSession(id, onDoubt: { doubts.withLock { $0 += 1 } }) { stops.add($0) }
     session.add { $0.type("first") }
     #expect(try await phone.received("kdeconnect.mousepad.request").string("key") == "first")
     try await #require(box.channel).setOption(.autoRead, value: false).get()
@@ -446,7 +447,8 @@ struct PhoneControlTests {
     if isReplaced {
       #expect(stops.all.isEmpty)
       try await connect()
-      try await eventually("the user hears of it") { stops.all == [.disconnected] }
+      // It depends on how much macOS took whether something still waited here.
+      try await eventually("the user hears of it") { stops.all == [.disconnected] || stops.all.isEmpty && doubts.withLock { $0 } == 1 }
     } else {
       session.finish()
       try await #require(box.channel).setOption(.autoRead, value: true).get()

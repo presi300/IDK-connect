@@ -16,14 +16,43 @@ if [[ -z "$identity" ]]; then
   identity="$(security find-identity -p codesigning | awk '/"IDK Connect Local Signing"/ { print $2; exit }')"
 fi
 if [[ -n "$identity" ]]; then echo "signing with $identity"; else identity=-; echo "signing ad hoc: macOS will forget permissions"; fi
-swift build -c "$configuration" --product IDKConnect
+flags=()
+if [[ "$configuration" == release ]]; then
+  # Otherwise the app would contain the names of this Mac's folders.
+  for option in -Xcc -Xcxx; do flags+=("$option" "-fmacro-prefix-map=$PWD=."); done
+fi
+swift build -c "$configuration" --product IDKConnect ${flags[@]+"${flags[@]}"}
 app="build/IDK Connect.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp "$(swift build -c "$configuration" --show-bin-path)/IDKConnect" "$app/Contents/MacOS/IDKConnect"
+binary="$app/Contents/MacOS/IDKConnect"
+# These notes for debuggers name folders too. The names of functions stay, for crash reports.
+if [[ "$configuration" == release ]]; then strip -S "$binary" 2>/dev/null; fi
+
+# macOS has this part of Swift only since version 26, so older ones need it from us.
+library=libswiftCompatibilitySpan.dylib
+if otool -L "$binary" | grep -q "@rpath/$library"; then
+  found=
+  while read -r path; do
+    if [[ -f "$path/$library" ]]; then found="$path/$library"; install_name_tool -delete_rpath "$path" "$binary" 2>/dev/null; fi
+  done < <(otool -l "$binary" | awk '/LC_RPATH/ { getline; getline; print $2 }')
+  [[ -n "$found" ]] || { echo "$library is missing, and macOS 15 needs it" >&2; exit 1; }
+  lipo "$found" -thin arm64 -output "$app/Contents/Frameworks/$library"
+  install_name_tool -add_rpath @executable_path/../Frameworks "$binary" 2>/dev/null
+  codesign --force --sign "$identity" "$app/Contents/Frameworks/$library"
+fi
+
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+for folder in .build/checkouts/*/ .build/checkouts/swift-nio/Sources/CNIOLLHTTP/; do
+  for file in "$folder"LICENSE* "$folder"NOTICE*; do
+    if [[ -f "$file" ]]; then printf '\n======== %s ========\n\n' "${file#.build/checkouts/}"; cat "$file"; fi
+  done
+done > "$app/Contents/Resources/Other licenses.txt"
+
 plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign "$identity" "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
 echo "$app"
