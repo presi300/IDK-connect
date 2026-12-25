@@ -18,7 +18,7 @@ struct DiagnosisView: View {
             .accessibilityLabel(row.status == .ok ? "OK" : "Problem")
           VStack(alignment: .leading, spacing: 2) {
             Text(row.title).fontWeight(row.status == .failed ? .semibold : .regular)
-            if let advice = row.advice { Text(advice).foregroundStyle(.secondary) }
+            if let advice = row.advice { Text(advice).foregroundStyle(Color.quiet) }
           }
           .fixedSize(horizontal: false, vertical: true)
         }

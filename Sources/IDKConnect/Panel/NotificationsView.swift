@@ -10,15 +10,7 @@ struct NotificationsView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Notifications").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          ForEach(device.notifications) { NotificationRow(model: model, device: device, notification: $0) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      .scrollBounceBehavior(.basedOnSize)
-      .frame(maxHeight: 280)
-      .fixedSize(horizontal: false, vertical: true)
+      PanelList(items: device.notifications) { NotificationRow(model: model, device: device, notification: $0) }
     }
   }
 }
@@ -27,7 +19,6 @@ private struct NotificationRow: View {
   let model: AppModel
   let device: DeviceSnapshot
   let notification: PhoneNotification
-  @FocusState private var isTyping: Bool
 
   private var id: BannerID { BannerID(device: device.id, notification: notification.id) }
 
@@ -41,17 +32,18 @@ private struct NotificationRow: View {
             Spacer(minLength: 0)
             if let time = notification.time { Text(timeText(time)).monospacedDigit().fixedSize() }
           }
-          .font(.system(size: 11)).foregroundStyle(.secondary)
+          .font(.system(size: 11)).foregroundStyle(Color.quiet)
           if !notification.title.isEmpty { Text(notification.title).fontWeight(.semibold).lineLimit(1) }
           if !notification.text.isEmpty { Text(notification.text).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
         }
         .accessibilityElement(children: .combine)
-        if let draft = model.drafts[id] {
-          field(draft)
+        // Not the draft itself, or each letter would draw every row again.
+        if model.typing.contains(id) {
+          ReplyField(model: model, device: device, notification: notification)
         } else if model.sendingBanners.contains(id) {
-          Text("Sending…").foregroundStyle(.secondary)
+          Text("Sending…").foregroundStyle(Color.quiet)
         } else if model.answered == id {
-          Text("Reply sent").foregroundStyle(.secondary)
+          Text("Reply sent").foregroundStyle(Color.quiet)
         } else if notification.replyID != nil {
           Button("Reply") { model.drafts[id] = "" }
             .buttonStyle(.borderless).foregroundStyle(Color.link).fontWeight(.medium)
@@ -60,23 +52,39 @@ private struct NotificationRow: View {
       }
       if notification.isClearable {
         Button("Dismiss", systemImage: "xmark") { Task { await model.dismiss(notification, on: device) } }
-          .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+          .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(Color.quiet)
           .accessibilityLabel("Dismiss \(notification.heading)").help("Dismiss")
       }
     }
   }
 
   @ViewBuilder private var icon: some View {
-    if let url = notification.icon, let image = NSImage(contentsOf: url) {
+    if let url = notification.icon, let image = IconImages.shared.image(for: url) {
       Image(nsImage: image).resizable().scaledToFit().clipShape(.rect(cornerRadius: 5))
     } else {
-      Image(systemName: "bell.fill").foregroundStyle(.secondary)
+      Image(systemName: "bell.fill").foregroundStyle(Color.quiet)
     }
   }
 
-  private func field(_ draft: String) -> some View {
+  private func timeText(_ time: Date) -> String {
+    Calendar.current.isDateInToday(time)
+      ? time.formatted(date: .omitted, time: .shortened)
+      : time.formatted(.dateTime.day().month(.abbreviated))
+  }
+}
+
+private struct ReplyField: View {
+  let model: AppModel
+  let device: DeviceSnapshot
+  let notification: PhoneNotification
+  @FocusState private var isTyping: Bool
+
+  private var id: BannerID { BannerID(device: device.id, notification: notification.id) }
+
+  var body: some View {
+    let draft = model.drafts[id] ?? ""
     HStack(spacing: 6) {
-      TextField("Reply", text: Binding(get: { draft }, set: { model.drafts[id] = $0 }), axis: .vertical)
+      TextField("Reply", text: Binding(get: { draft }, set: { if model.typing.contains(id) { model.drafts[id] = $0 } }), axis: .vertical)
         .textFieldStyle(.roundedBorder).lineLimit(1...4).focused($isTyping).onSubmit(send)
         .onExitCommand { model.drafts[id] = nil }
         .accessibilityLabel("Reply to \(notification.heading)")
@@ -88,12 +96,6 @@ private struct NotificationRow: View {
   private func send() {
     guard let draft = model.drafts[id], !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     Task { await model.reply(draft, to: notification, on: device) }
-  }
-
-  private func timeText(_ time: Date) -> String {
-    Calendar.current.isDateInToday(time)
-      ? time.formatted(date: .omitted, time: .shortened)
-      : time.formatted(.dateTime.day().month(.abbreviated))
   }
 }
 

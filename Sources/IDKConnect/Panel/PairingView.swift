@@ -32,7 +32,7 @@ struct PairingView: View {
         }
       } else {
         HStack {
-          ProgressView().controlSize(.small)
+          ProgressView().controlSize(.small).accessibilityHidden(true)
           Text("Accept on your phone").fontWeight(.medium)
         }
         Button("Cancel") { model.cancelPairing(device) }.buttonStyle(PanelButtonStyle())

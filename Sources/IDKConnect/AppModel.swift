@@ -42,7 +42,14 @@ import Observation
   /// macOS has had its chance to ask, so only its settings can help.
   private(set) var hasAskedForClipboard = false
   /// Replies being typed.
-  var drafts: [BannerID: String] = [:]
+  var drafts: [BannerID: String] = [:] {
+    didSet {
+      let now = Set(drafts.keys)
+      if now != typing { typing = now }
+    }
+  }
+  /// The notifications with a draft. Unlike the drafts, this doesn't change with every letter.
+  private(set) var typing: Set<BannerID> = []
   /// Replies that didn't go out. They stay until they are sent or discarded.
   private(set) var unsentReplies: [UnsentReply] = []
   private var sending: Set<UUID> = []
@@ -74,6 +81,9 @@ import Observation
   @ObservationIgnored private let opener: any Opener
   @ObservationIgnored private let loginItem: any LoginItem
   @ObservationIgnored var openPanel: () -> Void = {}
+  @ObservationIgnored var closePanel: () -> Void = {}
+  /// Lets VoiceOver say something that changed without the user's doing.
+  @ObservationIgnored var announce: (String) -> Void = { _ in }
   @ObservationIgnored private var activity: (any NSObjectProtocol)?
   @ObservationIgnored private var lastLink: ContinuousClock.Instant?
   @ObservationIgnored var forgetNotifications: (String) async -> Void = { _ in }
@@ -257,7 +267,10 @@ import Observation
   }
 
   /// Shows what came of something for a moment.
+  private func tell(_ text: String) { if isPanelOpen { announce(text) } }
+
   private func say(_ text: String, for time: Duration = .seconds(3)) {
+    tell(text)
     result = text
     resultTimer?.cancel()
     resultTimer = Task {
@@ -301,6 +314,7 @@ import Observation
     if connected.count == 1, let device = connected.first, pairedDevices.count == 1 || device.id == selectedID {
       return await share(.files(files), to: device)
     }
+    if connected.isEmpty { tell(handoverText(Handover(files: files, state: .notSent(phone: chosen?.name)))) }
     handover.state = connected.isEmpty ? .notSent(phone: chosen?.name) : .asking
     handovers.append(handover)
     openPanel()
@@ -386,6 +400,11 @@ import Observation
   func finished(_ transfer: Transfer) async {
     let name = name(of: transfer.deviceID)
     switch transfer.state {
+    case .failed(let error): tell("\(transferTitle(transfer)). \(transferProblem(error))")
+    case .done: tell(transferTitle(transfer))
+    default: break
+    }
+    switch transfer.state {
     case .cancelled: return await transferrer.remove(transfer.id)
     case .failed(let error):
       if !isPanelOpen { await notifier.notify(title: transferTitle(transfer), body: transferProblem(error), id: LocalNotifier.transferPrefix + transfer.id.uuidString, target: .panel) }
@@ -465,6 +484,7 @@ import Observation
     var reply = reply
     reply.problem = problem
     unsentReplies.append(reply)
+    tell(unsentText(reply.title, problem))
     return false
   }
 
@@ -475,6 +495,7 @@ import Observation
     sending.remove(reply.id)
     if let problem, let index = unsentReplies.firstIndex(where: { $0.id == reply.id }) {
       unsentReplies[index].problem = problem
+      tell(unsentText(reply.title, problem))
     } else {
       discard(reply)
     }
@@ -509,6 +530,7 @@ import Observation
       return .notConfirmed
     }
     answered = reply.banner
+    tell("Reply sent")
     Task {
       try? await Task.sleep(for: .seconds(3))
       if answered == reply.banner { answered = nil }
@@ -667,6 +689,12 @@ import Observation
     self.snapshot = snapshot
     rescueDrafts(from: old)
     for device in snapshot.devices {
+      let before = old.devices.first { $0.id == device.id }
+      if device.pairing == .paired, before?.pairing == .paired {
+        if device.connection == .connected, before?.connection != .connected { tell("Connected to \(device.name)") }
+        if device.connection != .connected, before?.connection == .connected { tell("\(device.name) disconnected") }
+      }
+      if let failure = device.pairingFailure, failure != before?.pairingFailure, let text = pairingFailureText(failure) { tell(text) }
       if device.connection != .connected { connectedSince[device.id] = nil } else if connectedSince[device.id] == nil { connectedSince[device.id] = .now }
     }
     for id in paired.subtracting(pairedDevices.map(\.id)) {

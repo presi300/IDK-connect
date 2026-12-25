@@ -14,11 +14,11 @@ struct AddDeviceView: View {
         Button("Try now") { model.tryNow() }.buttonStyle(PanelButtonStyle(isMain: problem != .localNetworkDenied))
       } else if model.newDevices.isEmpty {
         HStack {
-          ProgressView().controlSize(.small)
-          Text("Looking for devices").foregroundStyle(.secondary)
+          ProgressView().controlSize(.small).accessibilityHidden(true)
+          Text("Looking for devices").foregroundStyle(Color.quiet)
         }
       }
-      ForEach(model.newDevices) { device in row(device) }
+      if !model.newDevices.isEmpty { PanelList(items: model.newDevices) { row($0) } }
       if isEnteringAddress {
         AddressField(model: model) { isEnteringAddress = false }
       } else {
@@ -39,7 +39,7 @@ struct AddDeviceView: View {
           .accessibilityLabel("Pair with \(device.name)")
       }
       if device.likelyReinstallOf != nil {
-        Text("Did you reinstall KDE Connect on this phone? Pair it again.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text("Did you reinstall KDE Connect on this phone? Pair it again.").foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
       }
       if let failure = device.pairingFailure.flatMap(pairingFailureText) { WarningText(text: failure) }
     }

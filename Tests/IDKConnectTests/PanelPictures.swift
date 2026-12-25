@@ -68,9 +68,8 @@ struct PanelPictures {
     return model
   }
 
-  @Test func draw() async throws {
-    let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  /// Everything the panel can show.
+  func states() async throws -> [(String, AppModel)] {
     let adding = try model([phone(), phone(.connected, .unpaired, id: "b", name: "Pixel 9", failure: .clocksDiffer), phone(.connected, .unpaired, id: "c", name: "Kitchen tablet")])
     adding.isAddingDevice = true
     let replacing = try model([phone(.disconnected(.notAnswering)), phone(.connected, .requested(code: "1"), id: "b", reinstallOf: "a")])
@@ -97,7 +96,7 @@ struct PanelPictures {
     dropping.isDraggingOver = true
     let handed = try model([phone(battery: 82), phone(id: "b", name: "Work phone")])
     await handed.handOver([URL(filePath: "/tmp/holiday.jpg")])
-    let states: [(String, AppModel)] = [
+    return [
       ("sending", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday at the sea 2026.mov", total: 120_000_000, state: .running, finished: 1, bytes: 34_000_000),
                                     .sample(deviceID: "a", direction: .toDevice, name: "notes.pdf", total: 9, state: .waiting)])),
       ("receiving", try transferring([.sample(deviceID: "a", direction: .fromDevice, name: "IMG_2041.jpg", total: nil, state: .running, bytes: 3_400_000),
@@ -137,8 +136,20 @@ struct PanelPictures {
       ("long-title", try model([playing { $0.title = long + long; $0.artist = long; $0.length = .seconds(7300); $0.position = .seconds(3725) }])),
       ("welcome", try model([], welcomed: false)),
     ]
-    let controlled = try model([phone { $0.remoteInput = true }])
-    controlled.notificationsAllowed = false
+  }
+
+  /// With everything that can go wrong in the settings.
+  func troubled() throws -> AppModel {
+    let model = try model([phone { $0.remoteInput = true }])
+    model.notificationsAllowed = false
+    return model
+  }
+
+  @Test func draw() async throws {
+    let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let states = try await states()
+    let controlled = try troubled()
     let connected = try #require(states.first { $0.0 == "connected" }?.1)
     connected.notificationsAllowed = false
     for (name, dark) in [("light", false), ("dark", true)] {

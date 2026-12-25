@@ -27,6 +27,10 @@ enum IDKConnectApp {
   /// A banner was clicked before there was a panel.
   private var wantsPanel = false
   private var checkPermissions: () async -> Void = {}
+  private var showSettingsWindow: () -> Void = {}
+
+  /// From the menu, which is only there for its shortcuts.
+  @objc func showSettings() { showSettingsWindow() }
 
   /// The user may be coming back from System Settings.
   func applicationDidBecomeActive(_ notification: Notification) { Task { await checkPermissions() } }
@@ -98,6 +102,11 @@ enum IDKConnectApp {
       Task { model.notificationsAllowed = await notifier.isAllowed() }
     }
     if wantsPanel { statusItem?.open() }
+    model.closePanel = { [weak self] in self?.statusItem?.close() }
+    model.announce = { text in
+      NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+    showSettingsWindow = { model.openSettings() }
     model.openPanel = { [weak self] in self?.openPanel() }
     finderService.deliver = { files in Task { await model.handOver(files) } }
     Task { await model.follow() }
@@ -200,7 +209,7 @@ private func hasBattery() -> Bool {
 }
 
 /// Never visible in a menu bar app, but without it shortcuts such as Paste and Close don't work.
-@MainActor private func mainMenu() -> NSMenu {
+@MainActor func mainMenu() -> NSMenu {
   func submenu(_ title: String, _ items: [(String, Selector, String)]) -> NSMenuItem {
     let menu = NSMenu(title: title)
     for (title, action, key) in items { menu.addItem(withTitle: title, action: action, keyEquivalent: key) }
@@ -209,7 +218,7 @@ private func hasBattery() -> Bool {
     return item
   }
   let menu = NSMenu()
-  menu.addItem(submenu("IDK Connect", [("Quit IDK Connect", #selector(NSApplication.terminate), "q")]))
+  menu.addItem(submenu("IDK Connect", [("Settings…", #selector(AppDelegate.showSettings), ","), ("Quit IDK Connect", #selector(NSApplication.terminate), "q")]))
   menu.addItem(submenu("Edit", [
     ("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut), "x"),
     ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste), "v"), ("Select All", #selector(NSText.selectAll), "a"),

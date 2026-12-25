@@ -10,7 +10,7 @@ struct OfferView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Use this phone as a trackpad and keyboard?").fontWeight(.semibold)
-      Text("It can then control this Mac completely. You can change this in Settings.").foregroundStyle(.secondary)
+      Text("It can then control this Mac completely. You can change this in Settings.").foregroundStyle(Color.quiet)
       HStack(spacing: 8) {
         Button("Not now") { model.answerOffer(accepts: false, for: device) }.buttonStyle(PanelButtonStyle())
         Button("Turn on") { model.answerOffer(accepts: true, for: device) }.buttonStyle(PanelButtonStyle())

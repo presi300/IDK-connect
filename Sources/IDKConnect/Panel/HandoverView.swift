@@ -14,7 +14,7 @@ struct HandoverView: View {
         Button("Cancel") { model.discard(handover) }
       case .asking:
         text
-        if model.connectedDevices.isEmpty { Text("No phone is connected right now.").foregroundStyle(.secondary) }
+        if model.connectedDevices.isEmpty { Text("No phone is connected right now.").foregroundStyle(Color.quiet) }
         ForEach(model.connectedDevices) { device in
           Button { Task { await model.send(handover, to: device) } } label: { Text(device.name).lineLimit(1) }
         }

@@ -60,6 +60,7 @@ import SwiftUI
     onOpen()
     // Without this, a menu bar app's panel gets no keyboard input.
     NSApp.activate()
+    popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     popover.contentViewController?.view.window?.makeKey()
   }

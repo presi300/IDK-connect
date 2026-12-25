@@ -11,7 +11,7 @@ struct NowPlayingView: View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 2) {
           Text(player.title).fontWeight(.semibold)
-          Text(nowPlayingSubtitle(player)).foregroundStyle(.secondary)
+          Text(nowPlayingSubtitle(player)).foregroundStyle(Color.quiet)
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)
@@ -65,7 +65,7 @@ private struct PositionSlider: View {
           .accessibilityValue("\(timeText(.seconds(position))) of \(timeText(length))")
         Text(timeText(length))
       }
-      .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+      .font(.system(size: 11)).monospacedDigit().foregroundStyle(Color.quiet)
     }
     .controlSize(.small)
     .onChange(of: player.positionDate) { held.reported() }
@@ -94,7 +94,7 @@ private struct VolumeSlider: View {
           .accessibilityValue("\(Int(value.rounded()))%")
         Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
       }
-      .font(.system(size: 11)).foregroundStyle(.secondary)
+      .font(.system(size: 11)).foregroundStyle(Color.quiet)
     }
     .controlSize(.small)
     .onChange(of: volume) { held.reported() }

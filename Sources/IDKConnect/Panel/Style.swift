@@ -5,6 +5,8 @@ extension Color {
   /// The link, and anything that is going well.
   static let link = Color(light: 0x0A7562, dark: 0x5FD0B5)
   static let onLink = Color(light: 0xFFFFFF, dark: 0x0C2B24)
+  /// Text that matters less. The system's own gray is too faint on white (4.0 to 1).
+  static let quiet = Color(light: 0x5F5F5F, dark: 0xB0B0B0)
   /// What needs attention.
   static let warning = Color(light: 0xB35300, dark: 0xFFB357)
 
@@ -29,7 +31,27 @@ struct PanelButtonStyle: ButtonStyle {
       .foregroundStyle(isMain ? AnyShapeStyle(Color.onLink) : AnyShapeStyle(.primary))
       .background(isMain ? AnyShapeStyle(Color.link) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 8))
       .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
-      .contentShape(.rect(cornerRadius: 8))
+      .contentShape([.interaction, .focusEffect], .rect(cornerRadius: 8))
+  }
+}
+
+/// A list that scrolls once it has more than a few rows. Then only the visible ones are drawn.
+struct PanelList<Item: Identifiable, Row: View>: View {
+  let items: [Item]
+  var spacing: CGFloat = 14
+  @ViewBuilder let row: (Item) -> Row
+  private static var height: CGFloat { 280 }
+
+  var body: some View {
+    // Finding out how tall a list is means drawing all of it, so a long one gets the full height without asking.
+    if items.count > 8 {
+      ScrollView { LazyVStack(alignment: .leading, spacing: spacing) { ForEach(items, content: row) } }.frame(height: Self.height)
+    } else {
+      ScrollView { VStack(alignment: .leading, spacing: spacing) { ForEach(items, content: row) }.frame(maxWidth: .infinity, alignment: .leading) }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: Self.height)
+        .fixedSize(horizontal: false, vertical: true)
+    }
   }
 }
 
@@ -37,7 +59,7 @@ struct PanelButtonStyle: ButtonStyle {
 struct PanelTitle: View {
   let title: String
   let subtitle: String
-  var subtitleStyle = AnyShapeStyle(.secondary)
+  var subtitleStyle = AnyShapeStyle(Color.quiet)
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {

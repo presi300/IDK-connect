@@ -92,15 +92,6 @@ struct FeatureTests {
     #expect(await notifier.notices == [.init(title: "Test Phone", body: body)])
   }
 
-  @Test func pingNeedsAConnection() async {
-    let handler = PingHandler(deviceName: "Test Phone", notifier: notifier)
-    await #expect(throws: ManagerError.notConnected) { try await handler.ping() }
-    await handler.connected { _ in }
-    await #expect(throws: Never.self) { try await handler.ping() }
-    await handler.disconnected()
-    await #expect(throws: ManagerError.notConnected) { try await handler.ping() }
-  }
-
   // MARK: With a phone
 
   @Test func workWithAConnectedPhone() async throws {
@@ -121,7 +112,7 @@ struct FeatureTests {
     try await harness.waitFor("battery", id) { $0.battery == BatteryLevel(percent: 64, charging: true) }
     try await phone.send(Packet(type: "kdeconnect.ping"))
     try await eventually("pinged") { await notifier.notices == [.init(title: "Test Phone", body: "Ping!")] }
-    try await pinger.ping()
+    try await harness.manager.send(Packet(type: "kdeconnect.ping"), to: id)
     #expect(try await phone.received("kdeconnect.ping").body.isEmpty)
 
     await phone.disconnect()

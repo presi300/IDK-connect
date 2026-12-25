@@ -19,7 +19,7 @@ struct WelcomeView: View {
       Image(systemName: symbol).foregroundStyle(Color.link).frame(width: 20).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(title).fontWeight(.semibold)
-        Text(text).foregroundStyle(.secondary)
+        Text(text).foregroundStyle(Color.quiet)
       }
       .fixedSize(horizontal: false, vertical: true)
     }

@@ -33,7 +33,7 @@ struct TransferView: View {
             if let fraction = transfer.fraction { ProgressView(value: fraction) } else { ProgressView().progressViewStyle(.linear) }
           }
           .tint(Color.link).labelsHidden().accessibilityLabel(transferTitle(transfer)).accessibilityValue(transferAmount(transfer))
-          Text(transferAmount(transfer)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).accessibilityHidden(true)
+          Text(transferAmount(transfer)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.quiet).accessibilityHidden(true)
         }
         if transfer.state == .done, !transfer.saved.isEmpty { showInFinder.buttonStyle(PanelButtonStyle()) }
       }

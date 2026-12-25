@@ -50,7 +50,7 @@ struct DeviceView: View {
       } label: {
         HStack(spacing: 6) {
           Text(device.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-          Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+          Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.quiet)
         }
       }
       .menuStyle(.button).buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
@@ -63,8 +63,8 @@ struct DeviceView: View {
   @ViewBuilder private var status: some View {
     switch device.connection {
     case .connected: Text(model.isDraggingOver ? "Drop to send" : "Connected").foregroundStyle(Color.link)
-    case .connecting: Text("Connecting…").foregroundStyle(.secondary)
-    case .disconnected: Text(lastSeenText).foregroundStyle(.secondary)
+    case .connecting: Text("Connecting…").foregroundStyle(Color.quiet)
+    case .disconnected: Text(lastSeenText).foregroundStyle(Color.quiet)
     }
   }
 
@@ -80,7 +80,7 @@ struct DeviceView: View {
   private func batteryText(_ battery: BatteryLevel) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 4) {
       Text("\(battery.percent)%").font(.system(size: 17)).monospacedDigit()
-      if battery.charging { Text("charging").font(.system(size: 12)).foregroundStyle(.secondary) }
+      if battery.charging { Text("charging").font(.system(size: 12)).foregroundStyle(Color.quiet) }
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Battery \(battery.percent)%\(battery.charging ? ", charging" : "")")
@@ -95,7 +95,7 @@ struct DeviceView: View {
         Button { model.ping(device) } label: { Label("Ping", systemImage: "bell") }
       }
       .buttonStyle(PanelButtonStyle())
-      if let result = model.result { Text(result).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+      if let result = model.result { Text(result).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true) }
       if model.privateQuestion?.deviceID == device.id { PrivateTextView(model: model) }
       if model.clipboardAccess == .denied || (device.settings.clipboard && model.clipboardAccess == .mustAsk) { ClipboardPausedView(model: model).buttonStyle(PanelButtonStyle()).padding(.top, 8) }
     }
@@ -110,7 +110,7 @@ struct DeviceView: View {
       if isEnteringAddress { AddressField(model: model) { isEnteringAddress = false } }
       TimelineView(.periodic(from: .now, by: 1)) { context in
         Text(nextAttemptText(secondsLeft: model.snapshot.nextAttempt?.timeIntervalSince(context.date)))
-          .monospacedDigit().foregroundStyle(.secondary)
+          .monospacedDigit().foregroundStyle(Color.quiet)
       }
     }
   }
@@ -138,7 +138,7 @@ struct ReplaceView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("You already had a phone called \(old.name)").fontWeight(.semibold)
-      Text("If this is the same phone with KDE Connect reinstalled, the old entry can be removed. Its settings are kept.").foregroundStyle(.secondary)
+      Text("If this is the same phone with KDE Connect reinstalled, the old entry can be removed. Its settings are kept.").foregroundStyle(Color.quiet)
       HStack(spacing: 8) {
         Button("Different phone") { model.answerReplacement(isSame: false) }.buttonStyle(PanelButtonStyle())
         Button("Same phone") { model.answerReplacement(isSame: true) }.buttonStyle(PanelButtonStyle())
