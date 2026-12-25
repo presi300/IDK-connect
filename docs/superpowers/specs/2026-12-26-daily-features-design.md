@@ -1,6 +1,6 @@
 # Calls, find my phone, notification buttons and Mac battery
 
-Date: 2026-12-26. Status: waiting for the owner's approval. Adds to the [version 1 design](2026-12-24-idk-connect-mac-design.md), whose priorities and rules still apply. How the phone behaves is in [protocol.md](../../protocol.md).
+Date: 2026-12-26. Status: approved by the owner on 2026-12-26. Adds to the [version 1 design](2026-12-24-idk-connect-mac-design.md), whose priorities and rules still apply. How the phone behaves is in [protocol.md](../../protocol.md).
 
 Lines marked **[call]** are the builder's choice.
 
