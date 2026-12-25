@@ -14,6 +14,7 @@ import Observation
         isAddingDevice = false
         result = nil
         privateQuestion = nil
+        ringQuestion = nil
       }
       updateSearch()
     }
@@ -637,6 +638,31 @@ import Observation
       await lastCommand?.value
       try? await manager.send(command.packet(for: player), to: device.id)
     }
+  }
+
+  // MARK: Ringing
+
+  /// The device that the panel asks about before it rings.
+  private(set) var ringQuestion: String?
+  func askToRing(_ device: DeviceSnapshot) {
+    result = nil
+    ringQuestion = device.id
+  }
+  func cancelRinging() { ringQuestion = nil }
+
+  func ring(_ device: DeviceSnapshot) async {
+    ringQuestion = nil
+    do {
+      try await manager.ring(device.id)
+      say("Asked \(device.name) to ring. Stop it on the phone.", for: .seconds(6))
+    } catch {
+      say("\(device.name) couldn't be asked to ring.", for: .seconds(6))
+    }
+  }
+
+  var macHasBattery = false
+  func setShowsMacBattery(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task { await manager.changeSettings(for: device.id) { $0.showsMacBattery = isOn } }
   }
 
   func ping(_ device: DeviceSnapshot) {

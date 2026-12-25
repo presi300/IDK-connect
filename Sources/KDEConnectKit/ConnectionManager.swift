@@ -34,11 +34,13 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
   public var media: PhonePlayer?
   /// Newest first.
   public var notifications: [PhoneNotification]
+  /// What it can be asked to do now.
+  public var abilities: Set<PhoneAbility>
 
   public init(id: String, name: String, type: DeviceType, connection: ConnectionState, pairing: PairingState,
               pairingFailure: PairingFailure? = nil, battery: BatteryLevel? = nil, lastSeen: Date? = nil, likelyReinstallOf: String? = nil,
               settings: DeviceSettings = .init(), media: PhonePlayer? = nil,
-              notifications: [PhoneNotification] = []) {
+              notifications: [PhoneNotification] = [], abilities: Set<PhoneAbility> = []) {
     self.id = id
     self.name = name
     self.type = type
@@ -51,6 +53,7 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
     self.settings = settings
     self.media = media
     self.notifications = notifications
+    self.abilities = abilities
   }
 }
 
@@ -221,7 +224,8 @@ public actor ConnectionManager {
     DeviceSnapshot(
       id: device.id, name: device.name, type: device.type, connection: connectionState(device), pairing: device.pairing.state,
       pairingFailure: device.pairingFailure, battery: device.battery, lastSeen: trusted[device.id]?.lastSeen,
-      likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init(), media: device.media, notifications: device.notifications)
+      likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init(), media: device.media, notifications: device.notifications,
+      abilities: Set(PhoneAbility.allCases.filter { device.link?.peer.capabilities.incoming.contains($0.rawValue) == true }))
   }
 
   private func connectionState(_ device: Device) -> ConnectionState {
@@ -811,9 +815,17 @@ public actor ConnectionManager {
   /// Puts `text` on the device's clipboard.
   public func sendText(_ text: String, to id: String) async throws { try await share(["text": .string(text)], with: id) }
 
+  /// Asks the device to ring. It says nothing back, and can't be stopped from here.
+  public func ring(_ id: String) async throws { try await sendConfirmed(Packet(type: PhoneAbility.ring.rawValue), to: id) }
+
   private func share(_ body: [String: JSONValue], with id: String) async throws {
+    try await sendConfirmed(Packet(type: "kdeconnect.share.request", body: body), to: id)
+  }
+
+  /// Returns once the device's system has it. That doesn't mean that its app has done anything.
+  private func sendConfirmed(_ packet: Packet, to id: String) async throws {
     guard trusted[id] != nil, let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
-    try await link.sendConfirmed(Packet(type: "kdeconnect.share.request", body: body), within: .seconds(5))
+    try await link.sendConfirmed(packet, within: .seconds(5))
   }
 
   // MARK: Pairing

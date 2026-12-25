@@ -16,11 +16,14 @@ final class Features: Sendable {
   private let input: any InputSink
   private let volume: any VolumeControl
   private let keys: any MediaKeys
+  private let power: any PowerSource
+  private let lowMacBatteries = Mutex<[String: LowMacBattery]>([:])
   private let log: ConnectionLog?
   private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
 
   init(trust: any TrustStore, notifier: any UserNotifier, presenter: any NotificationPresenter, icons: IconStore, clipboard: ClipboardMonitor, permission: any InputPermission,
-       input: any InputSink, volume: any VolumeControl, keys: any MediaKeys, log: ConnectionLog? = nil) {
+       input: any InputSink, volume: any VolumeControl, keys: any MediaKeys, power: any PowerSource, log: ConnectionLog? = nil) {
+    self.power = power
     self.log = log
     self.trust = trust
     self.notifier = notifier
@@ -39,6 +42,14 @@ final class Features: Sendable {
       let alert = alerts[id] ?? LowBatteryAlert()
       alerts[id] = alert
       return alert
+    }
+  }
+
+  private func lowMacBattery(for id: String) -> LowMacBattery {
+    lowMacBatteries.withLock { memories in
+      let memory = memories[id] ?? LowMacBattery()
+      memories[id] = memory
+      return memory
     }
   }
 
@@ -61,7 +72,11 @@ final class Features: Sendable {
         notifier: notifier, onChange: { [weak self] level in await self?.manager.withLock { $0 }?.updateBattery(level, for: id) }),
       PingHandler(deviceName: name, notifier: notifier),
       PhoneMediaHandler(now: { Date() }, onChange: { [weak self] player in await self?.manager.withLock { $0 }?.updateMedia(player, for: id) }),
+      FindPhoneHandler(),
     ]
+    if context.settings.showsMacBattery, power.battery() != nil {
+      features.append(MacBatteryHandler(power: power, memory: { [weak self] in self?.lowMacBattery(for: id) ?? .init() }))
+    }
     // Both say that text may come from this Mac, because the button works either way.
     features.append(context.settings.clipboard ? ClipboardHandler(monitor: clipboard) : ClipboardButtonHandler())
     if let (transfers, receiver) = sharing.withLock({ $0 }) {

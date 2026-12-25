@@ -52,6 +52,14 @@ if CommandLine.arguments.contains("--pair") {
   try await request.value
   print("paired")
 }
+if CommandLine.arguments.contains("--show-battery") {
+  Task {
+    while true {
+      let packet = try await phone.received("kdeconnect.battery", within: .seconds(86_400))
+      print("the Mac's battery: \(packet.int("currentCharge") ?? -1)%, \(packet.bool("isCharging") == true ? "charging" : "not charging")")
+    }
+  }
+}
 if let percent = option("--battery").flatMap(Int64.init) {
   try await phone.send(Packet(type: "kdeconnect.battery", body: [
     "currentCharge": .int(percent), "isCharging": .bool(false), "thresholdEvent": .int(0)]))

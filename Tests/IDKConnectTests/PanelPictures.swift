@@ -16,7 +16,8 @@ struct PanelPictures {
     var settings = DeviceSettings()
     change(&settings)
     return DeviceSnapshot(id: id, name: name, type: .phone, connection: connection, pairing: pairing, pairingFailure: failure,
-                   battery: battery.map { BatteryLevel(percent: $0, charging: $0 > 50) }, lastSeen: .now.addingTimeInterval(-240), likelyReinstallOf: reinstallOf, settings: settings)
+                   battery: battery.map { BatteryLevel(percent: $0, charging: $0 > 50) }, lastSeen: .now.addingTimeInterval(-240), likelyReinstallOf: reinstallOf, settings: settings,
+                   abilities: connection == .connected ? Set(PhoneAbility.allCases) : [])
   }
 
   private func model(_ devices: [DeviceSnapshot], welcomed: Bool = true, damaged: Bool = false, pasteboard: TestPasteboard = .init()) throws -> AppModel {
@@ -92,6 +93,8 @@ struct PanelPictures {
     await asking.sendClipboard(to: asking.selected!)
     let refused = try model([phone(battery: 82)], pasteboard: blocked)
     await refused.sendClipboard(to: refused.selected!)
+    let ringing = try model([phone(battery: 82)])
+    ringing.askToRing(ringing.selected!)
     let dropping = try model([phone(battery: 82)])
     dropping.isDraggingOver = true
     let handed = try model([phone(battery: 82), phone(id: "b", name: "Work phone")])
@@ -104,6 +107,7 @@ struct PanelPictures {
       ("transfer-failed", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday.mov", total: 9, state: .failed(.connectionLost), finished: 2),
                                             .sample(deviceID: "a", direction: .fromDevice, name: "a.jpg", total: 9, state: .failed(.noAccessToDownloads))])),
       ("dropping", dropping),
+      ("ring", ringing),
       ("handed-over", handed),
       ("private", asking),
       ("clipboard-paused", try model([phone(battery: 82)], pasteboard: paused)),
@@ -142,6 +146,7 @@ struct PanelPictures {
   func troubled() throws -> AppModel {
     let model = try model([phone { $0.remoteInput = true }])
     model.notificationsAllowed = false
+    model.macHasBattery = true
     return model
   }
 

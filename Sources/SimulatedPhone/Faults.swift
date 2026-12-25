@@ -21,6 +21,8 @@ public struct Faults: Sendable {
   public var secureIdentityVersion: Int?
   /// The version claimed throughout.
   public var protocolVersion: Int?
+  /// The packet types it says it accepts, if not the usual ones.
+  public var incoming: Set<String>?
 
   public init() {}
 }

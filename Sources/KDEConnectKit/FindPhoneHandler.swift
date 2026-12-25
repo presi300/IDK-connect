@@ -1,0 +1,15 @@
+/// Only lets the device know that we may ask it to ring.
+public actor FindPhoneHandler: FeatureHandler {
+  public static let receives: Set<String> = []
+  public static let sends: Set<String> = [PhoneAbility.ring.rawValue]
+
+  public init() {}
+  public func connected(send: @escaping @Sendable (Packet) async throws -> Void) {}
+  public func receive(_ packet: Packet) {}
+  public func disconnected() {}
+}
+
+/// Something the device can be asked to do, if it says so.
+public enum PhoneAbility: String, Sendable, CaseIterable {
+  case ring = "kdeconnect.findmyphone.request"
+}

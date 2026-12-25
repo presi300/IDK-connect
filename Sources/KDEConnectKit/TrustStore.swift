@@ -13,6 +13,11 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
   public var clipboard = true
   /// Takes files, links and text that the device shares.
   public var files = true
+  /// Tells the device about this Mac's battery.
+  public var showsMacBattery = true
+  public var callAlerts = true
+  /// Mutes this Mac while the device is on a call. Off until the user turns it on.
+  public var muteDuringCalls = false
 
   public init() {}
 
@@ -26,6 +31,9 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
     notifications = try container.decodeIfPresent(Bool.self, forKey: .notifications) ?? notifications
     clipboard = try container.decodeIfPresent(Bool.self, forKey: .clipboard) ?? clipboard
     files = try container.decodeIfPresent(Bool.self, forKey: .files) ?? files
+    showsMacBattery = try container.decodeIfPresent(Bool.self, forKey: .showsMacBattery) ?? showsMacBattery
+    callAlerts = try container.decodeIfPresent(Bool.self, forKey: .callAlerts) ?? callAlerts
+    muteDuringCalls = try container.decodeIfPresent(Bool.self, forKey: .muteDuringCalls) ?? muteDuringCalls
   }
 }
 

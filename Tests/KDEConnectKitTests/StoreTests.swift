@@ -108,6 +108,7 @@ struct StoreTests {
     try JSONSerialization.data(withJSONObject: json).write(to: file)
     let loaded = try #require(await FileTrustStore(directory: directory).all().first)
     #expect(!loaded.settings.remoteInput && !loaded.settings.macMedia)
+    #expect(loaded.settings.showsMacBattery && loaded.settings.callAlerts && !loaded.settings.muteDuringCalls)
     #expect(loaded.settings == DeviceSettings() && loaded.lastPort == nil && loaded.name == "Phone a")
 
     json[0]["settings"] = nil

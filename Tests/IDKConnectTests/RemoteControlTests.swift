@@ -111,7 +111,7 @@ struct RemoteControlTests {
 
   /// The manager asks about every device that tries to connect, also unpaired ones.
   @Test func askingLeavesNothingBehind() {
-    let features = Features(trust: trust, notifier: app.banners, presenter: app.banners, icons: app.icons, clipboard: ClipboardMonitor(pasteboard: app.pasteboard, clock: ContinuousClock(), now: { Date() }), permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
+    let features = Features(trust: trust, notifier: app.banners, presenter: app.banners, icons: app.icons, clipboard: ClipboardMonitor(pasteboard: app.pasteboard, clock: ContinuousClock(), now: { Date() }), permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia(), power: FakeMacPower())
     for number in 0..<50 { _ = features.make(FeatureContext(id: "\(number)", name: "Stranger", settings: .init())) }
     #expect(features.alertCount == 0)
   }

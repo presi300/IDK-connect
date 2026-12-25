@@ -156,10 +156,10 @@ actor NoDiscovery: Discovery {
   let manager: ConnectionManager
   let model: AppModel
 
-  init() throws {
+  init(power: any PowerSource = FakeMacPower()) throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
     let monitor = ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() })
-    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
+    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia(), power: power)
     let manager = ConnectionManager(
       identity: mac, trust: trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"), clock: ContinuousClock(),
       now: { Date() }, log: ConnectionLog(), handlers: features.make, usualPhonePort: 1)

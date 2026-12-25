@@ -98,12 +98,17 @@ struct DeviceView: View {
     VStack(alignment: .leading, spacing: 8) {
       Button { model.chooseFiles(device) } label: { Label("Send files…", systemImage: "doc") }.buttonStyle(PanelButtonStyle(isMain: true))
       HStack(spacing: 8) {
-        Button { Task { await model.sendClipboard(to: device) } } label: { Label("Clipboard", systemImage: "doc.on.clipboard") }
+        Button { Task { await model.sendClipboard(to: device) } } label: { Label("Clipboard", systemImage: "doc.on.clipboard").fixedSize() }
           .help("Send copied text to the phone").accessibilityLabel("Send clipboard")
         Button { model.ping(device) } label: { Label("Ping", systemImage: "bell") }
+        if device.abilities.contains(.ring) {
+          Button { model.askToRing(device) } label: { Label("Ring", systemImage: "speaker.wave.3") }
+            .help("Make the phone ring to find it").accessibilityLabel("Ring phone")
+        }
       }
       .buttonStyle(PanelButtonStyle())
       result
+      if model.ringQuestion == device.id { RingView(model: model, device: device) }
       if model.privateQuestion?.deviceID == device.id { PrivateTextView(model: model) }
       if model.clipboardAccess == .denied || (device.settings.clipboard && model.clipboardAccess == .mustAsk) { ClipboardPausedView(model: model).buttonStyle(PanelButtonStyle()).padding(.top, 8) }
     }

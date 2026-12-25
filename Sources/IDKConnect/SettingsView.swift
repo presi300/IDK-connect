@@ -143,6 +143,11 @@ struct DeviceSettingsView: View {
           Text("Low battery alert")
           Text("When the phone drops below 20%")
         }
+        if model.macHasBattery {
+          Toggle(isOn: Binding(get: { device.settings.showsMacBattery }, set: { model.setShowsMacBattery($0, for: device) })) {
+            Text("Show this Mac's battery on the phone")
+          }
+        }
       }
       Section {
         Toggle(isOn: Binding(get: { device.settings.remoteInput }, set: { model.setRemoteInput($0, for: device) })) {

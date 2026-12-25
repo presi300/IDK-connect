@@ -31,7 +31,7 @@ struct PhoneSession: Sendable {
   }
 
   func secureIdentity() -> Packet {
-    var packet = identity.identityPacket(capabilities: SimulatedPhone.capabilities)
+    var packet = identity.identityPacket(capabilities: Capabilities(incoming: faults.incoming ?? SimulatedPhone.capabilities.incoming, outgoing: SimulatedPhone.capabilities.outgoing))
     packet.body["protocolVersion"] = .int(Int64(faults.secureIdentityVersion ?? version))
     if let id = faults.secureIdentityID { packet.body["deviceId"] = .string(id) }
     return packet

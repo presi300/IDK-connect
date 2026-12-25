@@ -1,5 +1,4 @@
 import AppKit
-import IOKit.ps
 import KDEConnectKit
 import SwiftUI
 
@@ -51,8 +50,9 @@ enum IDKConnectApp {
     let identityStore = IdentityStore(directory: directory)
     let identity: DeviceIdentity
     do {
+      // Phones show a laptop or a desktop computer. Only one of them has a battery.
       let name = Host.current().localizedName ?? "Mac"
-      identity = try identityStore.loadOrCreate(name: name, type: hasBattery() ? .laptop : .desktop, now: .now)
+      identity = try identityStore.loadOrCreate(name: name, type: MacPower.read() != nil ? .laptop : .desktop, now: .now)
     } catch {
       return reportUnreadableIdentity(directory)
     }
@@ -65,8 +65,9 @@ enum IDKConnectApp {
     let shares = ModelShares()
     let inbox = FileInbox(incoming: directory.appending(path: "Incoming"), downloads: .downloadsDirectory)
     await inbox.removeLeftovers()
+    let power = MacPower()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
-                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), log: log)
+                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), power: power, log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
@@ -79,6 +80,7 @@ enum IDKConnectApp {
     let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom,
                          macName: identity.name, identityStore: identityStore, log: log, permission: permission, pasteboard: pasteboard, clipboard: clipboard, transfers: transfers)
     shares.model = model
+    model.macHasBattery = power.battery() != nil
     checkPermissions = {
       model.checkLoginItem()
       model.notificationsAllowed = await notifier.isAllowed()
@@ -195,16 +197,6 @@ enum IDKConnectApp {
       }
     }
     return .terminateLater
-  }
-}
-
-/// Phones show a laptop or a desktop computer. Only one of them has a battery.
-private func hasBattery() -> Bool {
-  guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-        let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return false }
-  return sources.contains { source in
-    let details = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any]
-    return details?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
   }
 }
 

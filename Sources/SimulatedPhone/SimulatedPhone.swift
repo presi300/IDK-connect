@@ -9,8 +9,9 @@ public enum PhoneError: Error, Equatable { case timedOut, notConnected, badIdent
 /// A stand-in for the KDE Connect phone app, on 127.0.0.1.
 public actor SimulatedPhone {
   public static let capabilities = Capabilities(
-    incoming: ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.mpris", "kdeconnect.mpris.request"],
-    outgoing: ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.mpris", "kdeconnect.mpris.request"])
+    incoming: ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.mpris", "kdeconnect.mpris.request", "kdeconnect.findmyphone.request",
+               "kdeconnect.telephony.request_mute", "kdeconnect.notification.action"],
+    outgoing: ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.mpris", "kdeconnect.mpris.request", "kdeconnect.telephony"])
 
   public private(set) var identity: DeviceIdentity
   public private(set) var isPaired = false
