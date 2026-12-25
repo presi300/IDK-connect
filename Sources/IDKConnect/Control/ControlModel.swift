@@ -5,7 +5,7 @@ import KDEConnectKit
 @MainActor @Observable final class ControlModel {
   private enum Press {
     /// Ordinarily, dragging moves the phone's pointer.
-    case moving
+    case moving(distance: Double)
     /// A tap, unless it moves or lasts.
     case undecided(distance: Double)
     case holding
@@ -27,6 +27,9 @@ import KDEConnectKit
   var showsSteps: Bool { didSet { if !showsSteps { defaults.set(true, forKey: Self.stepsKey) } } }
 
   @ObservationIgnored var holdTime: Duration = .milliseconds(500)
+  /// Lets the trackpad area have the keyboard. false if it can't.
+  @ObservationIgnored var focusArea: () -> Bool = { true }
+  @ObservationIgnored var forgetUnfinished: () -> Void = {}
   /// Where the trackpad area is on the screen.
   @ObservationIgnored var findArea: () -> CGRect? = { nil }
   @ObservationIgnored private let capture: PointerCapture
@@ -69,7 +72,8 @@ import KDEConnectKit
   // MARK: Locking
 
   func lock() {
-    guard isConnected, !isLocked else { return }
+    // Without the keyboard, Option-Esc wouldn't work.
+    guard isConnected, !isLocked, focusArea() else { return }
     endPress()
     notice = nil
     (isLocked, hasKeys) = (true, true)
@@ -86,6 +90,7 @@ import KDEConnectKit
   /// Gives back the keyboard as well.
   func stop() {
     unlock()
+    forgetUnfinished()
     if hasKeys { hasKeys = false }
   }
 
@@ -102,9 +107,10 @@ import KDEConnectKit
   func press(clicks: Int) {
     guard isConnected else { return }
     endPress()
+    if notice != nil { notice = nil }
     if !hasKeys { hasKeys = true }
     run = clicks <= 1 ? 1 : run + 1
-    guard isLocked || run.isMultiple(of: 2) else { return press = .moving }
+    guard isLocked || run.isMultiple(of: 2) else { return press = .moving(distance: 0) }
     press = .undecided(distance: 0)
     holdTimer = Task { [weak self, holdTime] in
       do { try await Task.sleep(for: holdTime) } catch { return }
@@ -120,10 +126,13 @@ import KDEConnectKit
       press = .undecided(distance: distance)
       guard distance > Self.slightly else { return }
       hold()
-    case .moving, .holding: break
+    case .moving(let old):
+      let distance = old + hypot(x, y)
+      press = .moving(distance: distance)
+      // The next press begins anew, however soon it comes. But a click may move a little.
+      if distance > Self.slightly { run = 0 }
+    case .holding: run = 0
     }
-    // The next press begins anew, however soon it comes.
-    if x != 0 || y != 0 { run = 0 }
     send { $0.move(x: x, y: y) }
   }
 

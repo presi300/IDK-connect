@@ -13,4 +13,7 @@ With the owner's phone. The first trial (2026-12-25) was done with a test window
 | Type in another app afterwards | nothing reaches the phone | not run |
 | Mouse receiver switched off on the phone, then "Not working?" | the steps lead to it, with the right names | not run |
 | With the phone locked | find out | not run |
+| Hold a letter and choose an accent | the accented letter replaces it, or nothing is offered | not run |
+| While locked: Spotlight, Mission Control | the pointer is back, or Option-Esc still works | not run |
+| Quit the app during a drag | the pointer is back, and the phone lets go | not run |
 | 5 minutes of use | no lag that builds up | not run |

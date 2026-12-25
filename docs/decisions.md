@@ -112,6 +112,20 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - quitting waits at most 2 s for unmuting, which comes first — a stuck sound system must not block quitting; the note finishes it at the next launch.
 - A connection that replaces another one during a call counts as losing the phone: the row goes and the 60 seconds start - the plan kept the call, and the Mac could stay muted - cost: after a short drop the row is gone although the call goes on.
 
+## Controlling the phone (2026-12)
+
+- (replaces the earlier one) ordinarily drag moves and double-click taps, one click only focuses; locking is a button - the owner's words - cost: small changes in Control/
+- speed 1.5, scroll 5, names of the switches from the phone app's texts, locked phone unknown - the owner didn't say when asked twice - cost: numbers or words to change
+- PhoneInputSender is a locked class with synchronous add and finish, not an actor - calls from the window must keep their order and closing must not wait - cost: none seen
+- (changes the plan) a session isn't bound to one connection; each run of input uses the connection there is when it begins, and stops if that one goes - otherwise the first letter after an unnoticed reconnection is lost silently - cost: locking survives an unnoticed reconnection
+- built together, tests for both - one view gets mouse and keys - cost: one larger commit
+- locking moves the pointer into the middle of the area - after pressing the button it would be over the button, and clicks would go there - cost: the pointer is a little elsewhere afterwards
+- another window in front ends locking but the area keeps the keyboard for when the window is back, since the emoji picker takes the front - cost: typing after returning goes to the phone, shown by the frame
+- 6 (drag left on the phone when quitting) fixed by waiting 100 ms, without a test - it needs the whole app - cost: quitting takes a moment longer while the window is open
+- up to about 1 KB can still arrive late or be lost on a stalled network, and then the user is told - asking the phone to confirm each key isn't possible for all of them - cost: a handful of late keys
+- the press-and-hold accent popup is supported by replacing the letter, not switched off - usual on a Mac - cost: letters don't repeat when held; whether the popup opens is for the owner to see
+- what the reviewer set aside stands (queued text is dropped on closing, momentum scrolling, scrolling over a window in the background, control-click, function keys, VoiceOver tapping) - usual on a Mac or specified - cost: small
+
 ## Known small problems, left for later
 
 - Bonjour released without stop() could race a callback; harmless while the app keeps one instance.
@@ -140,3 +154,6 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - D6 line breaks and text-reversing characters in a notification button's name are shown as they are
 - D7 "Call from ... ended" banners stay after unpairing
 - D8 replying from an old banner can answer another notification if an app on the phone used its ID again
+- P1 text being composed (Japanese and similar) isn't shown in the window for controlling the phone
+- P2 moving and scrolling with a wheel mouse at the same time isn't joined while the network stalls
+- P3 no test for when the button "Control phone" appears, or for quitting during a drag

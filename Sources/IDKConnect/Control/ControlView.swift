@@ -17,7 +17,7 @@ struct ControlView: View {
       HStack(spacing: 8) {
         Button("Lock pointer") { control.lock() }.keyboardShortcut("l").disabled(!control.isConnected || control.isLocked || control.showsSteps)
           .help("Hide this Mac's pointer and use the whole trackpad (Command-L)")
-        Button("Not working?") { control.unlock(); control.showsSteps = true }.disabled(control.showsSteps)
+        Button("Not working?") { control.stop(); control.showsSteps = true }.disabled(control.showsSteps)
       }
       .buttonStyle(PanelButtonStyle())
     }

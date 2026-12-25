@@ -139,13 +139,14 @@ struct ControlTests {
 
   @Test(arguments: Way.allCases) func everyWayOutLetsGo(_ way: Way) async throws {
     let control = try await start()
-    let window = ControlWindow(control: control, workspace: workspace, distributed: distributed)
+    control.showsSteps = false
+    let window = try await inWindow(control)
     control.lock()
     control.press(clicks: 1)
     control.drag(x: 5, y: 0)
     #expect(try await bodies(2) == ["singlehold", "dx,dy"])
     switch way {
-    case .optionEscape: window.area.keyDown(with: try key(53, "\u{1b}", .option))
+    case .optionEscape: window.window.sendEvent(try key(53, "\u{1b}", .option))
     case .otherWindow: NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window.window)
     case .closed: window.window.close()
     case .sleep: workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
@@ -214,6 +215,85 @@ struct ControlTests {
     await app.stop(phone)
   }
 
+  /// Pressing a trackpad often moves it a little.
+  @Test func slightMovementStillTaps() async throws {
+    let control = try await start()
+    control.press(clicks: 1)
+    control.drag(x: 1, y: 1)
+    control.lift()
+    control.press(clicks: 2)
+    control.drag(x: 1, y: 0)
+    control.lift()
+    var got: [String] = []
+    while got.last != "singleclick" { got += try await bodies(1) }
+    #expect(got.allSatisfy { ["dx,dy", "singleclick"].contains($0) })
+    try await nothingMore()
+    await app.stop(phone)
+  }
+
+  @Test func noticeGoesOnceItWorksAgain() async throws {
+    let control = try await start()
+    control.press(clicks: 1)
+    control.lift()
+    for _ in 0..<5000 { control.type("x") }
+    try await app.soon("notice") { control.notice != nil }
+    control.press(clicks: 1)
+    #expect(control.notice == nil)
+    await app.stop(phone)
+  }
+
+  // MARK: In a real window
+
+  /// Never shown.
+  private func inWindow(_ control: ControlModel) async throws -> ControlWindow {
+    let window = ControlWindow(control: control, workspace: workspace, distributed: distributed)
+    try await settle(window)
+    return window
+  }
+  private func settle(_ window: ControlWindow) async throws {
+    for _ in 0..<5 {
+      window.window.contentView?.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(20))
+    }
+  }
+
+  /// The first thing most people do: nobody has clicked in the area yet.
+  @Test func lockingTakesTheKeyboard() async throws {
+    let control = try await start(), window = try await inWindow(control)
+    control.showsSteps = false
+    try await settle(window)
+    control.lock()
+    #expect(control.isLocked && window.window.firstResponder === window.area)
+    window.window.sendEvent(try key(36, "\r"))
+    #expect(try await bodies(1) == ["special 12"])
+    window.window.sendEvent(try key(53, "\u{1b}", .option))
+    #expect(!control.isLocked && pointer.events == ["hold", "let go"])
+    window.window.close()
+    await app.stop(phone)
+  }
+
+  @Test func neverLocksWithoutTheKeyboard() async throws {
+    let control = try await start(), window = try await inWindow(control)
+    #expect(control.showsSteps)
+    control.lock()
+    #expect(!control.isLocked && pointer.events.isEmpty)
+    window.window.close()
+    await app.stop(phone)
+  }
+
+  /// The frame must not promise what isn't so.
+  @Test(arguments: [true, false]) func losingTheKeyboardShows(byShowingSteps: Bool) async throws {
+    let control = try await start(), window = try await inWindow(control)
+    control.showsSteps = false
+    try await settle(window)
+    control.lock()
+    if byShowingSteps { control.showsSteps = true } else { window.window.makeFirstResponder(nil) }
+    try await settle(window)
+    #expect(!control.hasKeys && !control.isLocked && pointer.events == ["hold", "let go"])
+    window.window.close()
+    await app.stop(phone)
+  }
+
   // MARK: Keyboard
 
   private func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = [], repeats: Bool = false) throws -> NSEvent {
@@ -251,6 +331,43 @@ struct ControlTests {
     await app.stop(phone)
   }
 
+  /// Holding a letter offers accents. The chosen one replaces the letter.
+  @Test func chosenAccentReplacesTheLetter() async throws {
+    let area = area(try await start())
+    area.insertText("n", replacementRange: nowhere)
+    area.insertText("e", replacementRange: nowhere)
+    #expect(area.selectedRange() == NSRange(location: 2, length: 0))
+    area.insertText("è", replacementRange: NSRange(location: 1, length: 1))
+    #expect(try await bodies(4) == ["key n", "key e", "special 1", "key è"])
+    area.keyDown(with: try key(123, "?"))
+    #expect(area.selectedRange().location == 0, "it isn't known what is before the cursor now")
+    area.insertText("a", replacementRange: NSRange(location: 5, length: 3))
+    #expect(try await bodies(2) == ["special 4", "key a"])
+    try await nothingMore()
+    await app.stop(phone)
+  }
+
+  @Test func composedTextIsKeptOrForgotten() async throws {
+    let control = try await start(), area = area(control)
+    control.forgetUnfinished = { [weak area] in area?.forgetUnfinished() }
+    area.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
+    area.unmarkText()
+    #expect(try await bodies(1) == ["key か"])
+    area.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
+    control.stop()
+    #expect(!area.hasMarkedText())
+    try await nothingMore()
+    await app.stop(phone)
+  }
+
+  /// Return after an unfinished accent arrives this way.
+  @Test func keysAfterAnAccent() async throws {
+    let area = area(try await start())
+    for selector in [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveUp(_:))] { area.doCommand(by: selector) }
+    #expect(try await bodies(4) == ["special 12", "special 1", "special 4", "special 5"])
+    await app.stop(phone)
+  }
+
   @Test func specialKeys() async throws {
     let area = area(try await start())
     let codes: [(UInt16, Int)] = [(36, 12), (76, 12), (51, 1), (117, 13), (48, 2), (53, 14), (123, 4), (126, 5), (124, 6), (125, 7), (115, 10), (119, 11), (116, 8), (121, 9)]
@@ -276,6 +393,9 @@ struct ControlTests {
       #expect(area.performKeyEquivalent(with: try key(code, letter, .command)))
     }
     #expect(try await bodies(4) == ["key c ctrl", "key v ctrl", "key x ctrl", "key a ctrl"])
+    // On a Cyrillic layout.
+    #expect(area.performKeyEquivalent(with: try key(8, "с", .command)))
+    #expect(try await bodies(1) == ["key c ctrl"])
     await app.stop(phone)
   }
 

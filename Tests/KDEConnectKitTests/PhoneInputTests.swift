@@ -1,3 +1,5 @@
+import NIOCore
+import NIOPosix
 import SimulatedPhone
 import Synchronization
 import Testing
@@ -13,7 +15,7 @@ struct PhoneInputTests {
   }
   private func drain(_ input: inout PhoneInput) -> [[String: JSONValue]] {
     var bodies: [[String: JSONValue]] = []
-    while let packet = input.next(canMove: true) {
+    while let packet = input.next() {
       #expect(packet.type == "kdeconnect.mousepad.request")
       bodies.append(packet.body)
     }
@@ -72,18 +74,6 @@ struct PhoneInputTests {
     #expect(packets { $0.press(.back); $0.press(.home); $0.press(.recents) } == [["backclick": .bool(true)], ["middleclick": .bool(true)], ["forwardclick": .bool(true)]])
   }
 
-  @Test func movementWaits() {
-    var input = PhoneInput(speed: 1, scrollSpeed: 1)
-    input.move(x: 1, y: 0)
-    #expect(input.next(canMove: false) == nil && input.isWaiting)
-    input.move(x: 2, y: 0)
-    input.tap()
-    #expect(input.next(canMove: false) == nil)
-    #expect(drain(&input) == [moved(3, 0), tap])
-    input.tap()
-    #expect(input.next(canMove: false)?.body == tap)
-  }
-
   @Test func typing() {
     for text in ["a", "é", "👩‍👩‍👧", "one\ntwo\nthree"] { #expect(packets { $0.type(text) } == [["key": .string(text)]]) }
     #expect(packets { $0.type("") }.isEmpty)
@@ -121,10 +111,10 @@ struct PhoneInputTests {
 @Suite(.timeLimit(.minutes(1)))
 struct PhoneInputSenderTests {
   private final class Phone: Sendable {
-    let state = Mutex((bodies: [[String: JSONValue]](), stops: [StopReason](), canMove: true, fails: false, isSlow: false))
+    let state = Mutex((bodies: [[String: JSONValue]](), stops: [StopReason](), unconfirmed: 0, fails: false, isSlow: false))
     var bodies: [[String: JSONValue]] { state.withLock { $0.bodies } }
     var stops: [StopReason] { state.withLock { $0.stops } }
-    func set(_ change: (inout (bodies: [[String: JSONValue]], stops: [StopReason], canMove: Bool, fails: Bool, isSlow: Bool)) -> Void) { state.withLock { change(&$0) } }
+    func set(_ change: (inout (bodies: [[String: JSONValue]], stops: [StopReason], unconfirmed: Int, fails: Bool, isSlow: Bool)) -> Void) { state.withLock { change(&$0) } }
     func receive(_ packet: Packet) async throws {
       while state.withLock({ $0.isSlow }) { try await Task.sleep(for: .milliseconds(1)) }
       if state.withLock({ $0.fails }) { throw ManagerError.notConnected }
@@ -135,7 +125,7 @@ struct PhoneInputSenderTests {
 
   private func sender() -> PhoneInputSender {
     PhoneInputSender(input: PhoneInput(speed: 1, scrollSpeed: 1), clock: clock, connect: { [phone] in
-      .init(canMove: { phone.state.withLock { $0.canMove } }, send: { try await phone.receive($0) })
+      .init(unconfirmed: { phone.state.withLock { $0.unconfirmed } }, send: { try await phone.receive($0) })
     }, onStop: { [phone] reason in phone.set { $0.stops.append(reason) } })
   }
   private func settle() async throws { try await Task.sleep(for: .milliseconds(30)) }
@@ -167,7 +157,7 @@ struct PhoneInputSenderTests {
 
   /// Otherwise the pointer would go on moving after the hand has stopped.
   @Test func movementsJoinWhileTheNetworkIsSlow() async throws {
-    phone.set { $0.canMove = false }
+    phone.set { $0.unconfirmed = 5000 }
     let sender = sender()
     for _ in 0..<300 {
       sender.add { $0.move(x: 1, y: 0) }
@@ -175,7 +165,7 @@ struct PhoneInputSenderTests {
     }
     try await settle()
     #expect(phone.bodies.isEmpty)
-    phone.set { $0.canMove = true }
+    phone.set { $0.unconfirmed = 0 }
     try await eventually("one packet") { clock.advance(by: .milliseconds(16)); return !phone.bodies.isEmpty }
     try await settle()
     #expect(phone.bodies == [["dx": .int(300), "dy": .int(0)]])
@@ -186,11 +176,12 @@ struct PhoneInputSenderTests {
     var sender: PhoneInputSender? = sender()
     sender?.add { $0.hold() }
     try await eventually("held") { phone.bodies.count == 1 }
-    phone.set { $0.canMove = false }
+    phone.set { $0.unconfirmed = 5000 }
     sender?.add { $0.move(x: 9, y: 9); $0.type("late") }
     sender?.finish()
     sender?.add { $0.type("too late") }
     sender = nil
+    phone.set { $0.unconfirmed = 0 }
     try await eventually("released") { clock.advance(by: .milliseconds(16)); return phone.bodies.count == 2 }
     try await settle()
     #expect(phone.bodies.last == ["singlerelease": .bool(true)] && phone.bodies.count == 2 && phone.stops.isEmpty)
@@ -220,7 +211,7 @@ struct PhoneInputSenderTests {
     let connections = Mutex(0)
     let sender = PhoneInputSender(clock: clock, connect: { [phone] in
       let number = connections.withLock { $0 += 1; return $0 }
-      return .init(canMove: { true }, send: { packet in
+      return .init(unconfirmed: { 0 }, send: { packet in
         try await phone.receive(packet)
         if number == 1 { throw ManagerError.notConnected }
       })
@@ -229,6 +220,32 @@ struct PhoneInputSenderTests {
     try await eventually("stopped") { phone.stops == [.disconnected] }
     try await settle()
     #expect(phone.bodies == [["key": .string("a")]] && connections.withLock { $0 } == 1)
+  }
+
+  /// macOS takes what is sent, but that doesn't mean that it arrives.
+  @Test func saysWhenTheLastLettersWereLost() async throws {
+    let isUsed = Mutex(true)
+    let sender = PhoneInputSender(clock: clock, connect: { [phone] in
+      .init(unconfirmed: { if isUsed.withLock({ $0 }) { return phone.state.withLock { $0.unconfirmed } } else { throw ManagerError.notConnected } },
+            send: { try await phone.receive($0); phone.set { $0.unconfirmed = 100 } })
+    }, onStop: { [phone] reason in phone.set { $0.stops.append(reason) } })
+    sender.add { $0.type("a") }
+    try await eventually("sent") { phone.bodies.count == 1 && clock.isSleeping(for: .milliseconds(16)) }
+    isUsed.withLock { $0 = false }
+    try await eventually("told") { clock.advance(by: .milliseconds(16)); return phone.stops == [.disconnected] }
+  }
+
+  /// What macOS has taken can no longer be taken back, so it must be little.
+  @Test func clicksAndKeysWaitForTheNetwork() async throws {
+    let sender = sender()
+    phone.set { $0.unconfirmed = 5000 }
+    sender.add { $0.tap(); $0.type("late") }
+    for _ in 0..<5 { clock.advance(by: .milliseconds(16)); try await Task.sleep(for: .milliseconds(5)) }
+    #expect(phone.bodies.isEmpty)
+    sender.finish()
+    phone.set { $0.unconfirmed = 0 }
+    for _ in 0..<5 { clock.advance(by: .milliseconds(16)); try await Task.sleep(for: .milliseconds(5)) }
+    #expect(phone.bodies.isEmpty && phone.stops.isEmpty)
   }
 
   @Test func stopsWhenTooMuchWaits() async throws {
@@ -293,6 +310,52 @@ struct PhoneControlTests {
     await stop()
   }
 
+  /// Passes bytes on until it stalls, as a bad Wi-Fi does.
+  private func stallingNetwork(_ stalled: ChannelBox) async throws -> any Channel {
+    let macPort = try await harness.port()
+    // The small buffer keeps macOS from confirming what nobody reads.
+    return try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+      .childChannelInitializer { down in
+      ClientBootstrap(group: down.eventLoop).channelOption(.socketOption(.so_rcvbuf), value: 2048).connect(host: "127.0.0.1", port: macPort).flatMap { up in
+        stalled.set(up)
+        return up.pipeline.addHandler(Forwarder(to: down)).flatMap { down.pipeline.addHandler(Forwarder(to: up)) }
+      }
+    }.bind(host: "127.0.0.1", port: 0).get()
+  }
+
+  @Test(arguments: [true, false]) func stalledNetwork(isReplaced: Bool) async throws {
+    let id = await phone.identity.id, box = ChannelBox(), stops = StopBox()
+    let network = try await stallingNetwork(box)
+    try await phone.connect(toPort: try #require(network.localAddress?.port), targetID: harness.mac.id)
+    try await phone.send(Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)]))
+    try await harness.waitFor("in use", id) { $0.acceptsTyping == true }
+    let session = harness.manager.controlSession(id) { stops.add($0) }
+    session.add { $0.type("first") }
+    #expect(try await phone.received("kdeconnect.mousepad.request").string("key") == "first")
+    try await #require(box.channel).setOption(.autoRead, value: false).get()
+    try await Task.sleep(for: .milliseconds(100))
+    for number in 0..<250 {
+      session.add { $0.type("late \(number)") }
+      try await Task.sleep(for: .milliseconds(1))
+    }
+    if isReplaced {
+      #expect(stops.all.isEmpty)
+      try await connect()
+      try await eventually("the user hears of it") { stops.all == [.disconnected] }
+    } else {
+      session.finish()
+      try await #require(box.channel).setOption(.autoRead, value: true).get()
+      try await Task.sleep(for: .milliseconds(300))
+      var late = 0
+      while (try? await phone.received("kdeconnect.mousepad.request", within: .milliseconds(200))) != nil { late += 1 }
+      // The relay takes some even though it doesn't read. Without a limit, all 250 arrive.
+      #expect(late < 125, "only what was on its way already")
+    }
+    session.finish()
+    try? await network.close()
+    await stop()
+  }
+
   @Test func needsAPairedConnection() async throws {
     await phone.disconnect()
     let id = await phone.identity.id
@@ -320,4 +383,18 @@ private final class StopBox: Sendable {
   private let state = Mutex<[StopReason]>([])
   var all: [StopReason] { state.withLock { $0 } }
   func add(_ reason: StopReason) { state.withLock { $0.append(reason) } }
+}
+
+private final class ChannelBox: Sendable {
+  private let state = Mutex<(any Channel)?>(nil)
+  var channel: (any Channel)? { state.withLock { $0 } }
+  func set(_ channel: any Channel) { state.withLock { $0 = channel } }
+}
+
+private final class Forwarder: ChannelInboundHandler, Sendable {
+  typealias InboundIn = ByteBuffer
+  private let other: any Channel
+  init(to other: any Channel) { self.other = other }
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) { other.writeAndFlush(unwrapInboundIn(data), promise: nil) }
+  func channelInactive(context: ChannelHandlerContext) { other.close(promise: nil) }
 }

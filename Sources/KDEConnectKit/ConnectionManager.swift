@@ -862,7 +862,10 @@ public actor ConnectionManager {
   /// The connection it has now. It isn't exchanged for a later one, so that nothing typed before arrives over that.
   private func controlConnection(_ id: String) -> PhoneInputSender.Connection? {
     guard trusted[id] != nil, let link = devices[id]?.liveLink else { return nil }
-    return .init(canMove: { await link.isKeepingUp }, send: { [weak self] packet in
+    return .init(unconfirmed: { [weak self] in
+      guard await self?.isUsing(link, for: id) == true else { throw ManagerError.notConnected }
+      return try await link.unconfirmed
+    }, send: { [weak self] packet in
       guard await self?.isUsing(link, for: id) == true else { throw ManagerError.notConnected }
       try await link.send(packet)
     })

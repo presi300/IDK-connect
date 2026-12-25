@@ -53,10 +53,8 @@ public final class Link: Sendable {
     func set(_ result: Result<Void, any Error>) { state.withLock { $0 = result } }
   }
 
-  /// Whether nearly everything sent has arrived. Otherwise movements would pile up and arrive late.
-  var isKeepingUp: Bool {
-    get async { ((try? await channel.getOption(SocketOptions.unconfirmedBytes).get()) ?? 0) < 1024 }
-  }
+  /// How many sent bytes the device's system hasn't confirmed yet.
+  var unconfirmed: Int { get async throws { Int(try await channel.getOption(SocketOptions.unconfirmedBytes).get()) } }
 
   /// Sends without waiting, so a device that stopped reading can't hold us up. Order is kept.
   func post(_ packet: Packet) {

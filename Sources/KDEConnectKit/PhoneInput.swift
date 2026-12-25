@@ -108,28 +108,25 @@ public struct PhoneInput: Sendable {
   /// Whether the phone can't keep up with clicks and keys.
   public var isOverfull: Bool { waitingClicks > Self.mostWaiting }
 
-  /// Whether there is something to send, now or once movements may be sent.
+  /// Whether there is something to send.
   public var isWaiting: Bool {
     var copy = self
-    return copy.next(canMove: true) != nil
+    return copy.next() != nil
   }
 
-  /// Takes the next packet. nil if there is none, or if it is a movement and `canMove` is false.
-  public mutating func next(canMove: Bool) -> Packet? { nextBody(canMove).map { Packet(type: PhoneAbility.control.rawValue, body: $0) } }
+  /// Takes the next packet, if there is one.
+  public mutating func next() -> Packet? { nextBody().map { Packet(type: PhoneAbility.control.rawValue, body: $0) } }
 
-  private mutating func nextBody(_ canMove: Bool) -> [String: JSONValue]? {
+  private mutating func nextBody() -> [String: JSONValue]? {
     while let item = items.first {
       switch item {
       case .move(let x, let y):
         let (wholeX, restX) = Self.split(x + rest.x), (wholeY, restY) = Self.split(y + rest.y)
-        let isEnough = wholeX != 0 || wholeY != 0
-        if isEnough, !canMove { return nil }
         items.removeFirst()
         (rest.x, rest.y) = (restX, restY)
-        if isEnough { return ["dx": .int(wholeX), "dy": .int(wholeY)] }
+        if wholeX != 0 || wholeY != 0 { return ["dx": .int(wholeX), "dy": .int(wholeY)] }
       case .scroll(let y):
         let (whole, left) = Self.split(y + rest.scroll)
-        if whole != 0, !canMove { return nil }
         items.removeFirst()
         rest.scroll = left
         if whole != 0 { return ["scroll": .bool(true), "dx": .int(0), "dy": .int(whole)] }

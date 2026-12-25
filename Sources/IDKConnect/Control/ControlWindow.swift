@@ -19,6 +19,11 @@ import SwiftUI
     window.isReleasedWhenClosed = false
     window.acceptsMouseMovedEvents = true
     window.center()
+    control.focusArea = { [weak area] in
+      guard let area, let window = area.window else { return false }
+      return window.makeFirstResponder(area)
+    }
+    control.forgetUnfinished = { [weak area] in area?.forgetUnfinished() }
     control.findArea = { [weak area] in area?.areaOnScreen }
 
     observe(.default, NSWindow.didResignKeyNotification, window) { $0.unlock(); $0.isInFront = false }

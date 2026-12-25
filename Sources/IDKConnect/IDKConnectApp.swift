@@ -200,6 +200,7 @@ enum IDKConnectApp {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    let wasControlling = controlWindow != nil
     controlWindow?.window.close()
     guard let muter else { return .terminateNow }
     let manager = manager
@@ -208,6 +209,8 @@ enum IDKConnectApp {
     let stopping = Task { [transfers] in
       // First, since this Mac must not stay muted. What isn't done in time is done at the next launch.
       await muter.stopAll()
+      // Time to end a drag on the phone.
+      if wasControlling { try? await Task.sleep(for: .milliseconds(100)) }
       await transfers?.stopAll()
       await manager?.stop()
     }

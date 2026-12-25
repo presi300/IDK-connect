@@ -7,8 +7,20 @@ final class TrackpadArea: NSView, @preconcurrency NSTextInputClient {
   weak var control: ControlModel?
   /// An accent that isn't finished, or a word being composed.
   private var marked = ""
+  /// The last letters typed, as far as they are surely still before the cursor. macOS needs them to replace a letter
+  /// by an accented one.
+  private var recent = ""
 
   override var acceptsFirstResponder: Bool { true }
+  override func resignFirstResponder() -> Bool {
+    control?.stop()
+    return super.resignFirstResponder()
+  }
+  /// macOS doesn't call `resignFirstResponder` for a view that is taken away.
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if window != nil, newWindow !== window { control?.stop() }
+  }
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .group }
   override func accessibilityLabel() -> String? { "Trackpad for \(control?.deviceName ?? "the phone")" }
@@ -17,6 +29,7 @@ final class TrackpadArea: NSView, @preconcurrency NSTextInputClient {
 
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
+    recent = ""
     control?.press(clicks: event.clickCount)
   }
   override func mouseDragged(with event: NSEvent) { control?.drag(x: event.deltaX, y: event.deltaY) }
@@ -43,10 +56,7 @@ final class TrackpadArea: NSView, @preconcurrency NSTextInputClient {
   override func keyDown(with event: NSEvent) {
     guard let control, control.hasKeys else { return super.keyDown(with: event) }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-    if event.keyCode == 53, flags == .option {
-      forgetMarked()
-      return control.stop()
-    }
+    if event.keyCode == 53, flags == .option { return control.stop() }
     guard !flags.contains(.command) else { return }
     // These belong to the unfinished text, if there is any.
     if marked.isEmpty {
@@ -54,8 +64,11 @@ final class TrackpadArea: NSView, @preconcurrency NSTextInputClient {
       if flags.contains(.shift) { modifiers.insert(.shift) }
       if flags.contains(.control) { modifiers.insert(.control) }
       if flags.contains(.option) { modifiers.insert(.option) }
-      if let key = Self.keys[event.keyCode] { return control.key(key, modifiers) }
-      if flags.contains(.control), let text = event.charactersIgnoringModifiers, !text.isEmpty { return control.type(text, modifiers) }
+      if let key = Self.keys[event.keyCode] { return press(key, modifiers) }
+      if flags.contains(.control), let text = event.charactersIgnoringModifiers, !text.isEmpty {
+        recent = ""
+        return control.type(text, modifiers)
+      }
     }
     interpretKeyEvents([event])
   }
@@ -63,15 +76,34 @@ final class TrackpadArea: NSView, @preconcurrency NSTextInputClient {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     guard let control, control.hasKeys, window == nil || window?.firstResponder === self,
           event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
-          let letter = event.charactersIgnoringModifiers?.lowercased(), ["c", "v", "x", "a"].contains(letter) else { return super.performKeyEquivalent(with: event) }
+          let letter = Self.editingLetter(event) else { return super.performKeyEquivalent(with: event) }
+    recent = ""
     control.type(letter, .control)
     return true
   }
 
-  /// Otherwise macOS beeps for keys that mean nothing here.
-  override func doCommand(by selector: Selector) {}
+  /// By position where the layout has no Latin letters.
+  private static func editingLetter(_ event: NSEvent) -> String? {
+    guard let letter = event.charactersIgnoringModifiers?.lowercased(), let first = letter.unicodeScalars.first else { return nil }
+    return first.isASCII ? (["c", "v", "x", "a"].contains(letter) ? letter : nil) : [8: "c", 9: "v", 7: "x", 0: "a"][event.keyCode]
+  }
 
-  private func forgetMarked() {
+  private func press(_ key: PhoneKey, _ modifiers: KeyModifiers = []) {
+    recent = ""
+    control?.key(key, modifiers)
+  }
+
+  private static let commands: [Selector: PhoneKey] = [
+    #selector(insertNewline(_:)): .enter, #selector(deleteBackward(_:)): .backspace, #selector(deleteForward(_:)): .forwardDelete, #selector(insertTab(_:)): .tab,
+    #selector(cancelOperation(_:)): .escape, #selector(moveLeft(_:)): .left, #selector(moveRight(_:)): .right, #selector(moveUp(_:)): .up, #selector(moveDown(_:)): .down,
+  ]
+
+  /// Keys that ended unfinished text. Overridden also because macOS beeps for keys that mean nothing here.
+  override func doCommand(by selector: Selector) { if let key = Self.commands[selector] { press(key) } }
+
+  func forgetUnfinished() {
+    recent = ""
+    guard !marked.isEmpty else { return }
     marked = ""
     inputContext?.discardMarkedText()
   }
@@ -80,15 +112,26 @@ final class TrackpadArea: NSView, @preconcurrency NSTextInputClient {
 
   func insertText(_ string: Any, replacementRange: NSRange) {
     marked = ""
-    control?.type(text(string))
+    guard let control, control.hasKeys else { return }
+    // Holding a letter offers accents, and the chosen one replaces the letter.
+    if let range = Range(replacementRange, in: recent), !range.isEmpty, range.upperBound == recent.endIndex {
+      for _ in recent[range] { control.key(.backspace) }
+      recent.removeSubrange(range)
+    }
+    let text = text(string)
+    control.type(text)
+    recent = String((recent + text).suffix(20))
   }
   func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) { marked = text(string) }
-  func unmarkText() { marked = "" }
+  /// It counts as typed.
+  func unmarkText() { if !marked.isEmpty { insertText(marked, replacementRange: NSRange(location: NSNotFound, length: 0)) } }
   func hasMarkedText() -> Bool { !marked.isEmpty }
-  func markedRange() -> NSRange { marked.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: 0, length: marked.utf16.count) }
-  /// This Mac doesn't know what is written on the phone.
-  func selectedRange() -> NSRange { NSRange(location: marked.utf16.count, length: 0) }
-  func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+  func markedRange() -> NSRange { marked.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: recent.utf16.count, length: marked.utf16.count) }
+  /// This Mac doesn't know what is written on the phone, apart from the last letters.
+  func selectedRange() -> NSRange { NSRange(location: recent.utf16.count + marked.utf16.count, length: 0) }
+  func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+    Range(range, in: recent).map { NSAttributedString(string: String(recent[$0])) }
+  }
   func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
   func characterIndex(for point: NSPoint) -> Int { 0 }
   /// Where the emoji picker opens.
