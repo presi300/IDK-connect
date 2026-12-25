@@ -389,6 +389,24 @@ struct ConnectionManagerTests {
     await phone.stop()
   }
 
+  /// Nobody answered on the Mac, so the phone is told and nothing is paired.
+  @Test func unansweredRequestFromThePhoneExpires() async throws {
+    let phone = try SimulatedPhone()
+    let id = await phone.identity.id
+    let harness = try await started()
+    try await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
+    try await harness.waitUntilConnected(id)
+    let request = Task { try await phone.pair() }
+    try await harness.waitFor("asked", id) { if case .requestedByPeer = $0.pairing { true } else { false } }
+    try await harness.clock.waitForSleeper(.seconds(30))
+    harness.clock.advance(by: .seconds(30))
+    try await harness.waitFor("expired", id) { $0.pairing == .unpaired }
+    await #expect(throws: PhoneError.rejected) { try await request.value }
+    #expect(await harness.trust.device(id: id) == nil)
+    await harness.manager.stop()
+    await phone.stop()
+  }
+
   @Test func pairingThatCannotBeSavedFails() async throws {
     actor BrokenStore: TrustStore {
       func all() -> [TrustedDevice] { [] }
