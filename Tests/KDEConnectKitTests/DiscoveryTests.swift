@@ -129,7 +129,8 @@ struct DiscoveryTests {
     let listener = LinkListener(ports: base...base, host: "127.0.0.1")
     await #expect(throws: DiscoveryError.portsInUse) { try await listener.start() }
     await blocker.stop()
-    #expect(try await listener.start() == base)
+    // Another test may use the port for a moment.
+    try await eventually("port free again") { (try? await listener.start()) == base }
     await listener.stop()
   }
 
@@ -161,8 +162,10 @@ struct DiscoveryTests {
   /// A port that is free along with the one after it.
   private func freeTCPPorts() async throws -> Int {
     while true {
-      let one = LinkListener(ports: 0...0, host: "127.0.0.1")
-      let port = try await one.start()
+      // Below the range the system picks from, so that no other test gets one of these.
+      let port = Int.random(in: 20_000..<49_000)
+      let one = LinkListener(ports: port...port, host: "127.0.0.1")
+      guard (try? await one.start()) != nil else { continue }
       let two = LinkListener(ports: (port + 1)...(port + 1), host: "127.0.0.1")
       let free = (try? await two.start()) != nil
       await one.stop()

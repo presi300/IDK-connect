@@ -1,4 +1,5 @@
 import Foundation
+import X509
 
 public enum IdentityStoreError: Error, Equatable { case damaged }
 
@@ -34,7 +35,9 @@ public struct IdentityStore: Sendable {
   private func load() throws -> DeviceIdentity {
     let data = try Data(contentsOf: file)
     guard let saved = try? JSONDecoder().decode(Saved.self, from: data),
-          DeviceRules.isValidID(saved.id), (try? commonName(ofCertificateDER: Array(saved.certificate))) == saved.id
+          DeviceRules.isValidID(saved.id), (try? commonName(ofCertificateDER: Array(saved.certificate))) == saved.id,
+          let certificate = try? Certificate(derEncoded: Array(saved.certificate)),
+          let key = try? Certificate.PrivateKey(pemEncoded: saved.privateKeyPEM), key.publicKey == certificate.publicKey
     else { throw IdentityStoreError.damaged }
     return DeviceIdentity(
       id: saved.id, name: saved.name, type: saved.type, certificateDER: Array(saved.certificate), privateKeyPEM: saved.privateKeyPEM)

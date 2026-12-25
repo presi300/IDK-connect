@@ -160,9 +160,13 @@ final class Bonjour: @unchecked Sendable {
 
   // MARK: TXT records: a length byte, then "key=value", for each entry
 
-  private static func encode(_ txt: [String: String]) -> [UInt8] {
+  static func encode(_ txt: [String: String]) -> [UInt8] {
     txt.sorted { $0.key < $1.key }.flatMap { key, value in
-      let entry = Array("\(key)=\(value)".utf8.prefix(255))
+      var entry: [UInt8] = []
+      for character in "\(key)=\(value)" {
+        guard entry.count + character.utf8.count <= 255 else { break }
+        entry += character.utf8
+      }
       return [UInt8(entry.count)] + entry
     }
   }

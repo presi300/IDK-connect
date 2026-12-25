@@ -1,13 +1,16 @@
 import Foundation
 
 public enum PacketError: Error, Equatable {
-  case malformed, missingType, tooLarge
+  case malformed, missingType, tooLarge, tooMuchQueued
 }
 
 public enum PacketLimit {
   public static let identity = 8_192
   public static let unpaired = 65_536
   public static let paired = 33_554_432
+
+  /// How many bytes may wait to be handled when single packets may have `limit`.
+  static func queue(for limit: Int) -> Int { max(8 * unpaired, 2 * limit) }
 }
 
 /// One KDE Connect message: a single line of JSON.

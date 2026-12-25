@@ -413,7 +413,7 @@ public actor ConnectionManager {
   public var snapshots: AsyncStream<ManagerSnapshot> { get }
   public func start() async; public func stop() async; public func handle(_ event: SystemEvent) async
   public func setAddingDevice(_ on: Bool) async; public func setVisibleToNewDevices(_ on: Bool) async
-  public func requestPairing(_ id: String) async; public func acceptPairing(_ id: String, replacing oldID: String?) async
+  public func requestPairing(_ id: String) async; public func acceptPairing(_ id: String, code: String, replacing oldID: String?) async
   public func cancelPairing(_ id: String) async; public func unpair(_ id: String) async
   public func addAddress(_ address: String) async throws; public func removeAddress(_ address: String) async; public func send(_ packet: Packet, to id: String) async throws
   public func updateBattery(_ level: BatteryLevel?, for id: String) async }

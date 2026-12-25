@@ -23,10 +23,10 @@ extension DeviceIdentity {
 @Suite(.timeLimit(.minutes(1)))
 struct ConnectionManagerTests {
   /// A manager that is running, already paired with these phones.
-  private func started(pairedWith phones: [SimulatedPhone] = [], realTime: Bool = false) async throws -> Harness {
+  private func started(pairedWith phones: [SimulatedPhone] = [], realTime: Bool = false, perAddressLimit: Int = 4) async throws -> Harness {
     var devices: [TrustedDevice] = []
     for phone in phones { devices.append(trusted(await phone.identity)) }
-    let harness = try await Harness(paired: devices, realTime: realTime)
+    let harness = try await Harness(paired: devices, realTime: realTime, perAddressLimit: perAddressLimit)
     await harness.manager.start()
     try await eventually("first announcement") { await !harness.discovery.announcements.isEmpty }
     return harness
@@ -165,6 +165,8 @@ struct ConnectionManagerTests {
     try await harness.waitUntilConnected(id)
     await harness.discovery.find(phone.identity, port: try slow.start(), host: "localhost")
     try await eventually("second connection begun") { !slow.arrivals.isEmpty }
+    // Long enough for it to show its certificate. Before that, it could be anyone.
+    try await Task.sleep(for: .milliseconds(200))
     await phone.disconnect()
     try await Task.sleep(for: .milliseconds(100))
     #expect(harness.device(id)?.connection == .connected)
@@ -263,7 +265,7 @@ struct ConnectionManagerTests {
 
   @Test func limitsUnpairedConnectionsTo42() async throws {
     let paired = try SimulatedPhone(name: "Mine")
-    let harness = try await started(pairedWith: [paired])
+    let harness = try await started(pairedWith: [paired], perAddressLimit: 100)
     let port = try await harness.port()
     var strangers: [SimulatedPhone] = []
     for index in 0..<42 {
@@ -402,8 +404,8 @@ struct ConnectionManagerTests {
     try await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
     try await harness.waitUntilConnected(id)
     let asking = Task { try await phone.pair() }
-    try await harness.waitFor("request", id) { if case .requestedByPeer = $0.pairing { true } else { false } }
-    await harness.manager.acceptPairing(id, replacing: nil)
+    let code = try await harness.waitForCode(id)
+    await harness.manager.acceptPairing(id, code: code, replacing: nil)
     await #expect(throws: PhoneError.rejected) { try await asking.value }
     try await harness.waitFor("failure", id) { $0.pairing == .unpaired && $0.pairingFailure == .notSaved }
     await harness.manager.stop()

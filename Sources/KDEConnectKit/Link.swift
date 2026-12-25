@@ -1,3 +1,4 @@
+import Foundation
 import NIOCore
 import NIOSSL
 import NIOTLS
@@ -8,17 +9,14 @@ public final class Link: Sendable {
   public let localAddress: String
   public let remoteAddress: String
   /// Everything the device sends. Finishes when the connection closes.
-  public let packets: AsyncThrowingStream<Packet, any Error>
+  public let packets: PacketQueue
 
   let channel: any Channel
-  private let continuation: AsyncThrowingStream<Packet, any Error>.Continuation
 
-  init(peer: PeerInfo, channel: any Channel, packets: AsyncThrowingStream<Packet, any Error>,
-       continuation: AsyncThrowingStream<Packet, any Error>.Continuation) {
+  init(peer: PeerInfo, channel: any Channel, packets: PacketQueue) {
     self.peer = peer
     self.channel = channel
     self.packets = packets
-    self.continuation = continuation
     localAddress = channel.localAddress?.ipAddress ?? ""
     remoteAddress = channel.remoteAddress?.ipAddress ?? ""
   }
@@ -27,13 +25,19 @@ public final class Link: Sendable {
     try await channel.writeAndFlush(ByteBuffer(bytes: packet.encoded())).get()
   }
 
+  /// Sends without waiting, so a device that stopped reading can't hold us up. Order is kept.
+  func post(_ packet: Packet) {
+    guard let bytes = try? packet.encoded() else { return }
+    channel.writeAndFlush(ByteBuffer(bytes: bytes), promise: nil)
+  }
+
   /// The longest packet accepted from now on. A longer one closes the connection.
   public func setPacketLimit(_ bytes: Int) {
     channel.triggerUserOutboundEvent(PacketLimitChange(bytes: bytes), promise: nil)
   }
 
   public func close() async {
-    continuation.finish()
+    packets.finish()
     try? await channel.close()
   }
 }
@@ -48,13 +52,12 @@ final class LinkHandler: ChannelInboundHandler, ChannelOutboundHandler {
 
   private let encrypted: EventLoopPromise<Void>
   private let identity: EventLoopPromise<Packet>
-  private let packets: AsyncThrowingStream<Packet, any Error>.Continuation
+  private let packets: PacketQueue
   private let limitAfterIdentity: Int
   private var splitter = LineSplitter(limit: PacketLimit.identity)
   private var hasIdentity = false
 
-  init(encrypted: EventLoopPromise<Void>, identity: EventLoopPromise<Packet>,
-       packets: AsyncThrowingStream<Packet, any Error>.Continuation, limitAfterIdentity: Int) {
+  init(encrypted: EventLoopPromise<Void>, identity: EventLoopPromise<Packet>, packets: PacketQueue, limitAfterIdentity: Int) {
     self.encrypted = encrypted
     self.identity = identity
     self.packets = packets
@@ -89,7 +92,9 @@ final class LinkHandler: ChannelInboundHandler, ChannelOutboundHandler {
       }
       for line in try splitter.append(bytes) {
         // One unreadable packet is no reason to lose the connection.
-        if let packet = try? Packet.decode(line) { packets.yield(packet) }
+        if let packet = try? Packet.decode(line) {
+          try packets.add(packet, size: line.count, limit: PacketLimit.queue(for: splitter.limit))
+        }
       }
     } catch {
       finish(with: error)
@@ -98,8 +103,7 @@ final class LinkHandler: ChannelInboundHandler, ChannelOutboundHandler {
   }
 
   func errorCaught(context: ChannelHandlerContext, error: any Error) {
-    // Phones often drop the connection without ending TLS politely. That is an ordinary close.
-    if case NIOSSLError.uncleanShutdown = error { finish(with: nil) } else { finish(with: error) }
+    finish(with: isOrdinaryClose(error) ? nil : error)
     context.close(promise: nil)
   }
 
@@ -112,5 +116,15 @@ final class LinkHandler: ChannelInboundHandler, ChannelOutboundHandler {
     encrypted.fail(error ?? HandshakeError.peerClosed)
     identity.fail(error ?? HandshakeError.peerClosed)
     packets.finish(throwing: error)
+  }
+}
+
+/// Phones often leave without saying goodbye. How that shows up depends on what was going on at that moment.
+private func isOrdinaryClose(_ error: any Error) -> Bool {
+  switch error {
+  case NIOSSLError.uncleanShutdown: true
+  case NIOSSLError.handshakeFailed(.sslError(let errors)): errors.contains(.eofDuringHandshake)
+  case let error as IOError: [ECONNRESET, EPIPE, ENOTCONN].contains(error.errnoCode)
+  default: false
   }
 }

@@ -132,18 +132,21 @@ final class Harness: Sendable {
   private let history = Mutex<[ManagerSnapshot]>([])
 
   /// With `realTime`, waits really take as long as they say. Otherwise time stands still until a test moves `clock`.
-  init(paired: [TrustedDevice] = [], realTime: Bool = false, trust: (any TrustStore)? = nil) async throws {
+  init(paired: [TrustedDevice] = [], realTime: Bool = false, trust: (any TrustStore)? = nil, perAddressLimit: Int = 4,
+       now customNow: (@Sendable () -> Date)? = nil, handlers customHandlers: (@Sendable (String) -> [any FeatureHandler])? = nil) async throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
     self.trust = MemoryTrustStore(paired)
     let clock = clock
     let usedClock: any Clock<Duration>
     if realTime { usedClock = ContinuousClock() } else { usedClock = clock }
-    let now: @Sendable () -> Date = { realTime ? Date() : clock.date }
+    let now: @Sendable () -> Date = customNow ?? { realTime ? Date() : clock.date }
     let made = HandlerBox()
     manager = ConnectionManager(
       identity: mac, trust: trust ?? self.trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"),
       clock: usedClock, now: now, log: log,
-      handlers: { id in [made.make(id)] })
+      handlers: customHandlers ?? { id in [made.make(id)] },
+      // Port 1 is closed, so no test ever reaches a real KDE Connect on this Mac.
+      perAddressLimit: perAddressLimit, usualPhonePort: 1)
     made.harness = self
     let snapshots = await manager.snapshots
     Task { [weak self] in
@@ -184,12 +187,19 @@ final class Harness: Sendable {
     try await eventually(what) { device(id).map(condition) ?? false }
   }
 
+  /// The code shown when a phone asks to pair.
+  func waitForCode(_ id: String) async throws -> String {
+    try await waitFor("request from phone", id) { if case .requestedByPeer = $0.pairing { true } else { false } }
+    guard case .requestedByPeer(let code) = device(id)?.pairing else { throw WaitTimedOut(description: "the request went away") }
+    return code
+  }
+
   /// Pairs with a phone that is already connected, starting from the phone.
   func pair(_ phone: SimulatedPhone, replacing old: String? = nil) async throws {
     let id = await phone.identity.id
     let asking = Task { try await phone.pair() }
-    try await waitFor("request from phone", id) { if case .requestedByPeer = $0.pairing { true } else { false } }
-    await manager.acceptPairing(id, replacing: old)
+    let code = try await waitForCode(id)
+    await manager.acceptPairing(id, code: code, replacing: old)
     try await asking.value
     try await waitFor("paired", id) { $0.pairing == .paired }
   }

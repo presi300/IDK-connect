@@ -14,6 +14,8 @@ public enum DeviceType: String, Sendable, Codable {
 public enum DeviceRules {
   public static let protocolVersion = 8
   public static let nameLimit = 32
+  /// One visible character can be made of any number of parts, so bytes are limited too.
+  static let nameByteLimit = 1024
 
   public static func isValidID(_ id: String) -> Bool {
     (32...38).contains(id.utf8.count) && id.utf8.allSatisfy { byte in
@@ -25,13 +27,32 @@ public enum DeviceRules {
     }
   }
 
-  /// The name without the characters the protocol forbids, or nil if nothing is left.
+  /// The name without the characters the protocol forbids or that can't be seen, or nil if nothing is left to see.
   public static func cleanName(_ name: String) -> String? {
-    let forbidden: Set<Character> = ["\"", "'", ",", ";", ":", ".", "!", "?", "(", ")", "[", "]", "<", ">"]
-    let allowed = String(name.filter { !forbidden.contains($0) }.map { $0.isNewline ? " " : $0 })
-    let cleaned = String(allowed.trimmingCharacters(in: .whitespacesAndNewlines).prefix(nameLimit))
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    return cleaned.isEmpty ? nil : cleaned
+    let forbidden: Set<Unicode.Scalar> = ["\"", "'", ",", ";", ":", ".", "!", "?", "(", ")", "[", "]", "<", ">"]
+    var allowed = String.UnicodeScalarView()
+    for scalar in String(name.map { $0.isNewline ? " " : $0 }).unicodeScalars {
+      let kind = scalar.properties.generalCategory
+      // The joiner is invisible too, but it holds emoji such as families together.
+      let isHidden = kind == .control || (kind == .format && scalar != "\u{200D}")
+      if !forbidden.contains(scalar), !isHidden { allowed.append(scalar) }
+    }
+    var cleaned = "", bytes = 0
+    for character in String(allowed).trimmingCharacters(in: .whitespacesAndNewlines).prefix(nameLimit) {
+      bytes += character.utf8.count
+      guard bytes <= nameByteLimit else { break }
+      cleaned.append(character)
+    }
+    cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    return cleaned.unicodeScalars.contains(where: isVisible) ? cleaned : nil
+  }
+
+  private static func isVisible(_ scalar: Unicode.Scalar) -> Bool {
+    guard !scalar.properties.isDefaultIgnorableCodePoint, !scalar.properties.isWhitespace else { return false }
+    return switch scalar.properties.generalCategory {
+    case .nonspacingMark, .enclosingMark, .unassigned: false
+    default: true
+    }
   }
 }
 

@@ -13,6 +13,8 @@ public actor SimulatedPhone {
 
   public private(set) var identity: DeviceIdentity
   public private(set) var isPaired = false
+  /// Whether the other side is waiting for this phone to accept.
+  public var isAsked: Bool { requestedByPeer }
   public private(set) var peerID: String?
   public private(set) var peerCertificateDER: [UInt8]?
   /// How many times this phone has finished connecting.

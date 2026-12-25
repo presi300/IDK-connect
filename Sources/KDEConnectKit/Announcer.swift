@@ -56,6 +56,7 @@ public actor LANDiscovery: Discovery {
   private let listenPort: Int
   private let broadcastAddress: String
   private let serviceType: String
+  private let log: ConnectionLog?
   private let interfaces: @Sendable () -> [String]
   private let foundContinuation: AsyncStream<DiscoveredDevice>.Continuation
   private let problemContinuation: AsyncStream<DiscoveryProblem?>.Continuation
@@ -67,17 +68,23 @@ public actor LANDiscovery: Discovery {
   private var bonjour: Bonjour?
   private var bonjourResult = BonjourResult.working
   private var portBusy = false
+  /// Set while the UDP port is being opened, so that overlapping calls share it.
+  private var opening: Task<Void, Never>?
+  /// Addresses whose interface refused the last announcement.
+  private var refusing: Set<String> = []
   private var reportedProblem: DiscoveryProblem?
 
-  public init(udpPort: Int = 1716, interfaces: @escaping @Sendable () -> [String] = systemIPv4Addresses) {
-    self.init(udpPort: udpPort, listenPort: udpPort, broadcastAddress: "255.255.255.255", serviceType: "_kdeconnect._udp", interfaces: interfaces)
+  public init(udpPort: Int = 1716, log: ConnectionLog? = nil, interfaces: @escaping @Sendable () -> [String] = systemIPv4Addresses) {
+    self.init(udpPort: udpPort, broadcastAddress: "255.255.255.255", serviceType: "_kdeconnect._udp", log: log, interfaces: interfaces)
   }
 
-  init(udpPort: Int, listenPort: Int? = nil, broadcastAddress: String, serviceType: String, interfaces: @escaping @Sendable () -> [String]) {
+  init(udpPort: Int, listenPort: Int? = nil, broadcastAddress: String, serviceType: String, log: ConnectionLog? = nil,
+       interfaces: @escaping @Sendable () -> [String]) {
     self.udpPort = udpPort
     self.listenPort = listenPort ?? udpPort
     self.broadcastAddress = broadcastAddress
     self.serviceType = serviceType
+    self.log = log
     self.interfaces = interfaces
     (found, foundContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(100))
     (problems, problemContinuation) = AsyncStream.makeStream()
@@ -112,14 +119,17 @@ public actor LANDiscovery: Discovery {
     guard let bonjour else { return }
     // Something that was wrong before may have been put right since.
     if socket == nil { await listen() }
+    guard self.bonjour === bonjour else { return }
     if bonjourResult != .working { advertise() }
     bonjour.browse()
 
     let bytes = announcement, port = udpPort, everyone = broadcastAddress
-    for address in interfaces() {
-      // An interface may refuse, as VPNs do. The others still count.
-      _ = sendDatagram(bytes, to: everyone, port: port, from: address)
-    }
+    let addresses = interfaces()
+    // An interface may refuse, as VPNs do. The others still count.
+    let refused = Set(addresses.filter { !sendDatagram(bytes, to: everyone, port: port, from: $0) })
+    let news = refused.subtracting(refusing)
+    refusing = refused
+    for address in news.sorted() { await log?.add("announcement refused on \(address)") }
     await withTaskGroup(of: Void.self) { group in
       for address in Set(savedAddresses) { group.addTask { await sendDirectly(bytes, to: address, port: port) } }
     }
@@ -133,6 +143,7 @@ public actor LANDiscovery: Discovery {
   public func stop() async {
     bonjour?.stop()
     bonjour = nil
+    await opening?.value
     let old = socket
     socket = nil
     try? await old?.close()
@@ -146,8 +157,17 @@ public actor LANDiscovery: Discovery {
     ])
   }
 
+  var isListening: Bool { socket != nil }
+
   private func listen() async {
-    guard let ownID = identity?.id else { return }
+    let task = opening ?? Task { await open() }
+    opening = task
+    await task.value
+  }
+
+  private func open() async {
+    defer { opening = nil }
+    guard socket == nil, let ownID = identity?.id else { return }
     let continuation = foundContinuation
     let channel = try? await DatagramBootstrap(group: MultiThreadedEventLoopGroup.singleton)
       .channelInitializer { channel in
@@ -162,6 +182,7 @@ public actor LANDiscovery: Discovery {
   }
 
   private func bonjourReported(_ result: BonjourResult) {
+    if result != bonjourResult, case .failed(let code) = result { Task { await log?.add("Bonjour failed: \(code)") } }
     bonjourResult = result
     reportProblem()
   }

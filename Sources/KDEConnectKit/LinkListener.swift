@@ -13,6 +13,8 @@ public actor LinkListener {
   private let host: String
   private let continuation: AsyncStream<any Channel>.Continuation
   private var listener: (any Channel)?
+  /// Set while a port is being opened, so that overlapping calls share it.
+  private var opening: Task<Int, any Error>?
 
   public init(ports: ClosedRange<Int> = 1716...1764, host: String = "0.0.0.0") {
     self.ports = ports
@@ -23,6 +25,13 @@ public actor LinkListener {
   /// Returns the port.
   public func start() async throws -> Int {
     if let port = listener?.localAddress?.port { return port }
+    let task = opening ?? Task { try await open() }
+    opening = task
+    return try await task.value
+  }
+
+  private func open() async throws -> Int {
+    defer { opening = nil }
     let continuation = continuation
     let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
       .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
@@ -44,6 +53,7 @@ public actor LinkListener {
   }
 
   public func stop() async {
+    _ = try? await opening?.value
     let old = listener
     listener = nil
     try? await old?.close()

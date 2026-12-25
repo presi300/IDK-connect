@@ -11,13 +11,16 @@ public struct Handshaker: Sendable {
   private let identity: DeviceIdentity
   private let capabilities: Capabilities
   private let trusted: @Sendable (String) async -> TrustedDevice?
+  private let proved: @Sendable (String) async -> Void
   private let stepTimeout: Duration
 
+  /// `proved` is called when a trusted device has shown its certificate, before it hears our full identity.
   public init(identity: DeviceIdentity, capabilities: Capabilities, trusted: @escaping @Sendable (String) async -> TrustedDevice?,
-              stepTimeout: Duration = .seconds(5)) {
+              proved: @escaping @Sendable (String) async -> Void = { _ in }, stepTimeout: Duration = .seconds(5)) {
     self.identity = identity
     self.capabilities = capabilities
     self.trusted = trusted
+    self.proved = proved
     self.stepTimeout = stepTimeout
   }
 
@@ -111,21 +114,19 @@ public struct Handshaker: Sendable {
     let certificate = CertificateBox()
     let encrypted: EventLoopPromise<Void>
     let identity: EventLoopPromise<Packet>
-    let packets: AsyncThrowingStream<Packet, any Error>
-    let continuation: AsyncThrowingStream<Packet, any Error>.Continuation
+    let packets = PacketQueue()
 
     init(loop: any EventLoop, trusted: TrustedDevice?) {
       self.trusted = trusted
       encrypted = loop.makePromise()
       identity = loop.makePromise()
-      (packets, continuation) = AsyncThrowingStream.makeStream()
     }
 
     /// Settles everything still waiting. Settling twice does nothing.
     func fail(_ error: any Error) {
       encrypted.fail(error)
       identity.fail(error)
-      continuation.finish(throwing: error)
+      packets.finish(throwing: error)
     }
   }
 
@@ -166,7 +167,7 @@ public struct Handshaker: Sendable {
       answer.succeed(.certificateVerified)
     }
     let link = LinkHandler(
-      encrypted: session.encrypted, identity: session.identity, packets: session.continuation,
+      encrypted: session.encrypted, identity: session.identity, packets: session.packets,
       limitAfterIdentity: session.trusted == nil ? PacketLimit.unpaired : PacketLimit.paired)
     switch role {
     case .server:
@@ -183,11 +184,12 @@ public struct Handshaker: Sendable {
       guard let certificate = session.certificate.der.withLock({ $0 }),
             (try? commonName(ofCertificateDER: certificate)) == deviceID
       else { throw HandshakeError.identityChanged }
+      if session.trusted != nil { await proved(deviceID) }
 
       channel.writeAndFlush(ByteBuffer(bytes: try identity.identityPacket(capabilities: capabilities).encoded()), promise: nil)
       let peer = try PeerInfo(identity: try await step(session.identity.futureResult), certificateDER: certificate)
       guard peer.id == deviceID, peer.protocolVersion == version else { throw HandshakeError.identityChanged }
-      return Link(peer: peer, channel: channel, packets: session.packets, continuation: session.continuation)
+      return Link(peer: peer, channel: channel, packets: session.packets)
     } catch {
       channel.close(promise: nil)
       throw error

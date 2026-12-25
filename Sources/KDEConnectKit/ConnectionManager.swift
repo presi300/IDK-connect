@@ -68,24 +68,52 @@ public actor ConnectionManager {
     /// The connection `link` replaced, kept for a moment. When both sides connect at once, the device may have
     /// kept this one and be about to close the other.
     var previous: Link?
-    /// Why `link` ended, while a connection that may replace it is still being set up.
+    /// Why `link` ended, while a connection that will probably replace it is still being set up. The device is
+    /// shown as connected for that moment, but we are already looking for it again.
     var ended: String?
+    /// Whether `link` is an older connection we went back to and heard nothing from since. It may be dead.
+    var isUnconfirmed = false
     var pairing: PairingMachine
     var pairingFailure: PairingFailure?
     var pairingTimer: Task<Void, Never>?
     /// The old device to remove if this pairing succeeds.
     var replaces: String?
-    var handlers: [any FeatureHandler] = []
+    var features: Features?
     var battery: BatteryLevel?
     var identityMismatch = false
     var toldItIsUnpaired = false
+    /// Pairing requests with an impossible time on this connection.
+    var badRequests = 0
+
+    var liveLink: Link? { ended == nil ? link : nil }
+    /// The connection, if there is no reason to look for another.
+    var soundLink: Link? { isUnconfirmed ? nil : liveLink }
+  }
+
+  /// The features running for one device, from connecting to disconnecting. The ID tells whether they still are,
+  /// after waiting for something.
+  private struct Features {
+    let id = UUID()
+    let handlers: [any FeatureHandler]
+    var started = 0
+    var startedHandlers: [any FeatureHandler] { Array(handlers.prefix(started)) }
+  }
+
+  /// What is left to do after a connection has been let go.
+  private struct Ending {
+    let id: String
+    let reason: String
+    let handlers: [any FeatureHandler]
+    let links: [Link]
   }
 
   static let unpairedLimit = 42
   private static let handshakeLimit = 64
-  private static let attemptSpacing = 1.05
+  private static let badRequestLimit = 5
+  private static let attemptSpacing: Duration = .milliseconds(1050)
   private static let directDelay: Duration = .milliseconds(1500)
-  private static let replacedLinkGrace: Duration = .seconds(3)
+  /// How long an older connection is kept, and how long we wait for a newer one that is being set up.
+  private static let replacementGrace: Duration = .seconds(3)
   private static let attemptsBeforeGivingUp = 3
 
   private let identity: DeviceIdentity
@@ -94,6 +122,10 @@ public actor ConnectionManager {
   private let listener: LinkListener
   private let clock: any Clock<Duration>
   private let now: @Sendable () -> Date
+  /// Time since this was created. Unlike `now`, it isn't affected when the clock is set.
+  private let uptime: @Sendable () -> Duration
+  private let usualPhonePort: Int
+  private let perAddressLimit: Int
   private let log: ConnectionLog
   private let makeHandlers: @Sendable (String) -> [any FeatureHandler]
   private let capabilities: Capabilities
@@ -103,7 +135,6 @@ public actor ConnectionManager {
   private var trusted: [String: TrustedDevice] = [:]
   private var savedAddresses: Set<String> = []
   private var conditions = Conditions()
-  private var addresses: Set<String>?
   private var isRunning = false
   private var isOnline = false
   private var isAdding = false
@@ -118,18 +149,20 @@ public actor ConnectionManager {
 
   private var dialing: Set<String> = []
   private var visiblyDialing: [String: Int] = [:]
-  private var lastDial: [String: Date] = [:]
-  private var lastStranger: [String: Date] = [:]
-  private var handshakes = 0
-  /// How many connections are being set up with each device, in either direction.
-  private var settingUp: [String: Int] = [:]
+  private var lastDial: [String: Duration] = [:]
+  private var lastStranger: [String: Duration] = [:]
+  private var incoming: ConnectionLimiter
+  private var outgoing: ConnectionLimiter
+  /// How many connections are being set up with each paired device that has already proved who it is.
+  private var replacing: [String: Int] = [:]
 
   private var observers: [UUID: AsyncStream<ManagerSnapshot>.Continuation] = [:]
   private var published: ManagerSnapshot?
 
   public init(identity: DeviceIdentity, trust: any TrustStore, discovery: any Discovery, listener: LinkListener,
               clock: any Clock<Duration>, now: @escaping @Sendable () -> Date, log: ConnectionLog,
-              handlers: @escaping @Sendable (String) -> [any FeatureHandler], stepTimeout: Duration = .seconds(5)) {
+              handlers: @escaping @Sendable (String) -> [any FeatureHandler], stepTimeout: Duration = .seconds(5),
+              perAddressLimit: Int = 4, usualPhonePort: Int = 1716) {
     self.identity = identity
     self.trust = trust
     self.discovery = discovery
@@ -139,6 +172,11 @@ public actor ConnectionManager {
     self.log = log
     self.makeHandlers = handlers
     self.stepTimeout = stepTimeout
+    self.perAddressLimit = perAddressLimit
+    self.usualPhonePort = usualPhonePort
+    uptime = stopwatch(clock)
+    incoming = ConnectionLimiter(total: Self.handshakeLimit, perAddress: perAddressLimit)
+    outgoing = ConnectionLimiter(total: Self.handshakeLimit, perAddress: perAddressLimit)
     var capabilities = Capabilities()
     for handler in handlers("") {
       capabilities.incoming.formUnion(type(of: handler).receives)
@@ -146,6 +184,8 @@ public actor ConnectionManager {
     }
     self.capabilities = capabilities
   }
+
+  deinit { for task in streamTasks { task.cancel() } }
 
   // MARK: Watching
 
@@ -208,8 +248,17 @@ public actor ConnectionManager {
       devices[device.id] = makeDevice(id: device.id, name: device.name, type: device.type, certificateDER: device.certificateDER)
     }
     publish()
+    await listenToEvents()
+    await goOnline()
+    guard isRunning else { return }
+    // Announce once even with nothing to look for, so a phone that has the app open lists this Mac.
+    if needsToLook { look(startingOver: true) } else { await discovery.announce(to: []) }
+  }
 
+  /// These run until the manager goes away, even while it is stopped, because each stream can be read only once.
+  private func listenToEvents() async {
     let channels = listener.channels, found = await discovery.found, problems = await discovery.problems
+    guard streamTasks.isEmpty else { return }
     streamTasks = [
       Task { [weak self] in
         for await channel in channels { Task { await self?.accept(channel) } }
@@ -221,16 +270,11 @@ public actor ConnectionManager {
         for await problem in problems { await self?.handleProblem(problem) }
       },
     ]
-    await goOnline()
-    // Announce once even with nothing to look for, so a phone that has the app open lists this Mac.
-    if needsToLook { look(startingOver: true) } else { await discovery.announce(to: []) }
   }
 
   public func stop() async {
     isRunning = false
     isOnline = false
-    for task in streamTasks { task.cancel() }
-    streamTasks = []
     lookTask?.cancel()
     lookTask = nil
     directTask?.cancel()
@@ -238,7 +282,7 @@ public actor ConnectionManager {
     nextAttempt = nil
     await discovery.stop()
     await listener.stop()
-    for id in Array(devices.keys) { await disconnect(id, because: "stopping") }
+    await disconnect(Array(devices.keys), because: "stopping")
   }
 
   /// Opens our port and starts discovery. If another app has the ports, every attempt tries this again.
@@ -246,10 +290,12 @@ public actor ConnectionManager {
     guard isRunning, !isOnline else { return }
     do {
       let port = try await listener.start()
-      guard isRunning, !isOnline else { return }
+      guard isRunning else { return await listener.stop() }
+      guard !isOnline else { return }
       isOnline = true
       conditions.portsInUse = false
       try await discovery.start(identity: identity, tcpPort: port)
+      guard isRunning else { return await discovery.stop() }
       await log.add("listening on port \(port)")
     } catch {
       isOnline = false
@@ -261,7 +307,7 @@ public actor ConnectionManager {
 
   // MARK: Looking for devices
 
-  private var missing: [TrustedDevice] { trusted.values.filter { devices[$0.id]?.link == nil } }
+  private var missing: [TrustedDevice] { trusted.values.filter { devices[$0.id]?.soundLink == nil } }
   private var needsToLook: Bool { isRunning && (isAdding || !missing.isEmpty) }
 
   /// Makes sure we are looking exactly when there is something to look for.
@@ -305,7 +351,7 @@ public actor ConnectionManager {
       do { try await clock.sleep(for: Self.directDelay) } catch { return }
       for device in missing {
         guard let address = device.lastAddress else { continue }
-        Task { await self.dial(device.id, host: address, port: device.lastPort ?? 1716, version: device.protocolVersion, isDirect: true) }
+        Task { await self.dial(device.id, host: address, port: device.lastPort ?? self.usualPhonePort, version: device.protocolVersion, isDirect: true) }
       }
     }
     await discovery.announce(to: Array(savedAddresses.union(missing.compactMap(\.lastAddress))))
@@ -314,9 +360,12 @@ public actor ConnectionManager {
   private func handleFound(_ found: DiscoveredDevice) {
     guard isRunning, trusted[found.id] != nil || isVisible || isAdding else { return }
     // Phones announce themselves again and again. Only a new address is news.
-    if let link = devices[found.id]?.link, link.remoteAddress == found.host { return }
-    guard dialing.count < Self.handshakeLimit else { return }
-    Task { await dial(found.id, host: found.host, port: found.port, version: found.protocolVersion, isDirect: false) }
+    if let link = devices[found.id]?.soundLink, link.remoteAddress == found.host { return }
+    guard outgoing.admit(found.host, isKnown: trusted[found.id] != nil) else { return }
+    Task {
+      await dial(found.id, host: found.host, port: found.port, version: found.protocolVersion, isDirect: false)
+      outgoing.release(found.host)
+    }
   }
 
   private func handleProblem(_ problem: DiscoveryProblem?) {
@@ -329,7 +378,10 @@ public actor ConnectionManager {
 
   /// `isDirect` marks a try at the last known address, which says nothing about whether the device is there.
   private func dial(_ id: String, host: String, port: Int, version: Int, isDirect: Bool) async {
-    func alreadyThere() -> Bool { devices[id]?.link?.remoteAddress == host || (isDirect && devices[id]?.link != nil) }
+    func alreadyThere() -> Bool {
+      guard let link = devices[id]?.soundLink else { return false }
+      return isDirect || link.remoteAddress == host
+    }
 
     // By address, so that waiting for one that no longer answers doesn't hold up another.
     let target = "\(id) \(host)"
@@ -347,50 +399,67 @@ public actor ConnectionManager {
 
     // Android drops a second connection from the same address within a second.
     if let last = lastDial[target] {
-      let wait = Self.attemptSpacing - now().timeIntervalSince(last)
-      if wait > 0 { try? await clock.sleep(for: .seconds(wait)) }
+      let wait = Self.attemptSpacing - (uptime() - last)
+      if wait > .zero { try? await clock.sleep(for: wait) }
       guard isRunning, !alreadyThere() else { return }
     }
     forgetOldTimes()
-    lastDial[target] = now()
-    settingUp[id, default: 0] += 1
+    lastDial[target] = uptime()
+    // Again at the end, because the device counts from when it noticed us, which can be later.
+    defer { lastDial[target] = uptime() }
 
+    let proved = Mutex(false)
     do {
-      let handshaker = Handshaker(identity: identity, capabilities: capabilities, trusted: { [weak self] in await self?.trusted[$0] }, stepTimeout: stepTimeout)
+      let handshaker = Handshaker(identity: identity, capabilities: capabilities, trusted: { [weak self] in await self?.trusted[$0] }, proved: { [weak self] id in
+        proved.withLock { $0 = true }
+        await self?.beginReplacing(id)
+      }, stepTimeout: stepTimeout)
       let link = try await handshaker.connect(host: host, port: port, deviceID: id, protocolVersion: version)
       await adopt(link, dialedPort: port)
-      await finishedSettingUp(id)
-    } catch HandshakeError.certificateMismatch {
-      await finishedSettingUp(id)
-      await noteMismatch(id)
+      if proved.withLock({ $0 }) { await finishReplacing(id) }
     } catch {
-      await finishedSettingUp(id)
-      if (error as? HandshakeError) == .peerClosed {
+      if proved.withLock({ $0 }) { await finishReplacing(id) }
+      if (error as? HandshakeError) == .certificateMismatch { return await noteMismatch(id) }
+      let closedEarly = (error as? HandshakeError) == .peerClosed
+      if closedEarly {
         await log.add("closed early, asking it to connect instead", device: id)
       } else {
         await log.add("connection \(isDirect ? "to the last address " : "")failed: \(error)", device: id)
       }
-      guard isRunning, !isDirect, devices[id]?.link == nil else { return }
+      guard isRunning, !isDirect, devices[id]?.soundLink == nil else { return }
       await discovery.invite(host)
+      if closedEarly { inviteAgain(id, host) }
+    }
+  }
+
+  /// If the device closed the connection for coming too soon after another, it ignored the invitation as well.
+  private func inviteAgain(_ id: String, _ host: String) {
+    Task { [clock] in
+      do { try await clock.sleep(for: Self.attemptSpacing) } catch { return }
+      guard self.isRunning, self.devices[id]?.soundLink == nil else { return }
+      await self.discovery.invite(host)
     }
   }
 
   private func accept(_ channel: any Channel) async {
-    guard isRunning, handshakes < Self.handshakeLimit else { return channel.close(promise: nil) }
-    handshakes += 1
-    defer { handshakes -= 1 }
-    let claimed = Mutex<String?>(nil)
+    let address = channel.remoteAddress?.ipAddress ?? ""
+    let isKnown = trusted.values.contains { $0.lastAddress == address }
+    guard isRunning, incoming.admit(address, isKnown: isKnown) else { return channel.close(promise: nil) }
+    defer { incoming.release(address) }
+    let claimed = Mutex<String?>(nil), proved = Mutex<String?>(nil)
     do {
       let handshaker = Handshaker(identity: identity, capabilities: capabilities, trusted: { [weak self] id in
         claimed.withLock { $0 = id }
-        return await self?.beginIncoming(id)
+        return await self?.trusted[id]
+      }, proved: { [weak self] id in
+        proved.withLock { $0 = id }
+        await self?.beginReplacing(id)
       }, stepTimeout: stepTimeout)
-      let link = try await handshaker.accept(channel)
-      await adopt(link, dialedPort: nil)
-      await finishedSettingUp(link.peer.id)
+      await adopt(try await handshaker.accept(channel), dialedPort: nil)
+      if let id = proved.withLock({ $0 }) { await finishReplacing(id) }
     } catch {
+      if let id = proved.withLock({ $0 }) { await finishReplacing(id) }
       let id = claimed.withLock { $0 }
-      if let id { await finishedSettingUp(id) }
       if let id, (error as? HandshakeError) == .certificateMismatch {
         await noteMismatch(id)
       } else {
@@ -399,21 +468,22 @@ public actor ConnectionManager {
     }
   }
 
-  private func beginIncoming(_ id: String) -> TrustedDevice? {
-    settingUp[id, default: 0] += 1
-    return trusted[id]
+  private func beginReplacing(_ id: String) { replacing[id, default: 0] += 1 }
+
+  private func finishReplacing(_ id: String) async {
+    let left = (replacing[id] ?? 1) - 1
+    replacing[id] = left > 0 ? left : nil
+    // The last connection ended while this one was being set up, and nothing replaced it after all.
+    if left <= 0, let link = devices[id]?.link { await stopWaiting(link, id) }
   }
 
-  private func finishedSettingUp(_ id: String) async {
-    settingUp[id, default: 1] -= 1
-    guard settingUp[id] == 0 else { return }
-    settingUp[id] = nil
-    // The last connection ended while this one was being set up, and nothing replaced it after all.
-    if let reason = devices[id]?.ended { await disconnect(id, because: reason) }
+  private func stopWaiting(_ link: Link, _ id: String) async {
+    guard isCurrent(link, id), let reason = devices[id]?.ended else { return }
+    await disconnect([id], because: reason)
   }
 
   private func noteMismatch(_ id: String) async {
-    if devices[id]?.link == nil { devices[id]?.identityMismatch = true }
+    if devices[id]?.liveLink == nil { devices[id]?.identityMismatch = true }
     publish()
     await log.add("refused: not the certificate this device was paired with", device: id)
   }
@@ -428,9 +498,11 @@ public actor ConnectionManager {
     }
 
     var device = devices[id] ?? makeDevice(id: id, name: link.peer.name, type: link.peer.type, certificateDER: link.peer.certificateDER)
-    let old = device.ended == nil ? device.link : nil, oldest = device.previous
+    let old = device.liveLink, oldest = device.previous
     device.link = link
     device.ended = nil
+    device.isUnconfirmed = false
+    device.badRequests = 0
     device.previous = old
     device.name = link.peer.name
     device.type = link.peer.type
@@ -452,7 +524,7 @@ public actor ConnectionManager {
     if let oldest { Task { await oldest.close() } }
     if let old {
       Task { [clock] in
-        try? await clock.sleep(for: Self.replacedLinkGrace)
+        try? await clock.sleep(for: Self.replacementGrace)
         // By now it may be gone already, or be the one in use again.
         guard self.devices[id]?.previous === old else { return }
         self.devices[id]?.previous = nil
@@ -473,18 +545,20 @@ public actor ConnectionManager {
     if let current, current.peer.certificateDER != link.peer.certificateDER { return "another device is connected with this ID" }
     guard !isPaired else { return nil }
     guard isVisible || isAdding else { return "not visible to new devices" }
-    if current == nil, devices.values.count(where: { $0.link != nil && trusted[$0.id] == nil }) >= Self.unpairedLimit { return "too many unpaired devices" }
+    let strangers = devices.values.filter { $0.link != nil && trusted[$0.id] == nil && $0.id != id }
+    if current == nil, strangers.count >= Self.unpairedLimit { return "too many unpaired devices" }
+    if strangers.count(where: { $0.link?.remoteAddress == link.remoteAddress }) >= perAddressLimit { return "too many unpaired devices at one address" }
     if incoming {
-      if let last = lastStranger[id], now().timeIntervalSince(last) < 1 { return "too many connections" }
+      if let last = lastStranger[id], uptime() - last < .seconds(1) { return "too many connections" }
       forgetOldTimes()
-      lastStranger[id] = now()
+      lastStranger[id] = uptime()
     }
     return nil
   }
 
   /// IDs and addresses come from the network, so these can't be allowed to grow without end.
   private func forgetOldTimes() {
-    let limit = now().addingTimeInterval(-5)
+    let limit = uptime() - .seconds(5)
     lastDial = lastDial.filter { $0.value > limit }
     lastStranger = lastStranger.filter { $0.value > limit }
   }
@@ -513,11 +587,15 @@ public actor ConnectionManager {
   }
 
   private func read(_ link: Link, from id: String) async {
-    if trusted[id] != nil { await startHandlers(id) }
+    if trusted[id] != nil, isCurrent(link, id) { await startFeatures(id) }
     var reason = "it closed the connection"
     do {
       for try await packet in link.packets {
         guard isInUse(link, id) else { return }
+        if isCurrent(link, id), devices[id]?.isUnconfirmed == true {
+          devices[id]?.isUnconfirmed = false
+          look(startingOver: false)
+        }
         await receive(packet, from: id)
       }
     } catch {
@@ -529,12 +607,20 @@ public actor ConnectionManager {
       if let previous = devices[id]?.previous {
         devices[id]?.link = previous
         devices[id]?.previous = nil
+        devices[id]?.isUnconfirmed = true
+        look(startingOver: true)
         await link.close()
         await log.add("it kept the other connection, so using that", device: id)
-      } else if settingUp[id] != nil {
+      } else if replacing[id] != nil {
         devices[id]?.ended = reason
+        look(startingOver: true)
+        Task { [clock] in
+          try? await clock.sleep(for: Self.replacementGrace)
+          await self.stopWaiting(link, id)
+        }
+        await link.close()
       } else {
-        await disconnect(id, because: reason)
+        await disconnect([id], because: reason)
       }
     }
   }
@@ -546,56 +632,84 @@ public actor ConnectionManager {
       // It may have missed being unpaired while it was away. Never say this while a request is open.
       if device.pairing.state == .unpaired, !device.toldItIsUnpaired {
         devices[id]?.toldItIsUnpaired = true
-        try? await device.link?.send(Packet(type: "kdeconnect.pair", body: ["pair": .bool(false)]))
+        device.link?.post(Packet(type: "kdeconnect.pair", body: ["pair": .bool(false)]))
       }
       return
     }
-    for handler in device.handlers where type(of: handler).receives.contains(packet.type) { await handler.receive(packet) }
+    // Right after pairing, a packet can get here before the features have been started.
+    if device.features == nil { await startFeatures(id) }
+    guard let features = devices[id]?.features else { return }
+    for handler in features.handlers where type(of: handler).receives.contains(packet.type) {
+      guard isRunning(features, id) else { return }
+      await handler.receive(packet)
+    }
   }
 
-  /// Ends the current connection, if there is one, and starts looking for the device again.
-  private func disconnect(_ id: String, because reason: String) async {
-    guard var device = devices[id], let link = device.link else { return }
+  /// Ends the current connections with these devices and starts looking for them again.
+  private func disconnect(_ ids: [String], because reason: String) async {
+    // Let go of all of them before waiting for any, so that none that is back already gets closed.
+    let endings = ids.compactMap { letGo($0, because: reason) }
+    guard !endings.isEmpty else { return }
+    look(startingOver: endings.contains { trusted[$0.id] != nil })
+    await finish(endings)
+  }
+
+  private func letGo(_ id: String, because reason: String) -> Ending? {
+    guard var device = devices[id], let link = device.link else { return nil }
     device.pairingTimer?.cancel()
-    let handlers = device.handlers, previous = device.previous
+    let ending = Ending(id: id, reason: reason, handlers: device.features?.startedHandlers ?? [], links: [link, device.previous].compactMap { $0 })
+    guard trusted[id] != nil else {
+      devices[id] = nil
+      return ending
+    }
+    trusted[id]?.lastSeen = now()
+    device.link = nil
     device.previous = nil
     device.ended = nil
-    if trusted[id] != nil {
-      trusted[id]?.lastSeen = now()
-      device.link = nil
-      device.handlers = []
-      device.battery = nil
-      devices[id] = device
-      attempts = 0
-    } else {
-      devices[id] = nil
-    }
-    look(startingOver: trusted[id] != nil)
-    for handler in handlers { await handler.disconnected() }
-    await link.close()
-    await previous?.close()
-    await log.add("disconnected: \(reason)", device: id)
-    await save(id)
+    device.isUnconfirmed = false
+    device.features = nil
+    device.battery = nil
+    devices[id] = device
+    attempts = 0
+    return ending
   }
 
-  private func startHandlers(_ id: String) async {
-    guard let device = devices[id], device.link != nil else { return }
-    let handlers = device.handlers.isEmpty ? makeHandlers(id) : device.handlers
-    devices[id]?.handlers = handlers
-    for handler in handlers {
-      await handler.connected { [weak self] packet in try await self?.send(packet, to: id) }
+  private func finish(_ endings: [Ending]) async {
+    await withTaskGroup(of: Void.self) { group in
+      for ending in endings {
+        group.addTask {
+          for handler in ending.handlers { await handler.disconnected() }
+          for link in ending.links { await link.close() }
+          await self.log.add("disconnected: \(ending.reason)", device: ending.id)
+          await self.save(ending.id)
+        }
+      }
     }
   }
 
-  private func stopHandlers(_ id: String) async {
-    let handlers = devices[id]?.handlers ?? []
-    devices[id]?.handlers = []
-    devices[id]?.battery = nil
-    for handler in handlers { await handler.disconnected() }
+  private func isRunning(_ features: Features, _ id: String) -> Bool { devices[id]?.features?.id == features.id }
+
+  /// Starts the features, or tells those already running about a new connection.
+  private func startFeatures(_ id: String) async {
+    guard devices[id]?.liveLink != nil else { return }
+    let features = devices[id]?.features ?? Features(handlers: makeHandlers(id))
+    devices[id]?.features = features
+    for (index, handler) in features.handlers.enumerated() {
+      guard isRunning(features, id) else { return }
+      let started = devices[id]?.features?.started ?? 0
+      devices[id]?.features?.started = max(started, index + 1)
+      await handler.connected { [weak self] packet in try await self?.send(packet, to: id, from: features) }
+    }
+  }
+
+  /// Lets features send only while they are running, so one that is late can't use a later connection.
+  private func send(_ packet: Packet, to id: String, from features: Features) async throws {
+    guard isRunning(features, id) else { throw ManagerError.notConnected }
+    try await send(packet, to: id)
   }
 
   public func send(_ packet: Packet, to id: String) async throws {
-    guard trusted[id] != nil, let link = devices[id]?.link else { throw ManagerError.notConnected }
+    guard trusted[id] != nil, let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
     try await link.send(packet)
   }
 
@@ -607,12 +721,14 @@ public actor ConnectionManager {
   // MARK: Pairing
 
   public func requestPairing(_ id: String, replacing oldID: String? = nil) async {
-    guard devices[id]?.link != nil else { return }
+    guard devices[id]?.liveLink != nil else { return }
     devices[id]?.replaces = oldID
     await handlePairing(.userRequests, id)
   }
 
-  public func acceptPairing(_ id: String, replacing oldID: String?) async {
+  /// `code` is the one the user compared. If another request has come since, that one isn't accepted.
+  public func acceptPairing(_ id: String, code: String, replacing oldID: String?) async {
+    guard devices[id]?.pairing.state == .requestedByPeer(code: code) else { return }
     devices[id]?.replaces = oldID
     await handlePairing(.userAccepts, id)
   }
@@ -620,12 +736,12 @@ public actor ConnectionManager {
   public func cancelPairing(_ id: String) async { await handlePairing(.userCancels, id) }
 
   public func unpair(_ id: String) async {
-    if devices[id]?.link != nil { return await handlePairing(.userUnpairs, id) }
+    if devices[id]?.liveLink != nil { return await handlePairing(.userUnpairs, id) }
     await forget(id)
   }
 
   private func handlePairing(_ event: PairingMachine.Event, _ id: String) async {
-    guard var device = devices[id], let link = device.link else { return }
+    guard var device = devices[id], let link = device.liveLink else { return }
     let before = device.pairing.state
     let effect: PairingMachine.Effect
     do { effect = try device.pairing.handle(event, now: now()) } catch {
@@ -642,26 +758,35 @@ public actor ConnectionManager {
         await self?.handlePairing(.timeout, id)
       }
     }
+    if case .received = event, effect.failure == .clocksDiffer { device.badRequests += 1 }
+    let features = device.features
+    if effect.didUnpair {
+      device.features = nil
+      device.battery = nil
+      trusted[id] = nil
+    }
     devices[id] = device
 
+    if effect.didPair {
+      guard await finishPairing(id, link) else { return link.post(Packet(type: "kdeconnect.pair", body: ["pair": .bool(false)])) }
+      // Saving took a moment. It may have unpaired or left meanwhile.
+      guard trusted[id]?.certificateDER == link.peer.certificateDER, devices[id]?.pairing.state == .paired else { return }
+    }
+    if effect.didUnpair { limitPackets(from: id, to: PacketLimit.unpaired) }
+    publish()
+    // Before waiting for anything, so that this can't arrive after the answer to a later request.
+    if let packet = effect.send { (devices[id]?.liveLink ?? link).post(packet) }
+
     if effect.didUnpair {
-      trusted[id] = nil
-      limitPackets(from: id, to: PacketLimit.unpaired)
-      publish()
-      await stopHandlers(id)
       do { try await trust.remove(id: id) } catch { await log.add("could not remove: \(error)", device: id) }
+      for handler in features?.startedHandlers ?? [] { await handler.disconnected() }
       await log.add("unpaired", device: id)
     }
-    if effect.didPair {
-      guard await finishPairing(id, link) else {
-        try? await link.send(Packet(type: "kdeconnect.pair", body: ["pair": .bool(false)]))
-        return
-      }
-    }
-    publish()
-    if let packet = effect.send { try? await link.send(packet) }
-    if effect.didPair, isCurrent(link, id) { await startHandlers(id) }
+    if effect.didPair, devices[id]?.features == nil { await startFeatures(id) }
     if let failure = effect.failure { await log.add("pairing ended: \(failure)", device: id) }
+    if isCurrent(link, id), trusted[id] == nil, let count = devices[id]?.badRequests, count >= Self.badRequestLimit {
+      return await disconnect([id], because: "too many impossible pairing requests")
+    }
     look(startingOver: false)
   }
 
@@ -692,16 +817,18 @@ public actor ConnectionManager {
       return false
     }
     await log.add("paired", device: id)
-    if let old, devices[old.id]?.link == nil { await forget(old.id) }
+    if let old, devices[old.id]?.liveLink == nil { await forget(old.id) }
     return true
   }
 
   /// Removes a paired device that isn't connected.
   private func forget(_ id: String) async {
     guard trusted[id] != nil else { return }
+    let ending = letGo(id, because: "forgotten")
     trusted[id] = nil
     devices[id] = nil
     look(startingOver: false)
+    if let ending { await finish([ending]) }
     do { try await trust.remove(id: id) } catch { await log.add("could not remove: \(error)", device: id) }
     await log.add("forgotten", device: id)
   }
@@ -710,25 +837,24 @@ public actor ConnectionManager {
 
   public func handle(_ event: SystemEvent) async {
     guard isRunning else { return }
+    var endings: [Ending] = []
     switch event {
     case .woke:
       // Connections rarely survive sleep, and a dead one can look alive for a long time.
       attempts = 0
-      for id in Array(devices.keys) { await disconnect(id, because: "the Mac slept") }
+      endings = devices.keys.compactMap { letGo($0, because: "the Mac slept") }
     case .networkChanged(let current):
-      guard current != addresses else { return }
-      addresses = current
       conditions.hasNetwork = !current.isEmpty
       attempts = 0
-      for (id, device) in devices {
-        if let link = device.link, !current.contains(link.localAddress) { await disconnect(id, because: "the network changed") }
-      }
+      let gone = devices.values.filter { device in device.link.map { !current.contains($0.localAddress) } ?? false }
+      endings = gone.compactMap { letGo($0.id, because: "the network changed") }
     case .userTriedNow:
       attempts = 0
     case .userOpenedPanel:
       break
     }
     look(startingOver: true)
+    await finish(endings)
   }
 
   /// While on, looks for devices that aren't paired yet.
@@ -746,7 +872,7 @@ public actor ConnectionManager {
 
   private func closeUnwelcome() async {
     guard !isVisible, !isAdding else { return }
-    for (id, device) in devices where device.link != nil && trusted[id] == nil { await disconnect(id, because: "not visible to new devices") }
+    await disconnect(devices.keys.filter { trusted[$0] == nil }, because: "not visible to new devices")
   }
 
   /// An address to try whenever a device is missing, for networks where announcements don't get through.
@@ -758,4 +884,10 @@ public actor ConnectionManager {
   }
 
   public func removeAddress(_ address: String) { savedAddresses.remove(address) }
+}
+
+/// Measures from now on.
+private func stopwatch<C: Clock>(_ clock: C) -> @Sendable () -> Duration where C.Duration == Duration {
+  let start = clock.now
+  return { start.duration(to: clock.now) }
 }
