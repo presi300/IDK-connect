@@ -25,7 +25,8 @@ guard problem == nil, let alias = found.coerce(toDescriptorType: 0x616c_6973 /* 
   FileHandle.standardError.write(Data("no alias for \(background)\n".utf8))
   exit(1)
 }
-let bookmark = try URL(filePath: background).bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+// Without macOS's permission for this file, which nobody else needs.
+let bookmark = try URL(filePath: background).bookmarkData(options: [.minimalBookmark, .withoutImplicitSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
 
 let window: [String: Any] = [
   "WindowBounds": "{{300, 300}, {\(width), \(height)}}", "ShowSidebar": false, "ContainerShowSidebar": false, "ShowToolbar": false,

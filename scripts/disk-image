@@ -9,7 +9,8 @@ version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pl
 result="build/IDK-Connect-$version.dmg"
 [[ ! -e "$volume" ]] || { echo "eject $volume first" >&2; exit 1; }
 
-work="$(mktemp -d)" isAttached=
+# The image remembers this path, so it says nothing about this Mac.
+work="$(mktemp -d /private/tmp/idk-connect.XXXXXX)" isAttached=
 finish() { if [[ -n "$isAttached" ]]; then hdiutil detach -quiet -force "$volume" || true; fi; rm -rf "$work"; }
 trap finish EXIT
 mkdir -p "$work/content/.background"
