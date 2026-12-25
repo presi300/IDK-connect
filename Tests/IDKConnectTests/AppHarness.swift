@@ -179,7 +179,7 @@ actor NoDiscovery: Discovery {
     features.manager.withLock { $0 = manager }
     let first = Int.random(in: 20_000...50_000), shares = ModelShares()
     var timing = TransferTiming()
-    (timing.wait, timing.pause) = (.milliseconds(700), .milliseconds(700))
+    (timing.wait, timing.pause) = (.seconds(2), .seconds(2))
     transfers = Transfers(
       identity: mac, inbox: FileInbox(incoming: folder.appending(path: "Incoming"), downloads: folder.appending(path: "Downloads")), ports: first...(first + 25),
       host: "127.0.0.1", timing: timing, connection: { manager }, onFinish: { await shares.finished($0) })

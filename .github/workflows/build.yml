@@ -34,9 +34,9 @@ jobs:
       - name: Run the tests
         run: |
           swift --version
-          scripts/test 2>&1 | tee "$RUNNER_TEMP/log"
+          # One after another: together they are too much for these small Macs, and then waits in them run out.
+          scripts/test --no-parallel 2>&1 | tee "$RUNNER_TEMP/log"
       - name: Build the disk image
-        if: ${{ !cancelled() }} # TEMPORARY
         run: scripts/release 2>&1 | tee -a "$RUNNER_TEMP/log"
       - name: Say what failed
         if: failure()
@@ -45,7 +45,6 @@ jobs:
           { grep -E '✘|↳|(^| )error: ' "$RUNNER_TEMP/log" || tail -20 "$RUNNER_TEMP/log"; } |
             head -80 | cut -c1-400 | sed 's/%/%25/g' | awk 'BEGIN { printf "::error::" } { printf "%s%%0A", $0 } END { print "" }'
       - name: Try loading a throwaway certificate
-        if: ${{ !cancelled() }} # TEMPORARY
         run: |
           cd "$RUNNER_TEMP"
           printf '[req]\ndistinguished_name=s\nx509_extensions=e\nprompt=no\n[s]\nCN=IDK Connect Local Signing\n[e]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n' > c
