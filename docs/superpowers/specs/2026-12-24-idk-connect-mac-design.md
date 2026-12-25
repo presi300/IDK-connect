@@ -134,7 +134,7 @@ Packet `kdeconnect.pair`:
 
 ### Payloads (files and icons)
 
-The sender listens on a free TCP port from 1739 to 1764, puts it in `payloadTransferInfo.port`, and acts as the **TLS server**. The receiver connects to the sender's address as the **TLS client**. Certificates are checked as above. The sender stops listening after 30 seconds without a connection. Send files one at a time.
+The sender listens on a free TCP port from 1739 to 1764, puts it in `payloadTransferInfo.port`, and acts as the **TLS server**. The receiver connects to the sender's address as the **TLS client**. Certificates are checked as above. The sender stops listening after 30 seconds without a connection. Send files one at a time. For several files, every packet also has `numberOfFiles` and `totalPayloadSize`; the phone waits only 1 second for the next file, and reads each payload until the connection closes. An empty file has no payload.
 
 ### Feature packets
 
