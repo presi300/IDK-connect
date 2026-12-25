@@ -245,6 +245,26 @@ Several files are one packet each, one after another, every one with `numberOfFi
 - Release a held button if the phone disconnects. Its `singlerelease` may never arrive.
 - **Movement can be choppy because the phone's Wi-Fi rests between packets.** Answering movements, at most every 15 ms, with any small packet seems to prevent it. Without answers, 7 of 16 swipes had gaps over 16 ms (90th percentile); with them, 0 of 15. IDK Connect repeats `keyboardstate`. **[phone]**, though it was a small test and the person testing knew which was which.
 
+### Computer as trackpad and keyboard
+
+The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mouse receiver" and "Keyboard receiver" in the plugin settings of its app, and Accessibility permission. **[phone]** for moving, tapping, dragging, scrolling, the buttons and typing as a whole; the rest is **[source]**.
+
+| Field | On the phone |
+|---|---|
+| `dx`, `dy` | moves a pointer drawn on the screen, rounded up to whole pixels |
+| `singleclick` | tap |
+| `singlehold`, movements, `singlerelease` | drag |
+| `scroll: true`, `dy` | scrolls in steps, after 500 in total |
+| `backclick`, `middleclick`, `forwardclick` | Back, Home, Recent apps |
+| `doubleclick` | Recent apps, not a double tap |
+| `rightclick` | Back, or a menu on Android 16 |
+| `key`, `specialKey` | types into the open text field. Accents and an emoji made of several parts arrive whole **[phone]** |
+
+- Only one of these is carried out per packet.
+- The phone lists the packet as incoming, but that doesn't say whether pointer control is switched on.
+- It sends `keyboardstate` with `true` repeatedly, also while connected **[phone]**. `false` was never seen.
+- Whether it works on a locked phone isn't known.
+
 ### Media
 
 `kdeconnect.mpris` describes players and `kdeconnect.mpris.request` controls them. Both work in both directions. **[phone]**

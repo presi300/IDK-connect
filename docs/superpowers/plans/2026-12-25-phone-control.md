@@ -133,20 +133,22 @@ public func controlSession(_ id: String, speed: Double, onStop: ...) throws -> P
   init(holder: any PointerHolder); var isHeld: Bool { get }; func start(); func stop()
 }
 @MainActor @Observable final class ControlModel {
-  enum State { case ready, controlling, disconnected }
+  enum State { case ready, locked, disconnected }
   init(device: DeviceSnapshot, manager: ConnectionManager, pointer: any PointerHolder, defaults: UserDefaults)
   private(set) var state: State; var notice: String?; var showsSteps: Bool
-  func start() async; func stop() async; func press(_ button: PhoneButton) async
+  func lock(); func stop() async   // stop also ends a drag
+  func press(_ button: PhoneButton) async
   func update(_ device: DeviceSnapshot?)   // nil: unpaired
 }
 ```
 
 - [ ] **Step 1: Failing tests**, with the simulated phone and a fake pointer:
-  - `startsAndStops`: `start` holds the pointer; `stop` lets go, once, also when called twice.
+  - `ordinaryUse`: press and drag moves without holding the pointer; one click sends nothing; a double click is one tap; a double click with the second press kept down for half a second, or moved over 4 points, is a drag; four quick clicks are two taps.
+  - `startsAndStops`: `lock` holds the pointer; `stop` lets go, once, also when called twice.
   - `everyWayOutLetsGo`, one case each: Option-Esc, window no longer key, window closed, app hidden, Mac going to sleep, screen locked, phone disconnected, phone unpaired, connection replaced, not keeping up. Each during a drag; where the phone is still there it receives `singlerelease`.
   - `nothingAfterStopping`: movements and keys after `stop` send nothing.
-  - `needsANewClickAfterReconnecting`: when the phone is back, the state is `ready`, not `controlling`.
-  - `slightMovementIsATap`: pressing, moving 2 points and releasing within half a second is one tap; moving more than 4 points, or half a second of holding, is a drag.
+  - `needsANewClickAfterReconnecting`: when the phone is back, the state is `ready`, not `locked`.
+  - `slightMovementIsATap`, locked: pressing, moving 2 points and releasing within half a second is one tap; moving more than 4 points, or half a second of holding, is a drag.
   - `buttonsWorkWithoutHolding`: Back, Home and Recent apps send their packet in the state `ready`.
   - `stepsAreShownOnce`: `showsSteps` is true the first time, false afterwards, and true again through "Not working?".
   - `panelButton`: **Control phone** appears only while connected and with `.control`.
@@ -167,7 +169,7 @@ public func controlSession(_ id: String, speed: Double, onStop: ...) throws -> P
   - `specialKeys`: Return, Delete, forward Delete, Tab, Escape, arrows, Home, End, Page Up and Page Down send their number, with Shift, Control and Option where held.
   - `optionEscapeStops`: it stops control and isn't sent. Escape alone is sent.
   - `commandStaysOnTheMac`: Command-W, Command-Q, Command-Tab and Command-comma send nothing; Command-C, V, X and A send `key` with `ctrl`.
-  - `commandIsOrdinaryWhenNotControlling`: Command-C then sends nothing.
+  - `keysNeedTheArea`: with the area neither clicked nor locked, keys and Command-C send nothing.
   - `heldKeyRepeats`: a repeated key event sends the key again.
   - `saysWhenTypingIsOff`: with `acceptsTyping` false, the window shows "To type, open a text field on the phone."; with true or nil it doesn't.
 - [ ] **Step 2:** Run `scripts/test --filter ControlTests`. Expected: they fail.

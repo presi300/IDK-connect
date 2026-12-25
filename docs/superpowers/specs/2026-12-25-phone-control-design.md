@@ -27,25 +27,28 @@ The phone lies next to the owner, who wants to use it without picking it up: mov
 
 - The panel gets a **Control phone** button while the phone is connected, if the phone says that it accepts input. That can mean typing alone. It opens a small window and closes the panel. A window, because the panel closes as soon as something else is clicked. **[call]**
 - It has a large trackpad area, and **Back**, **Home** and **Recent apps** below it. Opened again, it comes to the front. There is one window, for one phone. **[call]**
-- Before use, the area says: "Click here to control <phone>".
-- After a click, the Mac's pointer is hidden and stays where it is, and movements and keys go to the phone. The area says: "Controlling <phone>. Press Option-Esc to stop." **[call]**
-- Control also stops by itself when another app or window comes to the front, the window closes, the Mac sleeps or locks, or the phone disconnects. The pointer is back at once, always.
+- **Ordinarily the area is a trackpad drawn on the screen**, as the owner asked after the trial: press and drag in it to move the phone's pointer, double-click to tap. The Mac's pointer stays free. The area says: "Drag to move. Double-click to tap." and "Click here, then type."
+- **Lock pointer** (Command-L) hides the Mac's pointer and keeps it where it is. Then every movement goes to the phone and one click taps. The area says: "Controlling <phone>. Press Option-Esc to stop."
+- Keys go to the phone while the window is in front and the area was clicked or is locked. The area then has a visible frame.
+- Locking also stops by itself when another app or window comes to the front, the window closes, the Mac sleeps or locks, or the phone disconnects. The pointer is back at once, always.
 - Shortcuts with Command stay with the Mac, so Command-Tab, Command-W and Command-Q work as usual. The exceptions are Command-C, V, X and A, which copy, paste, cut and select on the phone. **[call]**
 - macOS needs no extra permission for this, since the window only uses what it is given while it is in front.
 
 ## Pointer
 
-| On the Mac | On the phone |
-|---|---|
-| Move | the pointer moves |
-| Click | tap |
-| Press and move, or press for half a second | hold, then drag until released |
-| Secondary click | Back |
-| Scroll | scrolls the list or page |
+| On the phone | Ordinarily | Locked |
+|---|---|---|
+| Pointer moves | press and drag | move |
+| Tap | double-click | click |
+| Hold, then drag until released | double-click, keeping the second press down | press and move, or press for half a second |
+| Back | secondary click | secondary click |
+| Scroll | scroll over the area | scroll |
 
-- Back is sent as `backclick`, Home as `middleclick` and Recent apps as `forwardclick`. Not `rightclick`, which opens a menu instead on Android 16. A double click on the Mac is sent as two taps, because the phone takes `doubleclick` for Recent apps. Older versions of the phone's app may differ, so the trial tries each.
+- Ordinarily, one click only makes the area ready for typing. Nothing is sent. **[call]**
+
+- Back is sent as `backclick`, Home as `middleclick` and Recent apps as `forwardclick`. Not `rightclick`, which opens a menu instead on Android 16. A double click on the Mac is sent as two taps, because the phone takes `doubleclick` for Recent apps. The trial confirmed the buttons on the owner's phone as a whole.
 - The phone carries out only one thing per packet, so a click and a movement are never sent together.
-- macOS has already applied its acceleration, so none is added. The speed is set after the trial, so that one swipe crosses the phone's screen. **[call]**
+- macOS has already applied its acceleration, so none is added. The speed is 1.5 and scrolling is multiplied by 5, which the owner found fine in the trial.
 - The phone rounds every movement up to a whole pixel, so only whole pixels are sent and the rest is kept for the next one.
 - Movements are put together and sent at most 60 times a second. If the network can't keep up they are added up, so the pointer doesn't lag behind. A tap never overtakes the movement before it. **[call]**
 - A drag ends when control stops. If the phone is gone by then, its end can't be sent.
@@ -62,8 +65,8 @@ The phone lies next to the owner, who wants to use it without picking it up: mov
 
 The phone doesn't say whether pointer control is switched on. So the window doesn't claim that it works:
 
-- The first time, and under a **Not working?** button afterwards, it shows the steps: on the phone, open KDE Connect, choose this Mac, and turn on what it asks for remote control and for the keyboard. The exact words and names are taken from the owner's phone in the trial.
-- If the phone disconnects, the window says so, and control has to be started again by a click. Nothing is sent late.
+- The first time, and under a **Not working?** button afterwards, it shows the steps: on the phone, open KDE Connect, choose this Mac, and open **Plugin settings**, turn on **Mouse receiver** and **Keyboard receiver**, and allow what they ask for (Accessibility). The names are from the phone's app; the owner's version wasn't compared.
+- If the phone disconnects, the window says so, and the pointer has to be locked again by the user. Nothing is sent late.
 
 ## Building it
 
