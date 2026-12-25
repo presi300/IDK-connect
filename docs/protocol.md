@@ -180,6 +180,7 @@ From the phone, on connecting and when something changes. **[source]** The phone
 | `name` | The SIM or carrier, may be missing |
 | `slot` | Which SIM it is, may be missing |
 
+- **It can say `LTE` while the phone shows 5G.** The app sends the type of the data connection, without asking Android what the status bar shows **[source]**. Many 5G networks still run on an LTE connection, and Android then gives LTE as the type. The owner saw this difference **[phone]**; that this is the reason is likely, not proven.
 - SIMs that are off are left out, so the object can be empty.
 - There is no answer to a request for it in the Android app: the phone only sends it by itself.
 - IDK Connect sorts by `slot`, then by the number, shows the first two, and shows nothing for an empty report. **[choice]**
