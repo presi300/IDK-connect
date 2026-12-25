@@ -187,13 +187,16 @@ struct ClipboardMonitorTests {
   @Test func unseenCopyWinsOverConnect() async throws {
     await join(phone)
     try await copy(.text("first"))
+    clock.advance(by: .milliseconds(200))
     pasteboard.copy(.text("second"))
-    // Newer than the first, but older than the look that will find the second.
-    let old = Packet(type: "kdeconnect.clipboard.connect", body: ["content": .string("old"), "timestamp": .int(Int64(clock.date.timeIntervalSince1970 * 1000) + 200)])
+    let old = Packet(type: "kdeconnect.clipboard.connect", body: ["content": .string("old"), "timestamp": .int(Int64(clock.date.timeIntervalSince1970 * 1000) + 5000)])
     await monitor.receive(old, from: phone.key)
     #expect(pasteboard.written.isEmpty)
-    try await look()
-    try await eventually("sent") { phone.got == ["first", "second"] }
+    clock.advance(by: .milliseconds(300))
+    try await eventually("sent") {
+      if clock.isSleeping(for: .milliseconds(100)) { clock.advance(by: .milliseconds(100)) }
+      return phone.got == ["first", "second"]
+    }
   }
 
   @Test func ignoresNonsense() async throws {

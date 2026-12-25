@@ -38,9 +38,8 @@ public struct ClipboardHistory: Sendable {
   /// What a device had when it connected. Taken only if it is certainly newer than what is here.
   public mutating func received(_ new: String, copiedAt milliseconds: Int64, now: Date) -> Bool {
     guard milliseconds > 0, let changed else { return false }
-    var time = Date(timeIntervalSince1970: Double(milliseconds) / 1000)
-    // The device's clock is wrong.
-    if time > now.addingTimeInterval(60) { time = now }
+    // If it lies in the future, the device's clock is ahead.
+    let time = min(Date(timeIntervalSince1970: Double(milliseconds) / 1000), now)
     guard time > changed.upperBound else { return false }
     return take(new, at: time)
   }
