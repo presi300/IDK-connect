@@ -557,6 +557,32 @@ import Observation
     while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
   }
 
+  /// Notifications with a button being pressed, so that a second click doesn't press it twice.
+  private(set) var pressing: Set<BannerID> = []
+
+  func press(_ action: String, of notification: PhoneNotification, on device: DeviceSnapshot) async {
+    let banner = BannerID(device: device.id, notification: notification.id)
+    guard pressing.insert(banner).inserted else { return }
+    let problem = await press(action, of: banner)
+    pressing.remove(banner)
+    if let problem { say(problem, for: .seconds(6)) } else { say("Sent to \(device.name)") }
+  }
+
+  /// Returns what went wrong. It is never tried again later, since a late "Delete" could surprise.
+  private func press(_ action: String, of banner: BannerID) async -> String? {
+    let name = snapshot.devices.first { $0.id == banner.device }?.name ?? "The phone"
+    do {
+      try await manager.press(action, of: banner.notification, on: banner.device)
+      return nil
+    } catch ManagerError.changed {
+      return "That notification has changed."
+    } catch ManagerError.notConnected {
+      return "It couldn't be sent. \(name) isn't connected."
+    } catch {
+      return "It may not have reached \(name). Check the phone before trying again."
+    }
+  }
+
   /// Does what the user chose in a banner. That may have started the app, so the phone gets a moment to connect.
   func respond(to response: BannerResponse) async {
     switch response.choice {
@@ -565,6 +591,12 @@ import Observation
       await wait(for: patience.connection) { current(response.notification, response.device) != nil }
       guard current(response.notification, response.device)?.isClearable == true else { return }
       try? await manager.dismiss(response.notification, on: response.device)
+    case .action(let action):
+      await wait(for: patience.connection) { isConnected(response.device) }
+      if isConnected(response.device) { await wait(for: patience.list) { current(response.notification, response.device) != nil } }
+      guard let problem = await press(action, of: BannerID(device: response.device, notification: response.notification)) else { return }
+      let name = snapshot.devices.first { $0.id == response.device }?.name ?? "your phone"
+      await notifier.notify(title: "Not sent to \(name)", body: problem, id: LocalNotifier.unsentPrefix + UUID().uuidString)
     case .reply(let text):
       guard !isBlank(text) else { return }
       let reply = UnsentReply(deviceID: response.device, notificationID: response.notification, title: response.title, text: text)

@@ -11,7 +11,7 @@ public protocol NotificationPresenter: Sendable {
 /// Follows the notifications on the phone.
 public actor NotificationHandler: FeatureHandler {
   public static let receives: Set<String> = ["kdeconnect.notification"]
-  public static let sends: Set<String> = ["kdeconnect.notification.request", "kdeconnect.notification.reply"]
+  public static let sends: Set<String> = ["kdeconnect.notification.request", "kdeconnect.notification.reply", "kdeconnect.notification.action"]
 
   /// How long a banner waits for its icon.
   private static let iconPatience: Duration = .seconds(1)

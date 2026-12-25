@@ -10,6 +10,8 @@ public struct PhoneNotification: Sendable, Equatable, Identifiable {
   public var isSilent = false
   /// Present if it can be answered.
   public var replyID: String?
+  /// Its other buttons, exactly as the phone named them. The phone tells them apart by name.
+  public var actions: [String] = []
   public var iconHash: String?
   /// The saved icon.
   public var icon: URL?
@@ -56,6 +58,7 @@ public struct NotificationList: Sendable {
     new.isClearable = packet.bool("isClearable") ?? false
     new.isSilent = packet.bool("silent") ?? false
     new.replyID = packet.string("requestReplyId").flatMap { $0.isEmpty ? nil : $0 }
+    new.actions = Self.actions(packet)
     new.iconHash = packet.string("payloadHash").flatMap(Self.safeHash)
 
     let sent = Self.time(packet).map { min($0, now) }
@@ -81,6 +84,17 @@ public struct NotificationList: Sendable {
 
   public mutating func setIcon(_ icon: URL, hash: String) {
     for index in all.indices where all[index].iconHash == hash { all[index].icon = icon }
+  }
+
+  /// Those that can be pressed. A shortened name couldn't be sent back, so long ones are left out.
+  private static func actions(_ packet: Packet) -> [String] {
+    var names: [String] = []
+    for name in packet.strings("actions") ?? [] where name.utf8.count <= 800 && name.count <= 200 {
+      guard !names.contains(name), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+      names.append(name)
+      if names.count == 3 { break }
+    }
+    return names
   }
 
   private static func text(_ packet: Packet, _ key: String, _ longest: Int) -> String {

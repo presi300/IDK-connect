@@ -104,11 +104,17 @@ if CommandLine.arguments.contains("--notify") {
       "time": .string(String(Int(Date().timeIntervalSince1970 * 1000)))].merging(more) { $1 })
   }
   let icon = Array(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR42u3OIQEAAAgDMOIQkbB0gRg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAcerfPsiAn+fgkAAAAASUVORK5CYII=")!)
-  try await phone.send(notification("chat", "Ann", "Are you coming?", ["requestReplyId": .string("reply-1"), "payloadHash": .string("a1b2c3")]), payload: icon)
+  try await phone.send(notification("chat", "Ann", "Are you coming?", ["requestReplyId": .string("reply-1"), "actions": .array([.string("Mark as read"), .string("Archive")]), "payloadHash": .string("a1b2c3")]), payload: icon)
   try await phone.send(notification("plain", "Download finished", "holiday.jpg"))
   try await phone.send(notification("fixed", "Backup running", "This can't be dismissed", ["isClearable": .bool(false)]))
   try await phone.send(notification("short", "Gone soon", "The phone takes this back after 5 seconds"))
   print("sent 4 notifications")
+  Task {
+    while true {
+      let press = try await phone.received("kdeconnect.notification.action", within: .seconds(86_400))
+      print("pressed \(press.string("action") ?? "nothing") of \(press.string("key") ?? "nothing")")
+    }
+  }
   Task {
     while true {
       let reply = try await phone.received("kdeconnect.notification.reply", within: .seconds(86_400))

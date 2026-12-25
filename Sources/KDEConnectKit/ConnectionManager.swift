@@ -70,7 +70,7 @@ public struct ManagerSnapshot: Sendable, Equatable {
   }
 }
 
-public enum ManagerError: Error, Equatable { case notConnected, invalidAddress, notConfirmed }
+public enum ManagerError: Error, Equatable { case notConnected, invalidAddress, notConfirmed, changed }
 
 /// Finds paired devices, connects to them and keeps them connected. The only owner of device state.
 ///
@@ -805,6 +805,13 @@ public actor ConnectionManager {
     guard trusted[id] != nil, let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
     let packet = Packet(type: "kdeconnect.notification.reply", body: ["requestReplyId": .string(replyID), "message": .string(text)])
     try await link.sendConfirmed(packet, within: limit)
+  }
+
+  /// Presses one of a notification's buttons. Throws `changed` if the device no longer has that button.
+  public func press(_ action: String, of notificationID: String, on id: String) async throws {
+    guard let device = devices[id], device.liveLink != nil else { throw ManagerError.notConnected }
+    guard device.notifications.contains(where: { $0.id == notificationID && $0.actions.contains(action) }) else { throw ManagerError.changed }
+    try await sendConfirmed(Packet(type: "kdeconnect.notification.action", body: ["key": .string(notificationID), "action": .string(action)]), to: id)
   }
 
   // MARK: Sharing

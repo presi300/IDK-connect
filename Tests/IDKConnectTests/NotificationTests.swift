@@ -38,10 +38,52 @@ struct BannerTests {
   }
 
   @Test func categories() throws {
-    let categories = Dictionary(uniqueKeysWithValues: Banner.categories.map { ($0.identifier, $0) })
-    #expect(categories[Banner.plainCategory]?.actions.isEmpty == true)
-    #expect(categories[Banner.replyCategory]?.actions.first is UNTextInputNotificationAction)
-    #expect(categories.count == 2 && categories.values.allSatisfy { $0.options.contains(.customDismissAction) })
+    let plain = Banner.category(replies: false, actions: []), reply = Banner.category(replies: true, actions: [])
+    #expect(plain.identifier == Banner.plainCategory && plain.actions.isEmpty)
+    #expect(reply.identifier == Banner.replyCategory && reply.actions.first is UNTextInputNotificationAction)
+    let full = Banner.category(replies: true, actions: ["reply", "Archive"])
+    #expect(full.actions.map(\.title) == ["Reply", "reply", "Archive"])
+    #expect(Set(full.actions.map(\.identifier)).count == 3, "the phone's button can't be taken for our own")
+    #expect([plain, reply, full].allSatisfy { $0.options.contains(.customDismissAction) })
+    #expect(full.identifier == Banner.category(replies: true, actions: ["reply", "Archive"]).identifier)
+    #expect(!full.identifier.contains("Archive"), "macOS may write it to its log")
+    let others = [plain, reply, full, Banner.category(replies: false, actions: ["reply", "Archive"]), Banner.category(replies: true, actions: ["Archive", "reply"]),
+                  Banner.category(replies: true, actions: ["reply|Archive"]), Banner.category(replies: true, actions: ["replyArchive"])]
+    #expect(Set(others.map(\.identifier)).count == others.count)
+  }
+
+  @Test func categoriesAreLimited() {
+    var categories = BannerCategories()
+    let usual: Set = [Banner.plainCategory, Banner.replyCategory]
+    func category(_ number: Int) -> UNNotificationCategory { Banner.category(replies: false, actions: ["\(number)"]) }
+    var identifiers: Set<String> { Set(categories.all.map(\.identifier)) }
+    func add(_ category: UNNotificationCategory) -> Bool { categories.add(category) }
+    #expect(identifiers == usual)
+    #expect(!add(Banner.category(replies: true, actions: [])))
+    for number in 1...BannerCategories.most { #expect(add(category(number))) }
+    #expect(!add(category(1)))
+    // The first has just been used again, so the second is the oldest.
+    #expect(add(category(41)))
+    #expect(identifiers == usual.union(([1] + Array(3...41)).map { category($0).identifier }))
+    // After a new launch, those from before are still there.
+    var next = BannerCategories(known: categories.all)
+    #expect(Set(next.all.map(\.identifier)) == identifiers)
+    let isNew = next.add(category(42))
+    #expect(isNew)
+    #expect(next.all.count == BannerCategories.most + 2 && usual.isSubset(of: next.all.map(\.identifier)))
+  }
+
+  @Test func bannerButtons() {
+    var notification = notification(replyID: "r")
+    notification.actions = ["reply", "Archive"]
+    let content = Banner.content(notification, from: device)
+    #expect(content.categoryIdentifier == Banner.category(replies: true, actions: ["reply", "Archive"]).identifier)
+    let identifier = BannerID(device: device, notification: "n").identifier
+    let actions = Banner.category(replies: true, actions: ["reply", "Archive"]).actions.map(\.identifier)
+    let choices = actions.map { BannerResponse(action: $0, text: "x", content: content, identifier: identifier)?.choice }
+    #expect(choices == [.reply("x"), .action("reply"), .action("Archive")])
+    #expect(BannerResponse(action: "action-2", text: nil, content: content, identifier: identifier) == nil)
+    #expect(BannerResponse(action: "action--1", text: nil, content: content, identifier: identifier) == nil)
   }
 
   @Test func responses() {
@@ -71,11 +113,12 @@ struct NotificationTests {
     phone = try SimulatedPhone()
   }
 
-  private func notify(_ id: String = "a", replyID: String? = "r1", clearable: Bool = true) async throws {
+  private func notify(_ id: String = "a", replyID: String? = "r1", clearable: Bool = true, actions: [String] = []) async throws {
     var body: [String: JSONValue] = ["id": .string(id), "appName": .string("Chat"), "title": .string("Ann"), "text": .string("Hi"), "isClearable": .bool(clearable)]
     if let replyID { body["requestReplyId"] = .string(replyID) }
+    if !actions.isEmpty { body["actions"] = .array(actions.map { .string($0) }) }
     try await phone.send(Packet(type: "kdeconnect.notification", body: body))
-    try await app.soon("listed") { try app.device.notifications.contains { $0.id == id && $0.replyID == replyID } }
+    try await app.soon("listed") { try app.device.notifications.contains { $0.id == id && $0.replyID == replyID && $0.actions == actions } }
   }
 
   /// Connects, and takes the request for the list out of the way.
@@ -242,6 +285,78 @@ struct NotificationTests {
     #expect(try await phone.received("kdeconnect.notification.request").body == ["cancel": .string("a")])
     try await app.soon("gone") { try app.device.notifications.map(\.id) == ["fixed"] }
     await #expect(throws: (any Error).self) { try await phone.received("kdeconnect.notification.request", within: .milliseconds(200)) }
+    await app.stop(phone)
+  }
+
+  // MARK: Buttons
+
+  private func nothingIsPressed() async {
+    await #expect(throws: (any Error).self) { try await phone.received("kdeconnect.notification.action", within: .milliseconds(200)) }
+  }
+
+  @Test func pressesAButton() async throws {
+    try await start()
+    try await notify(actions: ["Mark as read 👍", "Archive"])
+    let hosted = try await Hosted(PanelView(model: model))
+    #expect(hosted.elements.contains { $0.role == "AXButton" && $0.name == "Archive, Ann" })
+    await model.press("Mark as read 👍", of: try first(), on: try app.device)
+    #expect(try await phone.received("kdeconnect.notification.action").body == ["key": .string("a"), "action": .string("Mark as read 👍")])
+    #expect(model.result == "Sent to Test Phone")
+    #expect(try app.device.notifications.count == 1, "it stays until the phone removes it")
+    await model.respond(to: try await banner(.action("Archive")))
+    #expect(try await phone.received("kdeconnect.notification.action").string("action") == "Archive")
+    #expect(app.banners.notices.isEmpty)
+    await app.stop(phone)
+  }
+
+  @Test func pressNeedsTheNotification() async throws {
+    try await start()
+    try await notify(actions: ["Archive"])
+    let (old, device) = (try first(), try app.device)
+    try await notify(actions: ["Delete"])
+    await model.press("Archive", of: old, on: device)
+    #expect(model.result == "That notification has changed.")
+    await model.respond(to: try await banner(.action("Archive")))
+    #expect(app.banners.notices == ["Not sent to Test Phone"])
+    try await phone.send(Packet(type: "kdeconnect.notification", body: ["id": .string("a"), "isCancel": .bool(true)]))
+    try await app.soon("gone") { try app.device.notifications.isEmpty }
+    await model.press("Delete", of: old, on: device)
+    #expect(model.result == "That notification has changed.")
+    await nothingIsPressed()
+    await app.stop(phone)
+  }
+
+  @Test func pressNeedsAConnection() async throws {
+    try await start()
+    try await notify(actions: ["Delete"])
+    let (notification, device) = (try first(), try app.device)
+    try await disconnect()
+    await model.press("Delete", of: notification, on: device)
+    #expect(model.result == "It couldn't be sent. Test Phone isn't connected.")
+    try await app.connect(phone)
+    try await notify(actions: ["Delete"])
+    await nothingIsPressed()
+    await app.stop(phone)
+  }
+
+  /// The press may have started the app.
+  @Test func bannerStartsTheApp() async throws {
+    try await start()
+    try await notify(actions: ["Archive"])
+    try await disconnect()
+    let response = try await banner(.action("Archive"))
+    model.patience = (.seconds(4), .seconds(4), .seconds(4))
+    let pressing = Task { [model] in await model.respond(to: response) }
+    try await app.connect(phone)
+    try await notify(actions: ["Archive"])
+    await pressing.value
+    #expect(try await phone.received("kdeconnect.notification.action").string("key") == "a")
+    #expect(app.banners.notices.isEmpty)
+
+    try await disconnect()
+    model.patience = (.milliseconds(100), .milliseconds(100), .milliseconds(500))
+    await model.respond(to: response)
+    #expect(app.banners.notices == ["Not sent to Test Phone"])
     await app.stop(phone)
   }
 

@@ -94,6 +94,23 @@ struct NotificationListTests {
     #expect(list.all.map(\.id) == (50..<150).reversed().map(String.init))
   }
 
+  private func names(_ names: [String]) -> [String: JSONValue] { ["actions": .array(names.map { .string($0) })] }
+
+  @Test func readsActions() {
+    var list = NotificationList()
+    func actions(_ body: [String: JSONValue]) -> [String]? {
+      _ = list.receive(packet("a", body), now: start)
+      return list.all.first?.actions
+    }
+    #expect(actions(names(["Mark as read", "", "Mark as read", "Archive", "Mute", "More"])) == ["Mark as read", "Archive", "Mute"])
+    #expect(actions([:]) == [], "an update without buttons removes them")
+    #expect(actions(["actions": .array([.int(1), .string("  "), .bool(true), .string(" Archive 👍 ")])]) == [" Archive 👍 "], "the name isn't changed")
+    #expect(actions(["actions": .string("Archive")]) == [])
+    // A shortened name couldn't be sent back.
+    #expect(actions(names([String(repeating: "x", count: 1_000_000), String(repeating: "x", count: 201), String(repeating: "x", count: 200)])) == [String(repeating: "x", count: 200)])
+    #expect(actions(names((0..<1000).map { "Button \($0)" })) == ["Button 0", "Button 1", "Button 2"])
+  }
+
   @Test func iconsStay() {
     var list = NotificationList()
     let icon = URL(filePath: "/icon.png")

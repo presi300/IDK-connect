@@ -14,6 +14,9 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
   private var center: UNUserNotificationCenter { .current() }
   private let openPanel: @MainActor @Sendable () -> Void
 
+  /// Registers the kinds of banners one after another, since macOS replaces them all each time.
+  private let registrar = CategoryRegistrar()
+
   /// Answering a banner can start the app, so a response may come before anyone can take it.
   @MainActor private var waiting: [BannerResponse] = []
   @MainActor private var waitingTargets: [BannerTarget] = []
@@ -36,7 +39,7 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
     self.openPanel = openPanel
     super.init()
     center.delegate = self
-    center.setNotificationCategories(Banner.categories)
+    Task { [registrar] in await registrar.start() }
   }
 
   /// Asks the user, if they haven't been asked yet.
@@ -106,6 +109,7 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
       try? FileManager.default.copyItem(at: icon, to: copy)
       if let attachment = try? UNNotificationAttachment(identifier: "icon", url: copy) { content.attachments = [attachment] }
     }
+    await registrar.register(replies: notification.replyID != nil, actions: notification.actions)
     try? await center.add(UNNotificationRequest(identifier: BannerID(device: device, notification: notification.id).identifier, content: content, trigger: nil))
   }
 
@@ -117,5 +121,41 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, UNUserN
 
   func shown(from device: String) async -> [String] {
     await center.deliveredNotifications().compactMap { BannerID(identifier: $0.request.identifier) }.filter { $0.device == device }.map(\.notification)
+  }
+}
+
+private actor CategoryRegistrar {
+  private var last: Task<BannerCategories, Never>?
+
+  func start() async { _ = await load().value }
+
+  /// Returns once macOS knows this kind.
+  func register(replies: Bool, actions: [String]) async {
+    let previous = load()
+    let next = Task {
+      var categories = await previous.value
+      if categories.add(Banner.category(replies: replies, actions: actions)) { await Self.tell(categories) }
+      return categories
+    }
+    last = next
+    _ = await next.value
+  }
+
+  private func load() -> Task<BannerCategories, Never> {
+    if let last { return last }
+    let first = Task {
+      let categories = BannerCategories(known: await UNUserNotificationCenter.current().notificationCategories())
+      await Self.tell(categories)
+      return categories
+    }
+    last = first
+    return first
+  }
+
+  private static func tell(_ categories: BannerCategories) async {
+    let center = UNUserNotificationCenter.current()
+    center.setNotificationCategories(categories.all)
+    // Setting them says nothing when it is done, but asking for them waits for it.
+    _ = await center.notificationCategories()
   }
 }

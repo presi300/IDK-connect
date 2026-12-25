@@ -40,14 +40,21 @@ private struct NotificationRow: View {
         // Not the draft itself, or each letter would draw every row again.
         if model.typing.contains(id) {
           ReplyField(model: model, device: device, notification: notification)
-        } else if model.sendingBanners.contains(id) {
-          Text("Sending…").foregroundStyle(Color.quiet)
-        } else if model.answered == id {
-          Text("Reply sent").foregroundStyle(Color.quiet)
-        } else if notification.replyID != nil {
-          Button("Reply") { model.drafts[id] = "" }
-            .buttonStyle(.borderless).foregroundStyle(Color.link).fontWeight(.medium)
-            .accessibilityLabel("Reply to \(notification.heading)")
+        } else {
+          WrappingRow(spacing: 14) {
+            if model.sendingBanners.contains(id) {
+              Text("Sending…").foregroundStyle(Color.quiet)
+            } else if model.answered == id {
+              Text("Reply sent").foregroundStyle(Color.quiet)
+            } else if notification.replyID != nil {
+              Button("Reply") { model.drafts[id] = "" }.accessibilityLabel("Reply to \(notification.heading)")
+            }
+            ForEach(notification.actions, id: \.self) { action in
+              Button { Task { await model.press(action, of: notification, on: device) } } label: { Text(action).lineLimit(1) }
+                .disabled(model.pressing.contains(id)).accessibilityLabel("\(action), \(notification.heading)").help(action)
+            }
+          }
+          .buttonStyle(.borderless).foregroundStyle(Color.link).fontWeight(.medium)
         }
       }
       if notification.isClearable {
@@ -96,6 +103,38 @@ private struct ReplyField: View {
   private func send() {
     guard let draft = model.drafts[id], !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     Task { await model.reply(draft, to: notification, on: device) }
+  }
+}
+
+/// Puts views next to each other, and starts a new line where they don't fit.
+struct WrappingRow: Layout {
+  var spacing: CGFloat
+  var lineSpacing: CGFloat = 4
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let frames = frames(subviews, width: proposal.width ?? .infinity)
+    return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for (view, frame) in zip(subviews, frames(subviews, width: bounds.width)) {
+      view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+    }
+  }
+
+  private func frames(_ subviews: Subviews, width: CGFloat) -> [CGRect] {
+    var frames: [CGRect] = []
+    var (x, y, height): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+    for view in subviews {
+      var size = view.sizeThatFits(.unspecified)
+      // One that is wider than the row gets a line of its own and is cut short.
+      size.width = min(size.width, width)
+      if x > 0, x + size.width > width { (x, y, height) = (0, y + height + lineSpacing, 0) }
+      frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+      x += size.width + spacing
+      height = max(height, size.height)
+    }
+    return frames
   }
 }
 
