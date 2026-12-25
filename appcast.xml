@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>IDK Connect</title>
+    <item>
+      <title>0.1.0-beta.2</title>
+      <pubDate>Fri, 25 Dec 2026 19:42:42 +0000</pubDate>
+      <sparkle:version>2</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[- IDK Connect now looks for new versions once a day and can install them itself. You can turn this off in Settings.]]></description>
+      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.1.0-beta.2/IDK-Connect-0.1.0-beta.2.dmg" type="application/octet-stream" sparkle:edSignature="apjam4aGYP84y5oJG7CWjA+28qP2r5ESxXudobsvckJ6EX8/wzBhmBuL1hGX/OBMONies1mDOOlE/TjRWg5EBA==" length="8030350"/>
+    </item>
+  </channel>
+</rss>
