@@ -193,10 +193,16 @@ import KDEConnectKit
     guard isConnected else { return }
     if sender == nil {
       senderNumber += 1
-      sender = manager.controlSession(deviceID) { [weak self, number = senderNumber] reason in Task { await self?.stopped(reason, number) } }
+      let number = senderNumber
+      sender = manager.controlSession(deviceID, onDoubt: { [weak self] in Task { await self?.doubt(number) } },
+                                      onStop: { [weak self] reason in Task { await self?.stopped(reason, number) } })
     }
     sender?.add(change)
   }
+
+  /// The phone connected anew, and what was sent just before may be lost.
+  private func doubt(_ number: Int) { if number == senderNumber, sender != nil { doubt() } }
+  func doubt() { notice = "\(deviceName) may not have got everything." }
 
   private func stopped(_ reason: StopReason, _ number: Int) {
     guard number == senderNumber, sender != nil else { return }

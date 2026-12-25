@@ -283,6 +283,63 @@ struct PhoneInputSenderTests {
     try await eventually("told") { clock.advance(by: .milliseconds(16)); return phone.stops == [.disconnected] }
   }
 
+  /// Two connections, the second of which replaces the first.
+  private final class Replacing: Sendable {
+    let state = Mutex((isReplaced: false, unconfirmed: 100, sent: [String](), doubts: 0, stops: [StopReason]()))
+    func replace() { state.withLock { $0.isReplaced = true } }
+    var sent: [String] { state.withLock { $0.sent } }
+    var doubts: Int { state.withLock { $0.doubts } }
+    var stops: [StopReason] { state.withLock { $0.stops } }
+    func sender(_ clock: ManualClock) -> PhoneInputSender {
+      PhoneInputSender(clock: clock, connect: {
+        let isSecond = self.state.withLock { $0.isReplaced }
+        return .init(unconfirmed: {
+          try self.state.withLock { state in
+            if state.isReplaced != isSecond { throw ManagerError.notConnected }
+            return isSecond || state.sent.isEmpty && state.unconfirmed < 1024 ? 0 : state.unconfirmed
+          }
+        }, send: { packet in self.state.withLock { $0.sent.append("\(isSecond ? 2 : 1) \(packet.string("key") ?? "")") } })
+      }, onDoubt: { self.state.withLock { $0.doubts += 1 } }, onStop: { reason in self.state.withLock { $0.stops.append(reason) } })
+    }
+  }
+
+  /// A letter typed just after the phone connected anew, before the one before it was confirmed.
+  @Test func continuesOnTheNewConnection() async throws {
+    let network = Replacing(), sender = network.sender(clock)
+    sender.add { $0.type("a") }
+    try await eventually("sent") { network.sent == ["1 a"] && clock.isSleeping(for: .milliseconds(16)) }
+    network.replace()
+    sender.add { $0.type("b") }
+    try await eventually("continued") { clock.advance(by: .milliseconds(16)); return network.sent == ["1 a", "2 b"] }
+    #expect(network.doubts == 1 && network.stops.isEmpty, "a may be lost")
+    sender.add { $0.type("c") }
+    try await eventually("goes on") { clock.advance(by: .milliseconds(16)); return network.sent.last == "2 c" }
+    #expect(network.doubts == 1 && network.stops.isEmpty)
+  }
+
+  @Test func saysWhenTheLastLetterMayBeLost() async throws {
+    let network = Replacing(), sender = network.sender(clock)
+    sender.add { $0.type("a") }
+    try await eventually("sent") { network.sent == ["1 a"] && clock.isSleeping(for: .milliseconds(16)) }
+    network.replace()
+    try await eventually("told") { clock.advance(by: .milliseconds(16)); return network.doubts == 1 }
+    sender.add { $0.type("b") }
+    try await eventually("still works") { clock.advance(by: .milliseconds(16)); return network.sent == ["1 a", "2 b"] }
+    #expect(network.stops.isEmpty)
+  }
+
+  /// It may have waited for long, and would arrive late.
+  @Test func whatWasHeldBackIsNotContinued() async throws {
+    let network = Replacing()
+    network.state.withLock { $0.unconfirmed = 5000 }
+    let sender = network.sender(clock)
+    sender.add { $0.type("late") }
+    try await eventually("held back") { clock.isSleeping(for: .milliseconds(16)) }
+    network.replace()
+    try await eventually("stopped") { clock.advance(by: .milliseconds(16)); return network.stops == [.disconnected] }
+    #expect(network.sent.isEmpty)
+  }
+
   /// What macOS has taken can no longer be taken back, so it must be little.
   @Test func clicksAndKeysWaitForTheNetwork() async throws {
     let sender = sender()

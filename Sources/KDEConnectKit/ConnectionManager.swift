@@ -852,14 +852,14 @@ public actor ConnectionManager {
   }
 
   /// Sends the user's input to the device.
-  public nonisolated func controlSession(_ id: String, onStop: @escaping @Sendable (StopReason) -> Void) -> PhoneInputSender {
+  public nonisolated func controlSession(_ id: String, onDoubt: @escaping @Sendable () -> Void = {}, onStop: @escaping @Sendable (StopReason) -> Void) -> PhoneInputSender {
     PhoneInputSender(clock: ContinuousClock(), connect: { [weak self] in
       guard let connection = await self?.controlConnection(id) else { throw ManagerError.notConnected }
       return connection
-    }, onStop: onStop)
+    }, onDoubt: onDoubt, onStop: onStop)
   }
 
-  /// The connection it has now. It isn't exchanged for a later one, so that nothing typed before arrives over that.
+  /// The connection it has now. It ends when the phone connects anew, and the sender then asks for that one.
   private func controlConnection(_ id: String) -> PhoneInputSender.Connection? {
     guard trusted[id] != nil, let link = devices[id]?.liveLink else { return nil }
     return .init(unconfirmed: { [weak self] in

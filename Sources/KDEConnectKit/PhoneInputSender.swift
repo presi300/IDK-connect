@@ -7,7 +7,7 @@ public enum StopReason: Sendable { case disconnected, notKeepingUp }
 ///
 /// Not an actor, so that what the user does is taken in at once and in order.
 public final class PhoneInputSender: Sendable {
-  /// Used for one run of input, until everything has arrived.
+  /// Used until everything has arrived, or until the phone connects anew.
   public struct Connection: Sendable {
     /// How many sent bytes the phone hasn't confirmed. Throws once the connection isn't in use any more.
     let unconfirmed: @Sendable () async throws -> Int
@@ -15,10 +15,11 @@ public final class PhoneInputSender: Sendable {
   }
   private let core: Core
 
-  public init(input: PhoneInput = PhoneInput(), clock: any Clock<Duration>, connect: @escaping @Sendable () async throws -> Connection, onStop: @escaping @Sendable (StopReason) -> Void) {
+  /// `onDoubt` is called when the last input may be lost but control goes on, and `onStop` when it has ended.
+  public init(input: PhoneInput = PhoneInput(), clock: any Clock<Duration>, connect: @escaping @Sendable () async throws -> Connection, onDoubt: @escaping @Sendable () -> Void = {}, onStop: @escaping @Sendable (StopReason) -> Void) {
     core = Core(input: input, onStop: onStop)
     // It isn't cancelled, because it may still have to end a drag.
-    Task { [core] in await core.run(clock: clock, connect: connect) }
+    Task { [core] in await core.run(clock: clock, connect: connect, onDoubt: onDoubt) }
   }
 
   deinit { core.finish() }
@@ -69,12 +70,22 @@ public final class PhoneInputSender: Sendable {
 
     private func stop(_ reason: StopReason) { if finish() { onStop(reason) } }
 
-    func run(clock: any Clock<Duration>, connect: @Sendable () async throws -> Connection) async {
+    func run(clock: any Clock<Duration>, connect: @Sendable () async throws -> Connection, onDoubt: @Sendable () -> Void) async {
       for await _ in wakes where state.withLock({ $0.input.isWaiting }) {
-        guard let connection = try? await connect() else { return stop(.disconnected) }
+        guard var connection = try? await connect() else { return stop(.disconnected) }
+        /// What the last look at this connection showed.
+        var last: Int?
         while true {
-          // If it was replaced before everything arrived, the user hears that something is missing.
-          guard let unconfirmed = try? await connection.unconfirmed() else { return stop(.disconnected) }
+          guard let unconfirmed = try? await connection.unconfirmed() else {
+            // The phone may have connected anew. What was held back until now would arrive late, but the rest is
+            // from this moment.
+            guard let before = last, before < Self.mostUnconfirmed, let new = try? await connect() else { return stop(.disconnected) }
+            // The old connection can't be asked any more whether the last of it arrived.
+            if before > 0 { onDoubt() }
+            (connection, last) = (new, nil)
+            continue
+          }
+          last = unconfirmed
           let (packet, isWaiting) = state.withLock { state in
             (unconfirmed < Self.mostUnconfirmed ? state.input.next() : nil, state.input.isWaiting)
           }

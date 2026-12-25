@@ -277,6 +277,20 @@ struct ControlTests {
     await app.stop(phone)
   }
 
+  @Test func doubtDoesNotEndControl() async throws {
+    let control = try await start()
+    control.press(clicks: 1)
+    control.lift()
+    control.type("a")
+    control.doubt()
+    #expect(control.notice == "Test Phone may not have got everything." && control.hasKeys)
+    control.type("b")
+    #expect(try await bodies(2) == ["key a", "key b"])
+    control.press(clicks: 1)
+    #expect(control.notice == nil)
+    await app.stop(phone)
+  }
+
   // MARK: In a real window
 
   /// Never shown.
