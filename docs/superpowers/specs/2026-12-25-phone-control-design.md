@@ -1,0 +1,93 @@
+# Controlling the phone from the Mac
+
+Date: 2026-12-25. Status: waiting for the owner's approval. Adds to the [version 1 design](2026-12-24-idk-connect-mac-design.md), whose priorities and rules still apply.
+
+Lines marked **[call]** are the builder's choice. What is said about the phone comes from reading its app's current source, not from trying it, unless marked otherwise.
+
+## Intent
+
+The phone lies next to the owner, who wants to use it without picking it up: move around, tap, and above all type with the Mac's keyboard. The owner looks at the phone, not at the Mac.
+
+## Scope
+
+- Move a pointer on the phone, tap, hold, drag and scroll with the Mac's trackpad or mouse
+- Back, Home and Recent apps
+- Type into the phone's open text field
+
+**Not included:** showing the phone's screen, controlling it from another room, unlocking it, controlling two phones at once, and gestures with several fingers such as pinching.
+
+**It would be a failure if** the Mac's pointer or keyboard got stuck in the window, if something typed for the Mac reached the phone, or if the window looked ready while the phone ignored everything.
+
+## Approaches considered
+
+1. **Trackpad and keyboard through KDE Connect. Chosen by the owner.** Uses the connection that is there. The phone needs one or two switches.
+2. **The phone's screen in a window,** with a tool such as scrcpy. Shows everything, but needs developer options and USB debugging, which give the Mac far deeper access, and a second connection to look after.
+
+## The window
+
+- The panel gets a **Control phone** button while the phone is connected, if the phone says that it accepts input. It opens a small window and closes the panel. A window, because the panel closes as soon as something else is clicked. **[call]**
+- It has a large trackpad area, and **Back**, **Home** and **Recent apps** below it. Opened again, it comes to the front. There is one window, for one phone. **[call]**
+- Before use, the area says: "Click here to control <phone>".
+- After a click, the Mac's pointer is hidden and stays where it is, and movements and keys go to the phone. The area says: "Controlling <phone>. Press Option-Esc to stop." **[call]**
+- Control also stops by itself when another app or window comes to the front, the window closes, the Mac sleeps or locks, or the phone disconnects. The pointer is back at once, always.
+- Shortcuts with Command stay with the Mac, so Command-Tab, Command-W and Command-Q work as usual. The exceptions are Command-C, V, X and A, which copy, paste, cut and select on the phone. **[call]**
+- macOS needs no extra permission for this, since the window only uses what it is given while it is in front.
+
+## Pointer
+
+| On the Mac | On the phone |
+|---|---|
+| Move | the pointer moves |
+| Click | tap |
+| Press and move, or press for half a second | hold, then drag until released |
+| Secondary click | Back |
+| Scroll | scrolls the list or page |
+
+- macOS has already applied its acceleration, so none is added. The speed is set after the trial, so that one swipe crosses the phone's screen. **[call]**
+- The phone rounds every movement up to a whole pixel, so only whole pixels are sent and the rest is kept for the next one.
+- Movements are put together and sent at most 60 times a second. If the network can't keep up they are added up, so the pointer doesn't lag behind. A tap never overtakes the movement before it. **[call]**
+- A drag ends when control stops. If the phone is gone by then, its end can't be sent.
+- The phone scrolls in steps, so scrolling won't be as smooth as with a finger.
+
+## Keyboard
+
+- Text goes to the phone as macOS produces it, so accents and other layouts work. Return, Delete, Tab, Escape, arrows and the other special keys are sent as such.
+- It only works while a text field is open on the phone. Older versions of its app also need KDE Connect's own keyboard to be shown.
+- The phone can tell whether it accepts typing. If it says no, the window says: "To type, open a text field on the phone." **[call]**
+- What is typed is never logged, nor its length, and is never kept to be sent later.
+
+## When nothing happens
+
+The phone doesn't say whether pointer control is switched on. So the window doesn't claim that it works:
+
+- The first time, and under a **Not working?** button afterwards, it shows the steps: on the phone, open KDE Connect, choose this Mac, and turn on what it asks for remote control and for the keyboard. The exact words and names are taken from the owner's phone in the trial.
+- If the phone disconnects, the window says so, and control has to be started again by a click. Nothing is sent late.
+
+## Building it
+
+- `PhoneInput` in `KDEConnectKit`: a plain value that turns movements, clicks and keys into packets, with whole pixels, joining and order. Tested without a phone.
+- A feature handler that announces `kdeconnect.mousepad.request` and listens to the phone's `keyboardstate`. The Mac's own `keyboardstate` for the other direction stays as it is.
+- The window and its trackpad area in the app. Holding and releasing the Mac's pointer sits behind a small protocol, so that every way of stopping can be tested without touching the real pointer.
+
+Order:
+
+1. **Trial with the owner's phone**, with a small test window: does the pointer move, tap, drag and scroll; what do the buttons do; does typing work, with accents, emoji and Return; which switches are needed and what they are called; what happens while the phone is locked; does the phone offer pointer control at all before its switch is on. Update `protocol.md` and this design. **If the pointer doesn't work on this phone, stop and ask the owner whether typing alone is worth it.**
+2. Pointer and window
+3. Keyboard
+4. One independent review and the checks below
+
+The branch also contains the measurement of remote input that was added while looking into the choppy Wi-Fi. It logs only counts and gaps, and stays, since it tells a slow network from a slow app.
+
+## Testing
+
+Automated tests use the simulated phone and a pretend pointer. With the owner's phone:
+
+| Check | Expected |
+|---|---|
+| Open an app, scroll, go back, go home | works without touching the phone |
+| Write a message with accents, an emoji and a correction | arrives as typed |
+| Copy on the Mac, Command-V in the window | pasted on the phone |
+| Option-Esc, Command-Tab, closing the window, Wi-Fi off, during a drag | pointer and keyboard are back on the Mac at once |
+| Type in another app afterwards | nothing reaches the phone |
+| Pointer control switched off on the phone | the window tells how to turn it on |
+| 5 minutes of use | no lag that builds up |
