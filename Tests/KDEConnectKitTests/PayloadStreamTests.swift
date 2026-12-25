@@ -232,8 +232,10 @@ struct PayloadStreamTests {
 
   /// Everything has left the app, but part of it is still in this Mac's own buffers. That must not count as sent.
   @Test func writtenIsNotConfirmed() async throws {
+    // Measured: the phone's side has room for 1.0 to 1.6 MB, and this side for a few hundred KB more. Both vary, and macOS ignores smaller settings.
     var hasSeenIt = false
-    for size in stride(from: 200_000, through: 8_000_000, by: 200_000) where !hasSeenIt {
+    let sizes = Array(stride(from: 1_000_000, through: 1_800_000, by: 50_000))
+    for size in sizes + sizes + sizes where !hasSeenIt {
       let written = Mutex<Int64>(0)
       let (sending, packet) = try await offering(Self.pattern(size), pause: .milliseconds(200)) { count in written.withLock { $0 = count } }
       _ = try await phone.fetch(packet, fault: .stopReading)

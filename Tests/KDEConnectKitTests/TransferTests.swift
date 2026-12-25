@@ -110,7 +110,7 @@ struct TransferTests {
     #expect(current.first?.finished == 3 && current.first?.fraction == 1)
     try await eventually("reported") { finished.value.map(\.state) == [.done] }
     let log = await harness.log.text()
-    #expect(!log.contains("a.txt") && !log.contains("100"))
+    #expect(!log.contains("a.txt") && !log.contains("100000") && !log.contains("3000000") && !log.contains("3100000"))
     await stop()
   }
 

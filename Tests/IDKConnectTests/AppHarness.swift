@@ -52,7 +52,8 @@ final class RecordingBanners: AppNotifier, NotificationPresenter {
 /// The real code, on a clipboard of its own.
 @MainActor final class TestPasteboard: Clipboard {
   private let state = Mutex((access: PasteboardAccess.allowed, reads: 0, looks: 0))
-  let name = NSPasteboard.withUniqueName().name
+  /// `withUniqueName` goes by the clock, so two programs can get the same one.
+  let name = NSPasteboard.Name("idk-connect-test-\(UUID().uuidString)")
   private var real: MacPasteboard { MacPasteboard(NSPasteboard(name: name)) }
   var access: PasteboardAccess { get { state.withLock { $0.access } } set { state.withLock { $0.access = newValue } } }
   var reads: Int { state.withLock { $0.reads } }
