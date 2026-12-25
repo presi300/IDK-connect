@@ -143,6 +143,10 @@ struct DeviceSettingsView: View {
           Text("Call alerts")
           Text("KDE Connect on the phone needs access to phone calls and the call log, and to contacts for names.")
         }
+        Toggle(isOn: Binding(get: { device.settings.muteDuringCalls }, set: { model.setMuteDuringCalls($0, for: device) })) {
+          Text("Mute this Mac during calls")
+          Text("Sound comes back after the call. Nothing happens while an app uses the microphone.")
+        }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
           Text("When the phone drops below 20%")

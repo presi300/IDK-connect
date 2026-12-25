@@ -13,31 +13,27 @@ final class MacVolume: VolumeControl {
     var device = AudioObjectID(kAudioObjectUnknown)
   }
   private let state = Mutex(State())
-  private static let defaultDevice = address(kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal)
-  private static let volume = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput)
-  private static let mute = address(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput)
-
-  private static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-  }
+  private static let defaultDevice = AudioProperty.address(kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal)
+  private static let volume = AudioProperty.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput)
+  private static let mute = AudioProperty.address(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput)
 
   // MARK: Volume
 
   /// A muted Mac has level 0.
   func level() async -> Int? {
     let device = Self.currentDevice()
-    guard Self.isSettable(Self.volume, of: device), let volume: Float32 = Self.read(Self.volume, of: device, 0) else { return nil }
-    let isMuted = (Self.read(Self.mute, of: device, UInt32(0)) ?? 0) != 0
+    guard AudioProperty.isSettable(Self.volume, of: device), let volume: Float32 = AudioProperty.read(Self.volume, of: device, 0) else { return nil }
+    let isMuted = (AudioProperty.read(Self.mute, of: device, UInt32(0)) ?? 0) != 0
     return isMuted ? 0 : Int((min(max(volume, 0), 1) * 100).rounded())
   }
 
   /// Also unmutes, unless `level` is 0.
   func set(_ level: Int) async {
     let device = Self.currentDevice()
-    guard Self.isSettable(Self.volume, of: device) else { return }
-    Self.write(Float32(min(max(level, 0), 100)) / 100, to: Self.volume, of: device)
-    if level > 0, Self.isSettable(Self.mute, of: device), Self.read(Self.mute, of: device, UInt32(0)) == 1 {
-      Self.write(UInt32(0), to: Self.mute, of: device)
+    guard AudioProperty.isSettable(Self.volume, of: device) else { return }
+    AudioProperty.write(Float32(min(max(level, 0), 100)) / 100, to: Self.volume, of: device)
+    if level > 0, AudioProperty.isSettable(Self.mute, of: device), AudioProperty.read(Self.mute, of: device, UInt32(0)) == 1 {
+      AudioProperty.write(UInt32(0), to: Self.mute, of: device)
     }
   }
 
@@ -92,23 +88,7 @@ final class MacVolume: VolumeControl {
   // MARK: Core Audio
 
   private static func currentDevice() -> AudioObjectID {
-    read(defaultDevice, of: AudioObjectID(kAudioObjectSystemObject), AudioObjectID(kAudioObjectUnknown)) ?? AudioObjectID(kAudioObjectUnknown)
-  }
-
-  private static func isSettable(_ address: AudioObjectPropertyAddress, of object: AudioObjectID) -> Bool {
-    var address = address, isSettable = DarwinBoolean(false)
-    return AudioObjectHasProperty(object, &address) && AudioObjectIsPropertySettable(object, &address, &isSettable) == noErr && isSettable.boolValue
-  }
-
-  private static func read<Value: BitwiseCopyable>(_ address: AudioObjectPropertyAddress, of object: AudioObjectID, _ initial: Value) -> Value? {
-    var address = address, value = initial, size = UInt32(MemoryLayout<Value>.size)
-    guard AudioObjectHasProperty(object, &address), AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
-    return value
-  }
-
-  private static func write<Value: BitwiseCopyable>(_ value: Value, to address: AudioObjectPropertyAddress, of object: AudioObjectID) {
-    var address = address, value = value
-    AudioObjectSetPropertyData(object, &address, 0, nil, UInt32(MemoryLayout<Value>.size), &value)
+    AudioProperty.read(defaultDevice, of: AudioObjectID(kAudioObjectSystemObject), AudioObjectID(kAudioObjectUnknown)) ?? AudioObjectID(kAudioObjectUnknown)
   }
 
   private static func listen(_ address: AudioObjectPropertyAddress, of object: AudioObjectID, for owner: MacVolume) {

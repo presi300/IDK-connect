@@ -13,6 +13,21 @@ final class RecordingObserver: CallObserver {
   func phoneLost(_ id: String) async { list.withLock { $0.append("lost") } }
 }
 
+final class FakeCallSound: CallSound {
+  private let state = Mutex((isMuted: false, note: String?.none))
+  var isMuted: Bool { state.withLock { $0.isMuted } }
+  func current() async -> String? { "speakers" }
+  func isMuted(_ output: String) async -> Bool? { isMuted }
+  func setMuted(_ isMuted: Bool, _ output: String) async -> Bool {
+    state.withLock { $0.isMuted = isMuted }
+    return true
+  }
+  func isMicrophoneInUse() async -> Bool { false }
+  var outputsChanged: AsyncStream<Void> { AsyncStream { _ in } }
+  var note: String? { get async { state.withLock { $0.note } } }
+  func setNote(_ note: String?) async { state.withLock { $0.note = note } }
+}
+
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct CallAlertTests {
   private let app: AppHarness
@@ -167,6 +182,51 @@ struct CallAlertTests {
     try await app.connect(phone)
     try await call("talking", over: true)
     try await app.soon("observed the end") { observer.events == ["started", "lost", "ended"] }
+    await app.stop(phone)
+  }
+
+  // MARK: Muting
+
+  /// Connects the model to a muter as the app does.
+  private func muting(_ sound: FakeCallSound) throws -> AppHarness {
+    let shown = Mutex<AppModel?>(nil)
+    let muter = CallMuter(sound: sound, clock: ContinuousClock()) { isMuted in
+      let model = shown.withLock { $0 }
+      await MainActor.run { model?.isMutedForCall = isMuted }
+    }
+    let app = try AppHarness(callObserver: muter)
+    shown.withLock { $0 = app.model }
+    app.model.unmute = { await muter.unmuteNow() }
+    app.model.stopMuting = { await muter.stop(for: $0) }
+    return app
+  }
+
+  @Test func panelUnmutes() async throws {
+    let sound = FakeCallSound(), app = try muting(sound)
+    var settings = DeviceSettings()
+    (settings.callAlerts, settings.muteDuringCalls) = (false, true)
+    try await app.start(phone, settings: settings)
+    try await call("talking")
+    try await app.soon("muted") { sound.isMuted && app.model.isMutedForCall }
+    let hosted = try await Hosted(PanelView(model: app.model))
+    #expect(hosted.elements.contains { $0.text.contains("This Mac is muted during the call") } && hosted.elements.contains { $0.role == "AXButton" && $0.name == "Unmute" })
+    await app.model.unmute()
+    #expect(!sound.isMuted)
+    try await app.soon("said") { !app.model.isMutedForCall }
+    let after = try await Hosted(PanelView(model: app.model))
+    #expect(!after.elements.contains { $0.name == "Unmute" })
+    await app.stop(phone)
+  }
+
+  @Test(arguments: [true, false]) func switchingOffOrUnpairingUnmutes(unpairing: Bool) async throws {
+    let sound = FakeCallSound(), app = try muting(sound)
+    try await app.start(phone)
+    app.model.setMuteDuringCalls(true, for: try app.device)
+    try await app.soon("on") { try app.device.settings.muteDuringCalls }
+    try await call("ringing")
+    try await app.soon("muted") { sound.isMuted }
+    if unpairing { app.model.unpair(try app.device) } else { app.model.setMuteDuringCalls(false, for: try app.device) }
+    try await app.soon("unmuted") { !sound.isMuted }
     await app.stop(phone)
   }
 

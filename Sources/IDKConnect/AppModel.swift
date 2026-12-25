@@ -691,6 +691,19 @@ import Observation
     Task { await manager.changeSettings(for: device.id) { $0.callAlerts = isOn } }
   }
 
+  /// Whether this Mac is muted because of a call.
+  var isMutedForCall = false
+  @ObservationIgnored var unmute: () async -> Void = {}
+  /// Ends muting for a phone that was unpaired, or for which it was switched off.
+  @ObservationIgnored var stopMuting: (String) async -> Void = { _ in }
+
+  func setMuteDuringCalls(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task {
+      await manager.changeSettings(for: device.id) { $0.muteDuringCalls = isOn }
+      if !isOn { await stopMuting(device.id) }
+    }
+  }
+
   // MARK: Ringing
 
   /// The device that the panel asks about before it rings.
@@ -789,7 +802,8 @@ import Observation
     }
     for id in paired.subtracting(pairedDevices.map(\.id)) {
       unsentReplies.removeAll { $0.deviceID == id }
-      Task { [forgetNotifications, transferrer] in
+      Task { [forgetNotifications, stopMuting, transferrer] in
+        await stopMuting(id)
         await transferrer.stop(id)
         await forgetNotifications(id)
       }

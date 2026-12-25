@@ -101,6 +101,8 @@ struct PanelPictures {
     await refused.sendClipboard(to: refused.selected!)
     let ringing = try model([phone(battery: 82)])
     ringing.askToRing(ringing.selected!)
+    let muted = try model([calling(.talking, "Ann Example")])
+    muted.isMutedForCall = true
     let dropping = try model([phone(battery: 82)])
     dropping.isDraggingOver = true
     let handed = try model([phone(battery: 82), phone(id: "b", name: "Work phone")])
@@ -113,6 +115,7 @@ struct PanelPictures {
       ("transfer-failed", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday.mov", total: 9, state: .failed(.connectionLost), finished: 2),
                                             .sample(deviceID: "a", direction: .fromDevice, name: "a.jpg", total: 9, state: .failed(.noAccessToDownloads))])),
       ("dropping", dropping),
+      ("call-muted", muted),
       ("call-ringing", try model([calling(.ringing, "Ann Example")])),
       ("call-unknown", try model([calling(.ringing, nil)])),
       ("call-talking", try model([calling(.talking, long)])),

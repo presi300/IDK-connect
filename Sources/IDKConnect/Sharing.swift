@@ -50,6 +50,7 @@ final class ModelShares: ShareReceiver {
   func text(_ text: String, from device: String) async { await model?.receivedText(text, from: device) }
   func link(_ link: String, from device: String) async { await model?.receivedLink(link, from: device) }
   func finished(_ transfer: Transfer) async { await model?.finished(transfer) }
+  func mutedForCall(_ isMuted: Bool) async { await MainActor.run { model?.isMutedForCall = isMuted } }
 }
 
 // MARK: Words

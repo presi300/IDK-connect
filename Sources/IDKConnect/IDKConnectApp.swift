@@ -19,6 +19,7 @@ enum IDKConnectApp {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
   private var manager: ConnectionManager?
   private var transfers: Transfers?
+  private var muter: CallMuter?
   private let finderService = FinderService()
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
@@ -66,8 +67,11 @@ enum IDKConnectApp {
     let inbox = FileInbox(incoming: directory.appending(path: "Incoming"), downloads: .downloadsDirectory)
     await inbox.removeLeftovers()
     let power = MacPower()
+    let muter = CallMuter(sound: MacCallSound(), clock: ContinuousClock()) { await shares.mutedForCall($0) }
+    self.muter = muter
+    await muter.recover()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
-                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), power: power, calls: notifier, log: log)
+                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), power: power, calls: notifier, callObserver: muter, log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
@@ -80,6 +84,8 @@ enum IDKConnectApp {
     let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom,
                          macName: identity.name, identityStore: identityStore, log: log, permission: permission, pasteboard: pasteboard, clipboard: clipboard, transfers: transfers)
     shares.model = model
+    model.unmute = { await muter.unmuteNow() }
+    model.stopMuting = { await muter.stop(for: $0) }
     model.macHasBattery = power.battery() != nil
     checkPermissions = {
       model.checkLoginItem()
@@ -182,12 +188,15 @@ enum IDKConnectApp {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let manager else { return .terminateNow }
-    self.manager = nil
+    guard let muter else { return .terminateNow }
+    let manager = manager
+    (self.muter, self.manager) = (nil, nil)
     // Closing properly lets the phone notice at once, but quitting must not wait for a phone that is gone.
     let stopping = Task { [transfers] in
+      // First, since this Mac must not stay muted. What isn't done in time is done at the next launch.
+      await muter.stopAll()
       await transfers?.stopAll()
-      await manager.stop()
+      await manager?.stop()
     }
     Task {
       await withTaskGroup(of: Void.self) { group in

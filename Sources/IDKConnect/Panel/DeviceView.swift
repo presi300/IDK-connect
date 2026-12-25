@@ -19,6 +19,7 @@ struct DeviceView: View {
         if let battery = device.battery { batteryText(battery).fixedSize() }
       }
       if let call = device.call { CallView(model: model, device: device, call: call) }
+      if model.isMutedForCall { MutedView(model: model) }
       if let replacement = model.replacement, replacement.new.id == device.id { ReplaceView(model: model, old: replacement.old) }
       if model.offer?.id == device.id { OfferView(model: model, device: device) }
       if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
