@@ -1,0 +1,47 @@
+#!/usr/bin/env swift
+// Draws the background of the disk image's window and writes Resources/installer.tiff, for ordinary and Retina screens.
+//   scripts/draw-installer
+import AppKit
+
+let root = URL(filePath: CommandLine.arguments[0]).deletingLastPathComponent().deletingLastPathComponent()
+/// Must match the window and the places of the icons in scripts/release.
+let size = NSSize(width: 640, height: 420), app = NSPoint(x: 170, y: 230), folder = NSPoint(x: 470, y: 230)
+
+func color(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double = 1) -> NSColor { NSColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: alpha) }
+func write(_ text: String, _ font: NSFont, _ ink: NSColor, y: Double) {
+  let text = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink])
+  text.draw(at: NSPoint(x: (size.width - text.size().width) / 2, y: y))
+}
+
+func draw(_ scale: Int) -> NSBitmapImageRep {
+  let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale, bitsPerSample: 8,
+                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    .retagging(with: .sRGB)!
+  image.size = size
+  NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
+  // The icon's colors, but much lighter, so that Finder's black names can be read.
+  NSGradient(colors: [color(255, 250, 254), color(240, 214, 235)])!.draw(in: NSRect(origin: .zero, size: size), relativeCenterPosition: .zero)
+  let ink = color(60, 25, 54)
+  write("Drag IDK Connect into Applications", .systemFont(ofSize: 20, weight: .semibold), ink, y: 364)
+
+  let arrow = NSBezierPath(), middle = (app.x + folder.x) / 2
+  arrow.move(to: NSPoint(x: middle - 34, y: app.y))
+  arrow.line(to: NSPoint(x: middle + 34, y: app.y))
+  arrow.move(to: NSPoint(x: middle + 14, y: app.y + 20))
+  arrow.line(to: NSPoint(x: middle + 34, y: app.y))
+  arrow.line(to: NSPoint(x: middle + 14, y: app.y - 20))
+  arrow.lineWidth = 8
+  arrow.lineCapStyle = .round
+  arrow.lineJoinStyle = .round
+  color(181, 78, 160).setStroke()
+  arrow.stroke()
+
+  let small = NSFont.systemFont(ofSize: 12.5)
+  write("macOS blocks the app the first time, because Apple hasn't checked it. To allow it, open", small, ink, y: 64)
+  write("System Settings > Privacy & Security, scroll down and click Open Anyway.", small, ink, y: 44)
+  return image
+}
+
+let image = NSImage(size: size)
+for scale in [1, 2] { image.addRepresentation(draw(scale)) }
+try image.tiffRepresentation(using: .lzw, factor: 0)!.write(to: root.appending(path: "Resources/installer.tiff"))

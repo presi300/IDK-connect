@@ -1,14 +1,11 @@
 #!/bin/bash
-# Builds the app and packs it for others: "build/IDK-Connect-<version>.zip". Publishes nothing.
+# Builds the app and packs it for others: "build/IDK-Connect-<version>.dmg". Publishes nothing.
 #   scripts/release
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -z "$(git status --porcelain)" ]] || { echo "there are changes that aren't committed" >&2; exit 1; }
 scripts/bundle --release
-app="build/IDK Connect.app" version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+app="build/IDK Connect.app"
 if grep -rqaF "$HOME" "$app"; then echo "the app contains the name of your home folder" >&2; exit 1; fi
-zip="build/IDK-Connect-$version.zip"
-rm -f "$zip"
-ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"
-shasum -a 256 "$zip"
+scripts/disk-image
 echo "from commit $(git rev-parse HEAD)"

@@ -1,0 +1,94 @@
+#!/usr/bin/env swift
+// Decides how the window of a mounted disk image looks, by writing the file in which Finder keeps that (.DS_Store).
+//   scripts/arrange-disk-image <volume>
+// Finder itself, when told to by a script, forgets the background on macOS 26. The format isn't documented by Apple.
+import Foundation
+
+let volume = CommandLine.arguments[1], background = volume + "/.background/installer.tiff"
+/// Must match scripts/draw-installer, which counts from the bottom. 28 is the title bar.
+let width = 640, height = 420 + 28, places = [("Applications", 470, 190), ("IDK Connect.app", 170, 190)]
+
+extension Data {
+  mutating func number(_ value: Int) { Swift.withUnsafeBytes(of: UInt32(value).bigEndian) { append(contentsOf: $0) } }
+  mutating func letters(_ text: String) { append(contentsOf: text.utf8) }
+  func padded(to size: Int) -> Data {
+    precondition(count <= size, "too long")
+    return self + Data(count: size - count)
+  }
+}
+func plist(_ values: [String: Any]) throws -> Data { try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0) }
+
+// Finder finds the picture by an old-fashioned alias, which AppleScript can still make.
+var problem: NSDictionary?
+let found = NSAppleScript(source: "POSIX file \"\(background)\" as alias")!.executeAndReturnError(&problem)
+guard problem == nil, let alias = found.coerce(toDescriptorType: 0x616c_6973 /* alis */)?.data, !alias.isEmpty else {
+  FileHandle.standardError.write(Data("no alias for \(background)\n".utf8))
+  exit(1)
+}
+let bookmark = try URL(filePath: background).bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+
+let window: [String: Any] = [
+  "WindowBounds": "{{300, 300}, {\(width), \(height)}}", "ShowSidebar": false, "ContainerShowSidebar": false, "ShowToolbar": false,
+  "ShowStatusBar": false, "ShowPathbar": false, "ShowTabView": false, "PreviewPaneVisibility": false, "SidebarWidth": 0,
+]
+let icons: [String: Any] = [
+  "viewOptionsVersion": 1, "backgroundType": 2, "backgroundImageAlias": alias, "backgroundColorRed": 1.0, "backgroundColorGreen": 1.0,
+  "backgroundColorBlue": 1.0, "arrangeBy": "none", "iconSize": 112.0, "textSize": 13.0, "labelOnBottom": true, "showIconPreview": true,
+  "showItemInfo": false, "gridSpacing": 100.0, "gridOffsetX": 0.0, "gridOffsetY": 0.0, "scrollPositionX": 0.0, "scrollPositionY": 0.0,
+]
+
+// Records, sorted by name and then by kind.
+var records: [Data] = []
+func record(_ name: String, _ kind: String, _ blob: Data?) {
+  var data = Data()
+  data.number(name.utf16.count)
+  for unit in name.utf16 { data.append(contentsOf: [UInt8(unit >> 8), UInt8(unit & 255)]) }
+  data.letters(kind)
+  if let blob {
+    data.letters("blob")
+    data.number(blob.count)
+    data.append(blob)
+  } else {
+    data.letters("long")
+    data.number(1)
+  }
+  records.append(data)
+}
+record(".", "bwsp", try plist(window))
+record(".", "icvp", try plist(icons))
+record(".", "pBBk", bookmark)
+record(".", "vSrn", nil)
+for (name, x, y) in places {
+  var place = Data()
+  for value in [x, y, 0xffff_ffff, 0xffff_0000] { place.number(value) }
+  record(name, "Iloc", place)
+}
+
+// The file is a small file system of blocks, whose sizes and places are powers of two: 32 bytes about the tree at 32,
+// 2048 about the blocks at 2048, and one page with all records at 8192.
+let pagePlace = 13
+var tree = Data(), page = Data(), blocks = Data(), file = Data()
+for value in [2, 0, records.count, 1, 4096] { tree.number(value) }
+for value in [0, records.count] { page.number(value) }
+for record in records { page.append(record) }
+for value in [3, 0] { blocks.number(value) }
+// The place and, in the lowest bits, the power of two of the size.
+let addresses = [2048 | 11, 32 | 5, 1 << pagePlace | pagePlace]
+for index in 0..<256 { blocks.number(index < addresses.count ? addresses[index] : 0) }
+blocks.number(1)
+blocks.append(4)
+blocks.letters("DSDB")
+blocks.number(1)
+// What is free, by size: everything between and after the blocks.
+for power in 0..<32 {
+  let isFree = (6...10).contains(power) || power == 12 || (14...30).contains(power)
+  blocks.number(isFree ? 1 : 0)
+  if isFree { blocks.number(1 << power) }
+}
+file.number(1)
+file.letters("Bud1")
+for value in [2048, 2048, 2048] { file.number(value) }
+file = file.padded(to: 4 + 32) + tree.padded(to: 32)
+file = file.padded(to: 4 + 2048) + blocks.padded(to: 2048)
+file = file.padded(to: 4 + (1 << pagePlace)) + page.padded(to: 1 << pagePlace)
+try file.write(to: URL(filePath: volume + "/.DS_Store"))

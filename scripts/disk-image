@@ -1,0 +1,33 @@
+#!/bin/bash
+# Packs "build/IDK Connect.app" into "build/IDK-Connect-<version>.dmg", which opens as a window for dragging the app
+# into Applications.
+#   scripts/disk-image
+set -euo pipefail
+cd "$(dirname "$0")/.."
+name="IDK Connect" app="build/IDK Connect.app" volume="/Volumes/IDK Connect"
+version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+result="build/IDK-Connect-$version.dmg"
+[[ ! -e "$volume" ]] || { echo "eject $volume first" >&2; exit 1; }
+
+work="$(mktemp -d)" isAttached=
+finish() { if [[ -n "$isAttached" ]]; then hdiutil detach -quiet -force "$volume" || true; fi; rm -rf "$work"; }
+trap finish EXIT
+mkdir -p "$work/content/.background"
+ditto --norsrc --noextattr "$app" "$work/content/$name.app"
+ln -s /Applications "$work/content/Applications"
+cp Resources/installer.tiff "$work/content/.background/installer.tiff"
+cp Resources/AppIcon.icns "$work/content/.VolumeIcon.icns"
+hdiutil create -quiet -volname "$name" -srcfolder "$work/content" -fs HFS+ -format UDRW "$work/writable.dmg"
+hdiutil attach -quiet -nobrowse -noautoopen "$work/writable.dmg"
+isAttached=1
+SetFile -a C "$volume"
+
+scripts/arrange-disk-image "$volume"
+rm -rf "$volume/.fseventsd" "$volume/.Trashes"
+sync
+for _ in 1 2 3 4 5; do if hdiutil detach -quiet "$volume"; then isAttached=; break; fi; sleep 1; done
+[[ -z "$isAttached" ]] || { echo "$volume is in use" >&2; exit 1; }
+rm -f "$result"
+hdiutil convert -quiet "$work/writable.dmg" -format UDZO -imagekey zlib-level=9 -o "$result"
+hdiutil verify -quiet "$result"
+shasum -a 256 "$result"

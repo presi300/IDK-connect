@@ -10,7 +10,7 @@ It is a native menu bar app for macOS 15 or later on Apple silicon, and works wi
 
 Test versions are under [Releases](https://github.com/presi300/IDK-connect/releases). They aren't checked by Apple, so macOS blocks the app the first time:
 
-1. Unzip it, move IDK Connect to your Applications folder and open it. macOS says that it can't check the app.
+1. Open the disk image, drag IDK Connect into Applications and open it from there. macOS says that it can't check the app.
 2. Open System Settings > Privacy & Security, scroll down and click Open Anyway.
 
 Quit the official KDE Connect app first, because both use the same ports.
@@ -22,7 +22,7 @@ You need Swift 6.2 or later, for example from Apple's Command Line Tools. Xcode 
 - `scripts/bundle --release` builds `build/IDK Connect.app`
 - `scripts/install` builds it and puts it into the Applications folder
 - `scripts/test` runs the tests
-- `scripts/release` packs the app for others
+- `scripts/release` packs the app into a disk image for others
 
 What is known about the protocol is in [docs/protocol.md](docs/protocol.md).
 
