@@ -51,7 +51,10 @@ public actor MacMediaHandler: FeatureHandler {
         await self?.reportVolume()
       }
     }
-    name = await playerName()
+    let name = await playerName()
+    // It may have disconnected meanwhile.
+    guard self.send != nil else { return }
+    self.name = name
     await sendPlayer()
   }
 

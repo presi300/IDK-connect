@@ -1,5 +1,7 @@
 import CoreGraphics
+import Foundation
 import KDEConnectKit
+import Synchronization
 import Testing
 @testable import IDKConnect
 
@@ -42,12 +44,35 @@ struct MacInputTests {
     }
   }
 
+  /// Another key's code could trigger another shortcut.
+  @Test func unknownShortcutsDoNothing() {
+    #expect(input.native(.shortcut("👍", .command)).isEmpty)
+  }
+
+  @Test func discardsTypingButNotTheMouse() async {
+    let posted = Mutex<[CGEventType]>([])
+    let isPosting = DispatchSemaphore(value: 0), mayGoOn = DispatchSemaphore(value: 0)
+    let input = MacInput(permission: FakePermission(), postNative: { event in
+      let isFirst = posted.withLock { $0.append(event.type); return $0.count == 1 }
+      if isFirst { isPosting.signal(); mayGoOn.wait() }
+    })
+    input.post(Array(repeating: .text("a"), count: 100) + [.button(.left, isDown: false, at: .zero, clicks: 1)])
+    await withCheckedContinuation { done in DispatchQueue.global().async { isPosting.wait(); done.resume() } }
+    input.discardTyping()
+    input.post([.text("b")])
+    mayGoOn.signal()
+    let expected: [CGEventType] = [.keyDown, .keyUp, .leftMouseUp, .keyDown, .keyUp]
+    for _ in 0..<500 where posted.withLock({ $0.count }) < expected.count { try? await Task.sleep(for: .milliseconds(2)) }
+    try? await Task.sleep(for: .milliseconds(30))
+    #expect(posted.withLock { $0 } == expected)
+  }
+
   @Test func keysAndShortcuts() {
     let left = input.native(.key(code: 123, .shift))
     #expect(left.count == 2 && left[0].getIntegerValueField(.keyboardEventKeycode) == 123 && left[0].flags.contains([.maskShift, .maskSecondaryFn]))
     let copy = input.native(.shortcut("C", .command))
     #expect(copy.count == 2 && copy[0].flags.contains(.maskCommand) && !copy[0].flags.contains(.maskShift))
-    let codes = currentLayouts().compactMap { keys(in: $0)["c"]?.code }
+    let codes = currentLayouts().compactMap { keys(in: $0, withCommand: true)["c"]?.code }
     #expect(copy[0].getIntegerValueField(.keyboardEventKeycode) == codes.first.map(Int64.init))
   }
 }

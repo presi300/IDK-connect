@@ -5,6 +5,8 @@ public protocol InputSink: Sendable {
   func surface() -> InputSurface
   /// Returns at once. Events are carried out in the order they were given.
   func post(_ events: [InputEvent])
+  /// Forgets keys and text that are still waiting.
+  func discardTyping()
 }
 
 /// Lets the device move the pointer and type.
@@ -21,7 +23,6 @@ public actor RemoteInputHandler: FeatureHandler {
     "key", "specialKey", "ctrl", "alt", "shift", "super",
   ]
   private var translator = InputTranslator()
-  private var timing = InputTiming()
 
   private static let keyboardState = Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)])
   private static let answerInterval: Duration = .milliseconds(15)
@@ -44,14 +45,12 @@ public actor RemoteInputHandler: FeatureHandler {
   }
 
   public func receive(_ packet: Packet) async {
-    guard sink.isAllowed else { return }
+    // Once disconnected, nothing would release a button.
+    guard send != nil, sink.isAllowed else { return }
     let time = uptime()
     let events = translator.translate(packet, on: sink.surface(), at: time)
     if !events.isEmpty { sink.post(events) }
-    if packet.body["dx"] != nil {
-      keepAwake(at: time)
-      if let summary = timing.add(at: time) { await log?.add("remote input: \(summary)") }
-    }
+    if packet.body["dx"] != nil { keepAwake(at: time) }
     // Their names only, since the values may be what the user typed. A few are enough to investigate.
     let news = Set(packet.body.keys).subtracting(Self.knownFields).subtracting(unknownFields)
     guard !news.isEmpty, unknownFields.count < 20 else { return }
@@ -60,6 +59,7 @@ public actor RemoteInputHandler: FeatureHandler {
   }
 
   public func disconnected() {
+    sink.discardTyping()
     letGo()
     stopAnswering()
   }
@@ -82,7 +82,7 @@ public actor RemoteInputHandler: FeatureHandler {
   }
 
   private func letGo() {
-    let events = translator.release(at: sink.surface().pointer)
+    let events = translator.release(on: sink.surface(), at: uptime())
     if !events.isEmpty { sink.post(events) }
   }
 }

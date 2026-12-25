@@ -19,6 +19,7 @@ private struct NoInput: InputSink {
   let isAllowed = true
   func surface() -> InputSurface { InputSurface(pointer: .zero, displays: []) }
   func post(_ events: [InputEvent]) {}
+  func discardTyping() {}
 }
 
 private struct NoMedia: VolumeControl, MediaKeys {
@@ -155,13 +156,35 @@ struct RemoteControlTests {
     let phone = try SimulatedPhone()
     try await start(phone)
     #expect(model.offer?.id == model.pairedDevices.first?.id && model.offer != nil)
-    model.answerOffer(accepts: accepts)
+    model.answerOffer(accepts: accepts, for: try device)
     try await soon("answered") { model.offer == nil }
     let id = await phone.identity.id
     try await soon("saved") { await trust.device(id: id)?.settings.hasSeenRemoteOffer == true }
     #expect(await trust.device(id: id)?.settings.remoteInput == accepts)
     #expect(permission.requests == (accepts ? 1 : 0))
     await stop(phone)
+  }
+
+  /// The panel may show another phone by the time the click arrives.
+  @Test func answersForThePhoneThatWasShown() async throws {
+    let phone = try SimulatedPhone()
+    let other = try DeviceIdentity.generate(name: "Other", type: .phone, now: .now)
+    await trust.save(TrustedDevice(id: other.id, name: "Other", type: .phone, certificateDER: other.certificateDER, protocolVersion: 8))
+    try await start(phone)
+    let id = await phone.identity.id
+    model.selectedID = id
+    #expect(model.offer?.id == id)
+    model.answerOffer(accepts: true, for: try #require(model.pairedDevices.first { $0.id == other.id }))
+    try await soon("answered") { await trust.device(id: other.id)?.settings.remoteInput == true }
+    #expect(await trust.device(id: id)?.settings.remoteInput == false)
+    await stop(phone)
+  }
+
+  /// The manager asks about every device that tries to connect, also unpaired ones.
+  @Test func askingLeavesNothingBehind() {
+    let features = Features(trust: trust, notifier: SilentNotifier(), permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia())
+    for number in 0..<50 { _ = features.make(FeatureContext(id: "\(number)", name: "Stranger", settings: .init())) }
+    #expect(features.alertCount == 0)
   }
 
   @Test func usingTheSwitchEndsTheOffer() async throws {

@@ -16,12 +16,12 @@ public actor BatteryHandler: FeatureHandler {
   private static let recovered = 25
 
   private let deviceName: String
-  private let alert: LowBatteryAlert
+  private let alert: @Sendable () -> LowBatteryAlert
   private let alertEnabled: @Sendable () async -> Bool
   private let notifier: any UserNotifier
   private let onChange: @Sendable (BatteryLevel?) async -> Void
 
-  public init(deviceName: String, alert: LowBatteryAlert, alertEnabled: @escaping @Sendable () async -> Bool,
+  public init(deviceName: String, alert: @escaping @Sendable () -> LowBatteryAlert, alertEnabled: @escaping @Sendable () async -> Bool,
               notifier: any UserNotifier, onChange: @escaping @Sendable (BatteryLevel?) async -> Void) {
     self.deviceName = deviceName
     self.alert = alert
@@ -43,6 +43,7 @@ public actor BatteryHandler: FeatureHandler {
   }
 
   private func alertIfNeeded(_ level: BatteryLevel) async {
+    let alert = alert()
     if level.charging || level.percent >= Self.recovered { alert.hasAlerted.withLock { $0 = false } }
     guard !level.charging, level.percent < Self.low, await alertEnabled() else { return }
     let isNews = alert.hasAlerted.withLock { hasAlerted in

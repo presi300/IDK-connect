@@ -10,6 +10,7 @@ private final class FakeVolume: VolumeControl {
   }
   private let state = Mutex(State())
   var sets: [Int] { state.withLock { $0.sets } }
+  var watchers: Int { state.withLock { $0.streams.count } }
   func level() async -> Int? { state.withLock { $0.level } }
   func set(_ level: Int) async { state.withLock { $0.sets.append(level) } }
   /// Changes it as if on the Mac.
@@ -122,6 +123,19 @@ struct MacMediaTests {
     try await Task.sleep(for: settle)
     #expect(sent.volumes == [-1])
     await handler.disconnected()
+  }
+
+  @Test func disconnectingWhileConnectingStops() async {
+    let (names, name) = AsyncStream<String>.makeStream()
+    let handler = MacMediaHandler(playerName: { for await name in names { return name }; return "" }, volume: volume, keys: keys, clock: ContinuousClock())
+    let connecting = Task { [sent] in await handler.connected { sent.add($0) } }
+    // Until it waits for the name, disconnecting would come first.
+    while volume.watchers == 0 { await Task.yield() }
+    await handler.disconnected()
+    name.yield("Studio")
+    await connecting.value
+    await handler.receive(Packet(type: "kdeconnect.mpris.request", body: ["player": .string("Studio"), "action": .string("PlayPause")]))
+    #expect(keys.pressed.isEmpty && sent.all.isEmpty)
   }
 
   @Test func stopsReportingAfterDisconnect() async throws {

@@ -4,6 +4,8 @@ import CoreGraphics
 public struct InputTranslator: Sendable {
   /// The most one packet can move or scroll.
   private static let longest = 10_000.0
+  /// The most characters one packet can type.
+  private static let mostCharacters = 10_000
   /// How far apart two clicks of a double click can be.
   private static let clickReach = 4.0
   /// How long macOS may take to report where it put the pointer.
@@ -42,7 +44,7 @@ public struct InputTranslator: Sendable {
   }
 
   /// What must be posted so that nothing stays pressed.
-  public mutating func release(at pointer: CGPoint) -> [InputEvent] { letGo(at: self.pointer?.point ?? pointer) }
+  public mutating func release(on surface: InputSurface, at time: Duration) -> [InputEvent] { letGo(at: position(on: surface, at: time)) }
 
   // MARK: Pointer
 
@@ -118,7 +120,7 @@ public struct InputTranslator: Sendable {
       return Self.specialKeys[number].map { [.key(code: $0, modifiers)] } ?? []
     }
     guard let text = packet.string("key"), !text.isEmpty else { return nil }
-    return text.map { character in
+    return text.prefix(Self.mostCharacters).map { character in
       if character.isNewline { return .key(code: Self.returnKey, modifiers) }
       if character == "\t" { return .key(code: Self.tabKey, modifiers) }
       // With only Shift, the phone has already sent the capital letter.

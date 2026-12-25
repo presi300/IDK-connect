@@ -114,15 +114,30 @@ struct InputTranslatorTests {
     _ = player.play(["singlehold": .bool(true)])
     let events = player.play(["singleclick": .bool(true)], after: .seconds(1))
     #expect(events == [.button(.left, isDown: false, at: start, clicks: 1)] + click(.left, 1))
-    #expect(player.translator.release(at: start).isEmpty)
+    #expect(player.translator.release(on: player.surface, at: player.time).isEmpty)
   }
 
   @Test func releaseLetsGo() {
     var player = player()
-    #expect(player.translator.release(at: start).isEmpty)
+    #expect(player.translator.release(on: player.surface, at: player.time).isEmpty)
     _ = player.play(["singlehold": .bool(true)])
-    #expect(player.translator.release(at: start) == [.button(.left, isDown: false, at: start, clicks: 1)])
-    #expect(player.translator.release(at: start).isEmpty)
+    #expect(player.translator.release(on: player.surface, at: player.time) == [.button(.left, isDown: false, at: start, clicks: 1)])
+    #expect(player.translator.release(on: player.surface, at: player.time).isEmpty)
+  }
+
+  /// Letting go elsewhere would drop what is being dragged there.
+  @Test func releasesWhereThePointerIs() {
+    var player = player()
+    _ = player.play(["dx": .int(10), "dy": .int(0)])
+    player.surface.pointer = CGPoint(x: 700, y: 600)
+    #expect(player.play(["singlehold": .bool(true)], after: .seconds(300)) == [.button(.left, isDown: true, at: CGPoint(x: 700, y: 600), clicks: 1)])
+    player.surface.pointer = CGPoint(x: 710, y: 600)
+    #expect(player.translator.release(on: player.surface, at: player.time + .seconds(30)) == [.button(.left, isDown: false, at: CGPoint(x: 710, y: 600), clicks: 1)])
+  }
+
+  @Test func longTextIsCut() {
+    var player = player()
+    #expect(player.play(["key": .string(String(repeating: "x", count: 1_000_000))]).count == 10_000)
   }
 
   @Test func scrolls() {

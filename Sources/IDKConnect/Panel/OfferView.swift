@@ -5,14 +5,15 @@ import SwiftUI
 /// Asks once whether the phone may control this Mac.
 struct OfferView: View {
   let model: AppModel
+  let device: DeviceSnapshot
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Use this phone as a trackpad and keyboard?").fontWeight(.semibold)
       Text("It can then control this Mac completely. You can change this in Settings.").foregroundStyle(.secondary)
       HStack(spacing: 8) {
-        Button("Not now") { model.answerOffer(accepts: false) }.buttonStyle(PanelButtonStyle())
-        Button("Turn on") { model.answerOffer(accepts: true) }.buttonStyle(PanelButtonStyle())
+        Button("Not now") { model.answerOffer(accepts: false, for: device) }.buttonStyle(PanelButtonStyle())
+        Button("Turn on") { model.answerOffer(accepts: true, for: device) }.buttonStyle(PanelButtonStyle())
       }
     }
     .fixedSize(horizontal: false, vertical: true)

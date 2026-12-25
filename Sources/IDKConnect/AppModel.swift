@@ -192,9 +192,8 @@ import Observation
     return device
   }
 
-  func answerOffer(accepts: Bool) {
-    guard let offer else { return }
-    setRemoteInput(accepts, for: offer)
+  func answerOffer(accepts: Bool, for device: DeviceSnapshot) {
+    setRemoteInput(accepts, for: device)
   }
 
   /// Finds out whether the permission was given or taken away. macOS doesn't tell.

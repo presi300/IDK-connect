@@ -25,16 +25,23 @@ final class Features: Sendable {
     self.keys = keys
   }
 
-  func make(_ context: FeatureContext) -> [any FeatureHandler] {
-    let id = context.id, name = context.name
-    let alert = batteryAlerts.withLock { alerts in
+  /// Made when it is first needed, since `make` is also called for devices that aren't paired.
+  private func batteryAlert(for id: String) -> LowBatteryAlert {
+    batteryAlerts.withLock { alerts in
       let alert = alerts[id] ?? LowBatteryAlert()
       alerts[id] = alert
       return alert
     }
+  }
+
+  /// How many devices have a battery alert to remember.
+  var alertCount: Int { batteryAlerts.withLock { $0.count } }
+
+  func make(_ context: FeatureContext) -> [any FeatureHandler] {
+    let id = context.id, name = context.name
     var features: [any FeatureHandler] = [
       BatteryHandler(
-        deviceName: name, alert: alert, alertEnabled: { [trust] in await trust.device(id: id)?.settings.lowBatteryAlert ?? true },
+        deviceName: name, alert: { [weak self] in self?.batteryAlert(for: id) ?? .init() }, alertEnabled: { [trust] in await trust.device(id: id)?.settings.lowBatteryAlert ?? true },
         notifier: notifier, onChange: { [weak self] level in await self?.manager.withLock { $0 }?.updateBattery(level, for: id) }),
       PingHandler(deviceName: name, notifier: notifier),
       PhoneMediaHandler(now: { Date() }, onChange: { [weak self] player in await self?.manager.withLock { $0 }?.updateMedia(player, for: id) }),

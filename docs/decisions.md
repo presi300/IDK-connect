@@ -32,6 +32,22 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - Final: after pairing, two same-name entries stay until the user answers; the question is not kept after quitting - cost if wrong: an old entry must be unpaired by hand.
 - Final: reviewer's "declined to judge" list stands - each is an open real-device check, a spec-accepted delay or plan 4 work - cost if wrong: found in daily use.
 
+## Remote input and media
+
+- A connection remembers what the device was told about our features - it belongs to one connection - cost if wrong: none.
+- Our own pointer position also counts while macOS reports the same place within a point, however old - macOS may drop fractions - cost if wrong: under a point of drift.
+- A click during a hold lets go first - the button could stay down - cost if wrong: none.
+- Input is posted without waiting - a handler that waits between events could reorder them - cost if wrong: none.
+- Shortcuts look in the layout macOS uses for shortcuts when the current one lacks the letter - Cyrillic, for example - cost if wrong: none.
+- Phones paired before this version also get the trackpad offer once - simpler - cost if wrong: one extra question.
+- The Mac answers pointer movement at most every 15 ms, one answer at a time - with answers 0 of 15 swipes had a 90% gap over 16 ms, without them 7 of 16; the owner knew which was which and the limit was chosen afterwards - cost if wrong: a little phone battery while swiping.
+- A slider keeps its value up to 1.5 s after letting go - it would jump back - cost if wrong: a short wrong value.
+- The player name told to a phone stays until it reconnects, even if the Mac is renamed - cost if wrong: an old name for a while.
+- Branch review: findings 2 to 7 and one test of 11 fixed although graded minor - a stuck button, typing that can't be stopped, a wrong shortcut, the wrong phone getting control, a log pushed out - cost if wrong: more change before merging.
+- Branch review: one packet types at most 10,000 characters; the rest is dropped - cost if wrong: a very long paste from the phone is cut without a message.
+- Branch review: a shortcut with a character the keyboard layout lacks does nothing - another key's code could trigger another shortcut - cost if wrong: that shortcut can't be used.
+- Branch review: the reviewer's "declined to judge" list stands - real-device checks, or outside our control such as a button held when Accessibility is withdrawn - cost if wrong: found in daily use.
+
 ## Known small problems, left for later
 
 - Bonjour released without stop() could race a callback; harmless while the app keeps one instance.
@@ -43,3 +59,7 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - M8 a very long Add device list doesn't scroll
 - M9 rapid Try now clicks delay the direct connection
 - M11 PingHandler.ping() is unused
+- R8 after letting go, a slider can briefly show an older value the phone sent late
+- R9 a volume drag is interrupted when the song changes
+- R10 a button held on a new connection that fails within 3 s stays down until the older connection ends
+- R11 listening to volume changes and switching outputs has no automated test

@@ -6,13 +6,15 @@ import Testing
 @testable import KDEConnectKit
 
 final class FakeSink: InputSink {
-  private let state = Mutex((allowed: true, events: [InputEvent]()))
+  private let state = Mutex((allowed: true, events: [InputEvent](), discards: 0))
   var isAllowed: Bool {
     get { state.withLock { $0.allowed } }
     set { state.withLock { $0.allowed = newValue } }
   }
   var events: [InputEvent] { state.withLock { $0.events } }
   func surface() -> InputSurface { InputSurface(pointer: .zero, displays: [CGRect(x: 0, y: 0, width: 5000, height: 1000)]) }
+  var discards: Int { state.withLock { $0.discards } }
+  func discardTyping() { state.withLock { $0.discards += 1 } }
   func post(_ events: [InputEvent]) { state.withLock { $0.events += events } }
 }
 
@@ -27,7 +29,8 @@ struct RemoteInputHandlerTests {
     var device = trusted(await phone.identity)
     device.settings.remoteInput = true
     let harness = try await Harness(paired: isPaired ? [device] : [], handlers: { [sink] context in
-      context.settings.remoteInput ? [RemoteInputHandler(sink: sink, clock: ContinuousClock())] : []
+      // An unpaired phone has no settings, so only the manager keeps it from the handler.
+      context.settings.remoteInput || !isPaired ? [RemoteInputHandler(sink: sink, clock: ContinuousClock())] : []
     })
     await harness.manager.start()
     try await eventually("listening") { await harness.discovery.tcpPort != nil }
@@ -100,6 +103,7 @@ struct RemoteInputHandlerTests {
   @Test func postsNothingWithoutPermission() async throws {
     sink.isAllowed = false
     let handler = RemoteInputHandler(sink: sink, clock: ContinuousClock())
+    await handler.connected { _ in }
     await handler.receive(input(["singleclick": .bool(true)]))
     #expect(sink.events.isEmpty)
     sink.isAllowed = true
@@ -111,6 +115,7 @@ struct RemoteInputHandlerTests {
   @Test func logsUnknownFieldsOnce() async throws {
     let log = ConnectionLog()
     let handler = RemoteInputHandler(sink: sink, clock: ContinuousClock(), log: log)
+    await handler.connected { _ in }
     for _ in 0..<2 { await handler.receive(input(["gesture": .string("secret"), "key": .string("private")])) }
     let text = await log.text()
     #expect(text.components(separatedBy: "gesture").count == 2)
@@ -146,8 +151,12 @@ struct RemoteInputHandlerTests {
     await handler.receive(move)
     sink.isAllowed = true
     await handler.disconnected()
+    let posted = sink.events.count
     await handler.receive(move)
+    await handler.receive(input(["singlehold": .bool(true)]))
     try await settled(3)
+    #expect(sink.events.count == posted, "nothing would release the button")
+    #expect(sink.discards == 1)
   }
 
   /// Answers must not pile up when the network is stuck.
@@ -169,22 +178,12 @@ struct RemoteInputHandlerTests {
     await handler.disconnected()
   }
 
-  @Test func summarizesTiming() {
-    var timing = InputTiming()
-    var time = Duration.zero
-    for number in 0..<41 {
-      #expect(timing.add(at: time) == nil)
-      time += number % 4 == 3 ? .milliseconds(40) : .zero
-    }
-    #expect(timing.add(at: time + .seconds(2)) == "41 movements, gaps in ms: median 0, 90% 40, longest 40, arrived together 75%")
-    #expect(timing.add(at: time + .seconds(4)) == nil, "too short to say anything")
-  }
-
   @Test func unpairedPhoneCannotControl() async throws {
     let phone = try SimulatedPhone()
     let harness = try await connected(phone, isPaired: false)
     try await phone.send(input(["singleclick": .bool(true)]))
     _ = try await phone.received("kdeconnect.pair")
+    try await Task.sleep(for: .milliseconds(100))
     #expect(sink.events.isEmpty)
     await harness.manager.stop()
     await phone.stop()

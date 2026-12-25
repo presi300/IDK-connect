@@ -6,19 +6,20 @@ struct LayoutKey: Equatable, Sendable {
   let needsShift: Bool
 }
 
-/// Every character that a keyboard layout types with one key, with or without Shift.
-func keys(in layout: Data) -> [Character: LayoutKey] {
+/// Every character that a keyboard layout types with one key, with or without Shift. Some layouts use other keys while
+/// Command is held.
+func keys(in layout: Data, withCommand: Bool = false) -> [Character: LayoutKey] {
   guard layout.count >= MemoryLayout<UCKeyboardLayout>.size else { return [:] }
   return layout.withUnsafeBytes { bytes in
     guard let pointer = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return [:] }
     var keys: [Character: LayoutKey] = [:]
-    for needsShift in [false, true] {
+    for (command, needsShift) in withCommand ? [(cmdKey, false), (cmdKey, true), (0, false), (0, true)] : [(0, false), (0, true)] {
       // Main keys only: the number pad types the same digits, but isn't what shortcuts expect.
       for code in UInt16(0)...50 {
         var deadKeys: UInt32 = 0, length = 0
         var text = [UniChar](repeating: 0, count: 4)
         let status = UCKeyTranslate(
-          pointer, code, UInt16(kUCKeyActionDown), needsShift ? UInt32(shiftKey >> 8) : 0, UInt32(LMGetKbdType()),
+          pointer, code, UInt16(kUCKeyActionDown), UInt32((command | (needsShift ? shiftKey : 0)) >> 8), UInt32(LMGetKbdType()),
           OptionBits(1 << kUCKeyTranslateNoDeadKeysBit), &deadKeys, text.count, &length, &text)
         guard status == noErr, length > 0 else { continue }
         let typed = String(decoding: text[..<length], as: UTF16.self)

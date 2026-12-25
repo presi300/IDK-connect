@@ -20,7 +20,7 @@ struct FeatureTests {
 
   private func batteryHandler(alert: LowBatteryAlert = .init(), enabled: Bool = true,
                               onChange: @escaping @Sendable (BatteryLevel?) async -> Void = { _ in }) -> BatteryHandler {
-    BatteryHandler(deviceName: "Test Phone", alert: alert, alertEnabled: { enabled }, notifier: notifier, onChange: onChange)
+    BatteryHandler(deviceName: "Test Phone", alert: { alert }, alertEnabled: { enabled }, notifier: notifier, onChange: onChange)
   }
 
   // MARK: Battery

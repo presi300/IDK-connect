@@ -9,9 +9,14 @@ final class MacInput: InputSink {
   private let doubleClickInterval: Duration
   private let queue = DispatchQueue(label: "IDKConnect.MacInput", qos: .userInteractive)
   /// The keys of each layout to look in, best first.
-  private let layouts = Mutex<[[Character: LayoutKey]]>([])
+  private let layouts = Mutex<(plain: [[Character: LayoutKey]], command: [[Character: LayoutKey]])>(([], []))
+  /// Text given to `post` in an earlier round than this isn't typed any more.
+  private let typingRound = Mutex(0)
 
-  @MainActor init(permission: any InputPermission) {
+  private let postNative: @Sendable (CGEvent) -> Void
+
+  @MainActor init(permission: any InputPermission, postNative: @escaping @Sendable (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
+    self.postNative = postNative
     self.permission = permission
     doubleClickInterval = .seconds(NSEvent.doubleClickInterval)
     readLayouts()
@@ -22,8 +27,9 @@ final class MacInput: InputSink {
   }
 
   @MainActor private func readLayouts() {
-    let current = currentLayouts().map(keys(in:))
-    layouts.withLock { $0 = current }
+    let layouts = currentLayouts()
+    let current = (plain: layouts.map { keys(in: $0) }, command: layouts.map { keys(in: $0, withCommand: true) })
+    self.layouts.withLock { $0 = current }
   }
 
   var isAllowed: Bool { permission.isGranted }
@@ -37,10 +43,16 @@ final class MacInput: InputSink {
   }
 
   func post(_ events: [InputEvent]) {
+    let round = typingRound.withLock { $0 }
     queue.async { [self] in
-      for event in events { for native in self.native(event) { native.post(tap: .cghidEventTap) } }
+      for event in events where !event.isTyping || typingRound.withLock({ $0 }) == round {
+        for native in native(event) { postNative(native) }
+      }
     }
   }
+
+  /// Leaves the mouse alone, since a button that was pressed must also be released.
+  func discardTyping() { typingRound.withLock { $0 += 1 } }
 
   /// The macOS events for one of ours.
   func native(_ event: InputEvent) -> [CGEvent] {
@@ -67,9 +79,9 @@ final class MacInput: InputSink {
       return press(code, flags: modifiers.flags, text: nil, keyboard)
     case .shortcut(let character, let modifiers):
       let plain = Character(character.lowercased())
-      guard let key = layouts.withLock({ layouts in layouts.lazy.compactMap { $0[plain] }.first }) else {
-        return press(0, flags: modifiers.flags, text: String(character), keyboard)
-      }
+      let layouts = layouts.withLock { modifiers.contains(.command) ? $0.command : $0.plain }
+      // Any other key's code could trigger another shortcut.
+      guard let key = layouts.lazy.compactMap({ $0[plain] }).first else { return [] }
       return press(key.code, flags: key.needsShift ? modifiers.flags.union(.maskShift) : modifiers.flags, text: nil, keyboard)
     }
   }
@@ -86,6 +98,15 @@ final class MacInput: InputSink {
         event?.flags.formUnion(flags)
       }
       return event
+    }
+  }
+}
+
+extension InputEvent {
+  fileprivate var isTyping: Bool {
+    switch self {
+    case .text, .key, .shortcut: true
+    case .move, .button, .scroll: false
     }
   }
 }

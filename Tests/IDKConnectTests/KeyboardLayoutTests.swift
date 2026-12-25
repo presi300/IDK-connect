@@ -21,6 +21,15 @@ struct KeyboardLayoutTests {
     #expect(french["1"] == LayoutKey(code: 18, needsShift: true))
   }
 
+  /// This layout is Dvorak for typing and QWERTY for shortcuts.
+  @Test func commandMayUseOtherKeys() throws {
+    let dvorak = try #require(layout("DVORAK-QWERTYCMD"))
+    #expect(keys(in: dvorak)["c"]?.code == 34)
+    #expect(keys(in: dvorak, withCommand: true)["c"]?.code == 8)
+    let us = keys(in: try #require(layout("US")), withCommand: true)
+    #expect(us["c"] == LayoutKey(code: 8, needsShift: false) && us["?"] == LayoutKey(code: 44, needsShift: true))
+  }
+
   @Test func currentLayoutsHaveLatinLetters() {
     #expect(currentLayouts().contains { keys(in: $0)["c"] != nil })
   }
