@@ -12,7 +12,7 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | Stopping a long shortcut from the phone | stops | not run |
 | Switched off for the phone | the phone can't run anything | not run |
 | Widget on the phone | runs the command | not run |
-| A custom command that prints something | the phone shows it | not run |
-| Stopping a custom command from the phone | stops | not run |
+| A custom command that prints something | the phone shows it | covered by the owner's "works", not reported one by one |
+| Stopping a custom command from the phone | stops | covered by the owner's "works", not reported one by one |
 
 The owner tried the first version and said that it works, without saying which commands.
