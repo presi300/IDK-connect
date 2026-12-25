@@ -144,7 +144,7 @@ final class Harness: Sendable {
     manager = ConnectionManager(
       identity: mac, trust: trust ?? self.trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"),
       clock: usedClock, now: now, log: log,
-      handlers: customHandlers ?? { id in [made.make(id)] },
+      handlers: { id, _ in customHandlers?(id) ?? [made.make(id)] },
       // Port 1 is closed, so no test ever reaches a real KDE Connect on this Mac.
       perAddressLimit: perAddressLimit, usualPhonePort: 1)
     made.harness = self

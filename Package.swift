@@ -7,6 +7,7 @@ let package = Package(
   products: [
     .library(name: "KDEConnectKit", targets: ["KDEConnectKit"]),
     .executable(name: "simphone", targets: ["simphone"]),
+    .executable(name: "IDKConnect", targets: ["IDKConnect"]),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
@@ -45,5 +46,7 @@ let package = Package(
         .product(name: "X509", package: "swift-certificates"),
         .product(name: "Crypto", package: "swift-crypto"),
       ]),
+    .executableTarget(name: "IDKConnect", dependencies: ["KDEConnectKit"]),
+    .testTarget(name: "IDKConnectTests", dependencies: ["IDKConnect", "KDEConnectKit"]),
     .testTarget(name: "SimulatedPhoneTests", dependencies: ["KDEConnectKit", "SimulatedPhone"]),
   ])

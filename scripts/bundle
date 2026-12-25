@@ -1,0 +1,23 @@
+#!/bin/bash
+# Builds and signs "build/IDK Connect.app".
+#   scripts/bundle [--release] [--sign <identity>]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+configuration=debug identity=-
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --release) configuration=release; shift ;;
+    --sign) [[ $# -ge 2 ]] || { echo "--sign needs an identity" >&2; exit 2; }; identity="$2"; shift 2 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+swift build -c "$configuration" --product IDKConnect
+app="build/IDK Connect.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp Resources/Info.plist "$app/Contents/Info.plist"
+cp "$(swift build -c "$configuration" --show-bin-path)/IDKConnect" "$app/Contents/MacOS/IDKConnect"
+plutil -lint -s "$app/Contents/Info.plist"
+codesign --force --sign "$identity" "$app"
+codesign --verify --strict "$app"
+echo "$app"

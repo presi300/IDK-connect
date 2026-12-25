@@ -1,0 +1,126 @@
+import AppKit
+import IOKit.ps
+import KDEConnectKit
+import Synchronization
+
+@main
+enum IDKConnectApp {
+  @MainActor static func main() {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    // The delegate isn't retained by the app.
+    withExtendedLifetime(delegate) { app.run() }
+  }
+}
+
+/// Puts the parts together and runs them.
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+  private var manager: ConnectionManager?
+  private var statusItem: StatusItem?
+  private var systemEvents: SystemEvents?
+
+  func applicationDidFinishLaunching(_ notification: Notification) { Task { await launch() } }
+
+  private func launch() async {
+    let directory = URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "IDK Connect")
+    let identity: DeviceIdentity
+    do {
+      let name = Host.current().localizedName ?? "Mac"
+      identity = try IdentityStore(directory: directory).loadOrCreate(name: name, type: hasBattery() ? .laptop : .desktop, now: .now)
+    } catch {
+      return reportUnreadableIdentity(directory)
+    }
+
+    let log = ConnectionLog()
+    let trust = FileTrustStore(directory: directory)
+    let notifier = LocalNotifier { [weak self] in self?.statusItem?.open() }
+    let features = Features(trust: trust, notifier: notifier)
+    let manager = ConnectionManager(
+      identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
+      now: { Date() }, log: log, handlers: { id, name in features.make(id: id, name: name) })
+    features.manager.withLock { $0 = manager }
+    self.manager = manager
+
+    let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom)
+    statusItem = StatusItem(model: model) {
+      Task { await manager.handle(.userOpenedPanel) }
+      Task { model.notificationsDenied = await notifier.isDenied() }
+    }
+    Task { await model.follow() }
+    await manager.start()
+    let systemEvents = SystemEvents { await manager.handle($0) }
+    systemEvents.start()
+    self.systemEvents = systemEvents
+    await notifier.requestPermission()
+    model.notificationsDenied = await notifier.isDenied()
+  }
+
+  /// A new identity would silently undo every pairing, so that is left to the user.
+  private func reportUnreadableIdentity(_ directory: URL) {
+    let alert = NSAlert()
+    alert.messageText = "IDK Connect can't read its identity file"
+    alert.informativeText = "Your phone recognizes this Mac by this file. Restore identity.json from a backup, or move it away to start over and pair again."
+    alert.addButton(withTitle: "Show in Finder")
+    alert.addButton(withTitle: "Quit")
+    NSApp.activate()
+    if alert.runModal() == .alertFirstButtonReturn {
+      NSWorkspace.shared.activateFileViewerSelecting([directory.appending(path: "identity.json")])
+    }
+    NSApp.terminate(nil)
+  }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let manager else { return .terminateNow }
+    self.manager = nil
+    // Closing properly lets the phone notice at once, but quitting must not wait for a phone that is gone.
+    let stopping = Task { await manager.stop() }
+    Task {
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { await stopping.value }
+        group.addTask { try? await Task.sleep(for: .seconds(2)) }
+        await group.next()
+        sender.reply(toApplicationShouldTerminate: true)
+      }
+    }
+    return .terminateLater
+  }
+}
+
+/// Makes the features for each connected device.
+private final class Features: Sendable {
+  let manager = Mutex<ConnectionManager?>(nil)
+  private let trust: any TrustStore
+  private let notifier: any UserNotifier
+  private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
+
+  init(trust: any TrustStore, notifier: any UserNotifier) {
+    self.trust = trust
+    self.notifier = notifier
+  }
+
+  func make(id: String, name: String) -> [any FeatureHandler] {
+    let alert = batteryAlerts.withLock { alerts in
+      let alert = alerts[id] ?? LowBatteryAlert()
+      alerts[id] = alert
+      return alert
+    }
+    return [
+      BatteryHandler(
+        deviceName: name, alert: alert, alertEnabled: { [trust] in await trust.device(id: id)?.settings.lowBatteryAlert ?? true },
+        notifier: notifier, onChange: { [weak self] level in await self?.manager.withLock { $0 }?.updateBattery(level, for: id) }),
+      PingHandler(deviceName: name, notifier: notifier),
+    ]
+  }
+}
+
+/// Phones show a laptop or a desktop computer. Only one of them has a battery.
+private func hasBattery() -> Bool {
+  guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+        let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return false }
+  return sources.contains { source in
+    let details = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any]
+    return details?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
+  }
+}

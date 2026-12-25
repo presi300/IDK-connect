@@ -127,7 +127,7 @@ public actor ConnectionManager {
   private let usualPhonePort: Int
   private let perAddressLimit: Int
   private let log: ConnectionLog
-  private let makeHandlers: @Sendable (String) -> [any FeatureHandler]
+  private let makeHandlers: @Sendable (_ id: String, _ name: String) -> [any FeatureHandler]
   private let capabilities: Capabilities
   private let stepTimeout: Duration
 
@@ -159,9 +159,11 @@ public actor ConnectionManager {
   private var observers: [UUID: AsyncStream<ManagerSnapshot>.Continuation] = [:]
   private var published: ManagerSnapshot?
 
+  /// `handlers` makes the features for one connected device. It is also called once with an empty ID and name, to
+  /// learn which packets the features use.
   public init(identity: DeviceIdentity, trust: any TrustStore, discovery: any Discovery, listener: LinkListener,
               clock: any Clock<Duration>, now: @escaping @Sendable () -> Date, log: ConnectionLog,
-              handlers: @escaping @Sendable (String) -> [any FeatureHandler], stepTimeout: Duration = .seconds(5),
+              handlers: @escaping @Sendable (_ id: String, _ name: String) -> [any FeatureHandler], stepTimeout: Duration = .seconds(5),
               perAddressLimit: Int = 4, usualPhonePort: Int = 1716) {
     self.identity = identity
     self.trust = trust
@@ -178,7 +180,7 @@ public actor ConnectionManager {
     incoming = ConnectionLimiter(total: Self.handshakeLimit, perAddress: perAddressLimit)
     outgoing = ConnectionLimiter(total: Self.handshakeLimit, perAddress: perAddressLimit)
     var capabilities = Capabilities()
-    for handler in handlers("") {
+    for handler in handlers("", "") {
       capabilities.incoming.formUnion(type(of: handler).receives)
       capabilities.outgoing.formUnion(type(of: handler).sends)
     }
@@ -692,7 +694,7 @@ public actor ConnectionManager {
   /// Starts the features, or tells those already running about a new connection.
   private func startFeatures(_ id: String) async {
     guard devices[id]?.liveLink != nil else { return }
-    let features = devices[id]?.features ?? Features(handlers: makeHandlers(id))
+    let features = devices[id]?.features ?? Features(handlers: makeHandlers(id, devices[id]?.name ?? ""))
     devices[id]?.features = features
     for (index, handler) in features.handlers.enumerated() {
       guard isRunning(features, id) else { return }
