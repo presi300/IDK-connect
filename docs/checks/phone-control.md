@@ -4,7 +4,7 @@ With the owner's phone. Results from 2026-12-25; the owner said that everything 
 
 | Check | Expected | Result |
 |---|---|---|
-| Drag in the area, double-click, double-click and hold to drag, scroll | the phone's pointer moves, taps, drags, scrolls | worked, except scrolling, which did "random stuff" in Bluesky; now sent as a swipe, **to be checked again** |
+| Drag in the area, double-click, double-click and hold to drag, scroll | the phone's pointer moves, taps, drags, scrolls | worked. Scrolling first did "random stuff" in Bluesky; sent as a swipe, it works |
 | Back, Home, Recent apps, secondary click | each does what it says | worked |
 | Lock pointer, move, click, Option-Esc | works; the Mac's pointer is back at once | worked |
 | Write a message with accents, an emoji from the picker and a correction | arrives as typed | worked |
