@@ -15,7 +15,7 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | Wi-Fi off halfway | the reason and Try again are shown | not run |
 | Phone locked | arrives | not run |
 | Drop on the panel | sent | not run |
-| Finder's Services menu | sent; also when the app isn't running | not run |
+| Finder's Services menu | sent; also when the app isn't running | failed 2026-12-25: not in the menu, NSRequiredContext was missing; fixed, to be repeated |
 | Notifications, clipboard and trackpad during a large file | keep working | not run |
 | Access to Downloads denied | the reason and a way to the setting are shown | not run |
 | Receive files and links off | the phone can't send files, the Mac still can | not run |

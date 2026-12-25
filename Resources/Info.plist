@@ -22,6 +22,7 @@
       <key>NSMenuItem</key><dict><key>default</key><string>Send to Phone with IDK Connect</string></dict>
       <key>NSMessage</key><string>send</string>
       <key>NSPortName</key><string>IDK Connect</string>
+      <key>NSRequiredContext</key><dict/>
       <key>NSSendFileTypes</key><array><string>public.item</string></array>
     </dict>
   </array>

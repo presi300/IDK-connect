@@ -123,6 +123,8 @@ struct FinishingTests {
     let service = try #require((info["NSServices"] as? [[String: Any]])?.first)
     #expect(service["NSPortName"] as? String == info["CFBundleName"] as? String)
     #expect((service["NSMenuItem"] as? [String: String])?["default"] == "Send to Phone with IDK Connect")
+    // Without this key, even if it is empty, macOS knows the service but never shows it.
+    #expect(service["NSRequiredContext"] as? [String: String] == [:])
     #expect(service["NSSendFileTypes"] as? [String] == ["public.item"])
     #expect(FinderService().responds(to: NSSelectorFromString("\(service["NSMessage"] as? String ?? ""):userData:error:")))
   }
