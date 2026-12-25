@@ -714,6 +714,7 @@ public actor ConnectionManager {
   }
 
   public func updateBattery(_ level: BatteryLevel?, for id: String) {
+    guard devices[id]?.liveLink != nil else { return }
     devices[id]?.battery = level
     publish()
   }

@@ -530,6 +530,8 @@ struct ConnectionManagerTests {
     let phone = try SimulatedPhone()
     let id = await phone.identity.id
     let harness = try await started(pairedWith: [phone])
+    try await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
+    try await harness.waitUntilConnected(id)
     await harness.manager.updateBattery(BatteryLevel(percent: 50, charging: true), for: id)
     try await harness.waitFor("battery", id) { $0.battery == BatteryLevel(percent: 50, charging: true) }
     await harness.manager.stop()
