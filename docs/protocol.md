@@ -167,6 +167,23 @@ Both ways. The phone sends it on connecting and when something changes. **[phone
 
 Android also accepts a computer's battery and shows it. **[phone]**, reported by the owner, who didn't say where in the app. `kdeconnect.battery.request` is outdated. **[docs]**
 
+### Mobile signal: `kdeconnect.connectivity_report`
+
+From the phone, on connecting and when something changes. **[source]** The phone needs permission to read its phone state.
+
+`signalStrengths` is an object. Each key is a number the phone gives to a SIM, as text, and each value has:
+
+| Field | Meaning |
+|---|---|
+| `signalStrength` | 0 to 4 |
+| `networkType` | `5G`, `LTE`, `HSPA`, `UMTS`, `EDGE`, `GPRS`, `GSM`, `CDMA`, `CDMA2000`, `iDEN` or `Unknown` |
+| `name` | The SIM or carrier, may be missing |
+| `slot` | Which SIM it is, may be missing |
+
+- SIMs that are off are left out, so the object can be empty.
+- There is no answer to a request for it in the Android app: the phone only sends it by itself.
+- IDK Connect sorts by `slot`, then by the number, shows the first two, and shows nothing for an empty report. **[choice]**
+
 ### Notifications
 
 `kdeconnect.notification`, from the phone. **[phone]** except where marked.
@@ -293,12 +310,15 @@ Tried with a small test on 2026-12-26. Checks with the finished features are in 
 
 To the phone, with an empty body. It rang when asked **[phone]**; the rest is **[source]** except where marked. The owner's checks included ringing while locked and silenced, without a separate report on each.
 
-- The phone says it can also send this, so it could ring the computer. **[phone]**
-
 - It rings as an alarm at full volume, so silent mode shouldn't stop it, and it can flash the light if that is switched on there.
 - **It can't be stopped from the computer.** Valent's reference says that a second request cancels the first **[docs]**, but the Android code just keeps ringing.
 - There is no time limit. It rings until someone stops it on the phone.
 - With the screen off, the phone rings only once its full-screen notification opens. It needs permission to show notifications.
+
+**From the phone**, the same packet makes the computer ring. The phone says it can send it **[phone]**, and offers it if the computer lists it under `incoming` **[source]**.
+
+- Nothing tells the computer to stop, and nothing tells the phone that it stopped. KDE's desktop app plays its sound once. **[source]**
+- IDK Connect rings on the built-in speakers at 80% or louder, even if the Mac is muted, until someone stops it or for one minute. Then it puts the volume back. A second request starts the minute again. **[choice]**
 
 ### Calls: `kdeconnect.telephony`
 

@@ -21,6 +21,8 @@ enum IDKConnectApp {
   private var transfers: Transfers?
   private var muter: CallMuter?
   private var updater: SparkleUpdater?
+  private var ringWindow: RingWindow?
+  private var stopRinging: () -> Void = {}
   private let finderService = FinderService()
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
@@ -117,6 +119,12 @@ enum IDKConnectApp {
       }
       controlWindow?.show()
     }
+    let ringWindow = RingWindow(model: model)
+    self.ringWindow = ringWindow
+    model.showRinging = { ringWindow.show() }
+    model.hideRinging = { ringWindow.close() }
+    stopRinging = { model.stopRinging() }
+    features.ring.withLock { $0 = { await model.startRinging(for: $0) } }
     model.closeControl = { [weak self] in self?.controlWindow?.window.close() }
     updater = SparkleUpdater.start(for: model.updates, isInApplications: MacLoginItem().isInApplications)
     statusItem = StatusItem(model: model) {
@@ -202,6 +210,8 @@ enum IDKConnectApp {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // This also puts the volume back.
+    stopRinging()
     let wasControlling = controlWindow != nil
     controlWindow?.window.close()
     guard let muter else { return .terminateNow }

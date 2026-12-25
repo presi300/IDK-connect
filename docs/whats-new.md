@@ -1,1 +1,2 @@
-- IDK Connect now looks for new versions once a day and can install them itself. You can turn this off in Settings.
+- The panel shows your phone's mobile signal and kind of network next to its battery.
+- Your phone can make this Mac ring, so you can find it. In KDE Connect on the phone, open this Mac and choose Ring. You can turn this off in Settings.

@@ -7,6 +7,8 @@ final class Features: Sendable {
   let manager = Mutex<ConnectionManager?>(nil)
   /// Set before the manager starts.
   let sharing = Mutex<(transfers: Transfers, receiver: any ShareReceiver)?>(nil)
+  /// Makes this Mac ring for the phone with this name. Set before the manager starts.
+  let ring = Mutex<(@Sendable (String) async -> Void)?>(nil)
   private let trust: any TrustStore
   private let notifier: any UserNotifier
   private let presenter: any NotificationPresenter
@@ -75,11 +77,13 @@ final class Features: Sendable {
       BatteryHandler(
         deviceName: name, alert: { [weak self] in self?.batteryAlert(for: id) ?? .init() }, alertEnabled: { [trust] in await trust.device(id: id)?.settings.lowBatteryAlert ?? true },
         notifier: notifier, onChange: { [weak self] level in await self?.manager.withLock { $0 }?.updateBattery(level, for: id) }),
+      SignalHandler(onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateSignals($0, for: id) }),
       PingHandler(deviceName: name, notifier: notifier),
       PhoneMediaHandler(now: { Date() }, onChange: { [weak self] player in await self?.manager.withLock { $0 }?.updateMedia(player, for: id) }),
       FindPhoneHandler(),
       PhoneControlHandler(onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateTyping($1, for: id, from: $0) }),
     ]
+    if context.settings.ringsMac { features.append(RingHandler { [weak self] in await self?.ring.withLock { $0 }?(name) }) }
     if context.settings.showsMacBattery, power.battery() != nil {
       features.append(MacBatteryHandler(power: power, memory: { [weak self] in self?.lowMacBattery(for: id) ?? .init() }))
     }

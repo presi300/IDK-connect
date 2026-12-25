@@ -158,3 +158,6 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - P1 text being composed (Japanese and similar) isn't shown in the window for controlling the phone
 - P2 moving and scrolling with a wheel mouse at the same time isn't joined while the network stalls
 - P3 no test for when the button "Control phone" appears, or for quitting during a drag
+- S1 if the app crashes while ringing, the volume stays raised
+- S2 ringing doesn't wake a Mac that sleeps, since it isn't connected then
+- S3 ringing on the real speakers, and putting their volume back, has no automated test

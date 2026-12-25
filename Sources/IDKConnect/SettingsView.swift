@@ -167,6 +167,10 @@ struct DeviceSettingsView: View {
           Text("Mute this Mac during calls")
           Text("Sound comes back after the call. Nothing happens while an app uses the microphone.")
         }
+        Toggle(isOn: Binding(get: { device.settings.ringsMac }, set: { model.setRingsMac($0, for: device) })) {
+          Text("Ring this Mac")
+          Text("The phone can make this Mac ring, so you can find it. It rings loudly on the built-in speakers, for up to a minute.")
+        }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
           Text("When the phone drops below 20%")

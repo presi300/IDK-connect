@@ -115,6 +115,15 @@ extension Transfer {
   }
 }
 
+/// Makes no sound.
+@MainActor final class FakeAlarm: Alarm {
+  private(set) var starts = 0
+  private(set) var isRinging = false
+  nonisolated init() {}
+  func start() { (starts, isRinging) = (starts + 1, true) }
+  func stop() { isRinging = false }
+}
+
 /// A login item that only exists here.
 @MainActor final class FakeLoginItem: LoginItem {
   struct Refused: Error {}
@@ -161,6 +170,7 @@ actor NoDiscovery: Discovery {
   let pasteboard = TestPasteboard()
   let opener = RecordingOpener()
   let login = FakeLoginItem()
+  let alarm = FakeAlarm()
   let folder = FileManager.default.temporaryDirectory.appending(path: "idk-files-\(UUID().uuidString)")
   var downloads: URL { folder.appending(path: "Downloads") }
   let transfers: Transfers
@@ -187,6 +197,8 @@ actor NoDiscovery: Discovery {
     model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission, pasteboard: pasteboard, clipboard: monitor, transfers: transfers, opener: opener, loginItem: login)
     shares.model = model
     model.forgetNotifications = features.forgetNotifications
+    model.alarm = alarm
+    features.ring.withLock { [model] in $0 = { await model.startRinging(for: $0) } }
     model.patience = (.milliseconds(300), .milliseconds(300), .milliseconds(500))
     model.finishWelcome()
   }

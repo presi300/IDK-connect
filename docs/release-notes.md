@@ -3,7 +3,7 @@ This is a test version. Please expect mistakes.
 **You need** a Mac with Apple silicon and macOS 15 or later, and KDE Connect on your phone.
 
 **What IDK Connect does**
-- battery level both ways, ping, and ringing the phone
+- battery level both ways, mobile signal, ping, and ringing the phone or the Mac
 - phone notifications on the Mac, with replies and buttons
 - clipboard, and sending files both ways
 - media control both ways, and muting the Mac during calls

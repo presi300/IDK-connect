@@ -16,7 +16,11 @@ struct DeviceView: View {
           status
         }
         Spacer(minLength: 0)
-        if let battery = device.battery { batteryText(battery).fixedSize() }
+        VStack(alignment: .trailing, spacing: 2) {
+          if let battery = device.battery { batteryText(battery) }
+          if !device.signals.isEmpty { HStack(spacing: 8) { ForEach(Array(device.signals.prefix(2).enumerated()), id: \.offset) { SignalView(signal: $0.element) } } }
+        }
+        .fixedSize()
       }
       if let call = device.call { CallView(model: model, device: device, call: call) }
       if model.isMutedForCall { MutedView(model: model) }
@@ -132,6 +136,22 @@ struct DeviceView: View {
           .monospacedDigit().foregroundStyle(Color.quiet)
       }
     }
+  }
+}
+
+/// A SIM's bars and kind of network.
+private struct SignalView: View {
+  let signal: MobileSignal
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 3) {
+      Image(systemName: "cellularbars", variableValue: Double(signal.level) / 4)
+      if let network = signal.network { Text(network) }
+    }
+    .font(.system(size: 12)).foregroundStyle(Color.quiet)
+    .help(signal.carrier ?? "")
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(signalText(signal))
   }
 }
 

@@ -120,3 +120,8 @@ func validAddress(_ text: String) -> String? {
   guard isName, let last = labels.last, last.contains(where: \.isLetter) else { return nil }
   return address
 }
+
+/// Such as "Mobile signal 3 of 4, 5G, Vodafone".
+func signalText(_ signal: MobileSignal) -> String {
+  (["Mobile signal \(signal.level) of 4"] + [signal.network, signal.carrier].compactMap { $0 }).joined(separator: ", ")
+}

@@ -735,6 +735,43 @@ import Observation
     phoneControl = nil
   }
 
+  // MARK: Ringing here
+
+  /// The phone that makes this Mac ring.
+  private(set) var ringing: String?
+  /// Nobody may be there to stop it.
+  @ObservationIgnored var ringingLimit: Duration = .seconds(60)
+  @ObservationIgnored var alarm: any Alarm = MacAlarm()
+  @ObservationIgnored var showRinging: () -> Void = {}
+  @ObservationIgnored var hideRinging: () -> Void = {}
+  @ObservationIgnored private var ringingTimer: Task<Void, Never>?
+
+  func startRinging(for name: String) {
+    ringingTimer?.cancel()
+    ringingTimer = Task { [ringingLimit] in
+      guard (try? await Task.sleep(for: ringingLimit)) != nil else { return }
+      stopRinging()
+    }
+    let isNew = ringing == nil
+    ringing = name
+    if isNew { alarm.start() }
+    showRinging()
+  }
+
+  func stopRinging() {
+    guard ringing != nil else { return }
+    ringingTimer?.cancel()
+    ringing = nil
+    alarm.stop()
+    hideRinging()
+  }
+
+  func setRingsMac(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task { await manager.changeSettings(for: device.id) { $0.ringsMac = isOn } }
+  }
+
+  // MARK: Ringing the phone
+
   func askToRing(_ device: DeviceSnapshot) {
     result = nil
     ringQuestion = device.id

@@ -26,6 +26,8 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
   public var pairing: PairingState
   public var pairingFailure: PairingFailure?
   public var battery: BatteryLevel?
+  /// One for each SIM that is on.
+  public var signals: [MobileSignal]
   public var lastSeen: Date?
   /// The missing paired device this one probably used to be, before its app was reinstalled.
   public var likelyReinstallOf: String?
@@ -44,7 +46,7 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
   public init(id: String, name: String, type: DeviceType, connection: ConnectionState, pairing: PairingState,
               pairingFailure: PairingFailure? = nil, battery: BatteryLevel? = nil, lastSeen: Date? = nil, likelyReinstallOf: String? = nil,
               settings: DeviceSettings = .init(), media: PhonePlayer? = nil,
-              notifications: [PhoneNotification] = [], abilities: Set<PhoneAbility> = [], call: PhoneCall? = nil, acceptsTyping: Bool? = nil) {
+              notifications: [PhoneNotification] = [], abilities: Set<PhoneAbility> = [], call: PhoneCall? = nil, acceptsTyping: Bool? = nil, signals: [MobileSignal] = []) {
     self.id = id
     self.name = name
     self.type = type
@@ -60,6 +62,7 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
     self.abilities = abilities
     self.call = call
     self.acceptsTyping = acceptsTyping
+    self.signals = signals
   }
 }
 
@@ -102,6 +105,7 @@ public actor ConnectionManager {
     var formerSettings: DeviceSettings?
     var features: Features?
     var battery: BatteryLevel?
+    var signals: [MobileSignal] = []
     var media: PhonePlayer?
     var notifications: [PhoneNotification] = []
     var call: PhoneCall?
@@ -233,7 +237,7 @@ public actor ConnectionManager {
       id: device.id, name: device.name, type: device.type, connection: connectionState(device), pairing: device.pairing.state,
       pairingFailure: device.pairingFailure, battery: device.battery, lastSeen: trusted[device.id]?.lastSeen,
       likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init(), media: device.media, notifications: device.notifications,
-      abilities: Set(PhoneAbility.allCases.filter { device.link?.peer.capabilities.incoming.contains($0.rawValue) == true }), call: device.call, acceptsTyping: device.acceptsTyping)
+      abilities: Set(PhoneAbility.allCases.filter { device.link?.peer.capabilities.incoming.contains($0.rawValue) == true }), call: device.call, acceptsTyping: device.acceptsTyping, signals: device.signals)
   }
 
   private func connectionState(_ device: Device) -> ConnectionState {
@@ -696,6 +700,7 @@ public actor ConnectionManager {
     device.isUnconfirmed = false
     device.features = nil
     device.battery = nil
+    device.signals = []
     device.media = nil
     device.notifications = []
     device.call = nil
@@ -760,6 +765,12 @@ public actor ConnectionManager {
   public func updateBattery(_ level: BatteryLevel?, for id: String) {
     guard devices[id]?.liveLink != nil else { return }
     devices[id]?.battery = level
+    publish()
+  }
+
+  public func updateSignals(_ signals: [MobileSignal], for id: String) {
+    guard let device = devices[id], device.liveLink != nil, device.signals != signals else { return }
+    devices[id]?.signals = signals
     publish()
   }
 
@@ -938,6 +949,7 @@ public actor ConnectionManager {
     if effect.didUnpair {
       device.features = nil
       device.battery = nil
+      device.signals = []
       device.media = nil
       device.notifications = []
       device.call = nil

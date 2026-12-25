@@ -16,6 +16,8 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
   /// Tells the device about this Mac's battery.
   public var showsMacBattery = true
   public var callAlerts = true
+  /// Lets the device make this Mac ring.
+  public var ringsMac = true
   /// Mutes this Mac while the device is on a call. Off until the user turns it on.
   public var muteDuringCalls = false
 
@@ -33,6 +35,7 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
     files = try container.decodeIfPresent(Bool.self, forKey: .files) ?? files
     showsMacBattery = try container.decodeIfPresent(Bool.self, forKey: .showsMacBattery) ?? showsMacBattery
     callAlerts = try container.decodeIfPresent(Bool.self, forKey: .callAlerts) ?? callAlerts
+    ringsMac = try container.decodeIfPresent(Bool.self, forKey: .ringsMac) ?? ringsMac
     muteDuringCalls = try container.decodeIfPresent(Bool.self, forKey: .muteDuringCalls) ?? muteDuringCalls
   }
 }

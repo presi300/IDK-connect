@@ -44,6 +44,7 @@ struct PanelPictures {
     change(&player)
     var device = phone(battery: 82)
     device.media = player
+    device.signals = [MobileSignal(level: 3, network: "5G"), MobileSignal(level: 1, network: "LTE")]
     return device
   }
 
@@ -219,6 +220,16 @@ struct PanelPictures {
         }
       }
       try draw(windows.padding(24).background(dark ? Color.black : Color.gray), dark: dark, to: folder.appending(path: "control-\(name).png"))
+    }
+  }
+
+  @Test func drawRinging() throws {
+    let folder = URL(filePath: ProcessInfo.processInfo.environment["IDK_PICTURES"]!), model = try model([phone()])
+    model.alarm = FakeAlarm()
+    model.startRinging(for: "Nothing Phone 2a")
+    defer { model.stopRinging() }
+    for (name, dark) in [("light", false), ("dark", true)] {
+      try draw(RingingView(model: model).background(Color(nsColor: .windowBackgroundColor)), dark: dark, to: folder.appending(path: "ring-\(name).png"))
     }
   }
 
