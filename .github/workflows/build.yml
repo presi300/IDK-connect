@@ -87,7 +87,7 @@ jobs:
         run: |
           scripts/release
           # Signed by another certificate, it would be another app to macOS, which would forget its permissions.
-          codesign --verify --strict -R='=certificate leaf = H"6CEB9AAEA6AA25BA1F8C8AA390EE799C223C6CF5"' "build/IDK Connect.app"
+          codesign --verify --strict -R='certificate leaf = H"6CEB9AAEA6AA25BA1F8C8AA390EE799C223C6CF5"' "build/IDK Connect.app"
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
