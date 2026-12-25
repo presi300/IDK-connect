@@ -183,7 +183,7 @@ final class NotificationHandlerTests {
     await connect()
     for number in 0..<200 { await handler.receive(notification("\(number)", icon: String(format: "%04x", number))) }
     try await eventually("the rest shown") { presenter.calls.count == 196 && icons.declined.count == 196 }
-    #expect(icons.fetched.count == 4)
+    try await eventually("fetching the others") { icons.fetched.count == 4 }
   }
 
   @Test func removesWhatThePhoneNoLongerHas() async throws {
