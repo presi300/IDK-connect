@@ -117,6 +117,58 @@ struct RemoteInputHandlerTests {
     #expect(!text.contains("secret") && !text.contains("private") && !text.contains("key"))
   }
 
+  /// Without something to receive, the phone's Wi-Fi dozes off between movements.
+  @Test func answersWhileMoving() async throws {
+    let clock = ManualClock()
+    let sent = Mutex(0)
+    let handler = RemoteInputHandler(sink: sink, clock: clock)
+    await handler.connected { packet in
+      #expect(packet.type == "kdeconnect.mousepad.keyboardstate" && packet.bool("state") == true)
+      sent.withLock { $0 += 1 }
+    }
+    let move = input(["dx": .int(1), "dy": .int(0)])
+    func settled(_ count: Int) async throws {
+      try await eventually("\(count) sent") { sent.withLock { $0 } >= count }
+      try await Task.sleep(for: .milliseconds(20))
+      #expect(sent.withLock { $0 } == count)
+    }
+    try await settled(1)
+    clock.advance(by: .seconds(1))
+    for _ in 0..<5 { await handler.receive(move) }
+    try await settled(2)
+    clock.advance(by: .milliseconds(20))
+    await handler.receive(move)
+    try await settled(3)
+    clock.advance(by: .seconds(1))
+    await handler.receive(input(["key": .string("a")]))
+    try await settled(3)
+    sink.isAllowed = false
+    await handler.receive(move)
+    sink.isAllowed = true
+    await handler.disconnected()
+    await handler.receive(move)
+    try await settled(3)
+  }
+
+  /// Answers must not pile up when the network is stuck.
+  @Test func waitsForOneAnswerAtATime() async throws {
+    let clock = ManualClock()
+    let sent = Mutex(0)
+    let handler = RemoteInputHandler(sink: sink, clock: clock)
+    await handler.connected { _ in
+      let count = sent.withLock { $0 += 1; return $0 }
+      if count > 1 { try await Task.sleep(for: .seconds(60)) }
+    }
+    for _ in 0..<5 {
+      clock.advance(by: .seconds(1))
+      await handler.receive(input(["dx": .int(1), "dy": .int(0)]))
+    }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(sent.withLock { $0 } == 2)
+    #expect(sink.events.count == 5, "moving doesn't wait")
+    await handler.disconnected()
+  }
+
   @Test func summarizesTiming() {
     var timing = InputTiming()
     var time = Duration.zero

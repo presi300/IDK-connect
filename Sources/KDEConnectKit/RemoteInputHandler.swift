@@ -23,6 +23,12 @@ public actor RemoteInputHandler: FeatureHandler {
   private var translator = InputTranslator()
   private var timing = InputTiming()
 
+  private static let keyboardState = Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)])
+  private static let answerInterval: Duration = .milliseconds(15)
+  private var send: (@Sendable (Packet) async throws -> Void)?
+  private var answer: Task<Void, Never>?
+  private var lastAnswer: Duration?
+
   public init(sink: any InputSink, clock: any Clock<Duration>, log: ConnectionLog? = nil) {
     self.log = log
     self.sink = sink
@@ -32,7 +38,9 @@ public actor RemoteInputHandler: FeatureHandler {
   /// Also called when a new connection replaces the old one. A release may have been lost with that one.
   public func connected(send: @escaping @Sendable (Packet) async throws -> Void) async {
     letGo()
-    try? await send(Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)]))
+    stopAnswering()
+    self.send = send
+    try? await send(Self.keyboardState)
   }
 
   public func receive(_ packet: Packet) async {
@@ -40,7 +48,10 @@ public actor RemoteInputHandler: FeatureHandler {
     let time = uptime()
     let events = translator.translate(packet, on: sink.surface(), at: time)
     if !events.isEmpty { sink.post(events) }
-    if packet.body["dx"] != nil, let summary = timing.add(at: time) { await log?.add("remote input: \(summary)") }
+    if packet.body["dx"] != nil {
+      keepAwake(at: time)
+      if let summary = timing.add(at: time) { await log?.add("remote input: \(summary)") }
+    }
     // Their names only, since the values may be what the user typed. A few are enough to investigate.
     let news = Set(packet.body.keys).subtracting(Self.knownFields).subtracting(unknownFields)
     guard !news.isEmpty, unknownFields.count < 20 else { return }
@@ -48,7 +59,27 @@ public actor RemoteInputHandler: FeatureHandler {
     await log?.add("remote input with unknown fields: \(news.sorted().prefix(20).map { String($0.prefix(40)) }.joined(separator: ", "))")
   }
 
-  public func disconnected() { letGo() }
+  public func disconnected() {
+    letGo()
+    stopAnswering()
+  }
+
+  /// Sends the phone something while it moves the pointer. Otherwise its Wi-Fi may rest between movements to save
+  /// power, and they arrive unevenly.
+  private func keepAwake(at time: Duration) {
+    guard let send, answer == nil, lastAnswer.map({ time - $0 >= Self.answerInterval }) ?? true else { return }
+    lastAnswer = time
+    answer = Task {
+      try? await send(Self.keyboardState)
+      if !Task.isCancelled { answer = nil }
+    }
+  }
+
+  private func stopAnswering() {
+    answer?.cancel()
+    answer = nil
+    send = nil
+  }
 
   private func letGo() {
     let events = translator.release(at: sink.surface().pointer)

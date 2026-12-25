@@ -1,5 +1,8 @@
 import KDEConnectKit
+import OSLog
 import UserNotifications
+
+private let logger = Logger(subsystem: "dev.idkconnect.mac", category: "notifications")
 
 /// Shows notifications, and opens the panel when one about pairing is clicked.
 final class LocalNotifier: NSObject, UserNotifier, UNUserNotificationCenterDelegate {
@@ -14,7 +17,16 @@ final class LocalNotifier: NSObject, UserNotifier, UNUserNotificationCenterDeleg
   }
 
   /// Asks the user, if they haven't been asked yet.
-  func requestPermission() async { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
+  func requestPermission() async {
+    do {
+      let isGranted = try await center.requestAuthorization(options: [.alert, .sound])
+      logger.notice("notifications requested, granted: \(isGranted)")
+    } catch {
+      let error = error as NSError
+      let status = await center.notificationSettings().authorizationStatus.rawValue
+      logger.error("notifications refused: \(error.domain, privacy: .public) \(error.code), status \(status)")
+    }
+  }
 
   /// False also while the user hasn't answered yet.
   func isAllowed() async -> Bool { await center.notificationSettings().authorizationStatus == .authorized }
