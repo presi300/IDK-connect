@@ -1,0 +1,122 @@
+import Foundation
+
+public struct DeviceSettings: Sendable, Codable, Equatable {
+  public var lowBatteryAlert = true
+
+  public init() {}
+
+  // Settings added in later versions are missing from older files, so each one falls back to its default.
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    lowBatteryAlert = try container.decodeIfPresent(Bool.self, forKey: .lowBatteryAlert) ?? lowBatteryAlert
+  }
+}
+
+/// A paired device. Only a device holding this exact certificate is treated as the same one.
+public struct TrustedDevice: Sendable, Codable, Equatable, Identifiable {
+  public let id: String
+  public var name: String
+  public var type: DeviceType
+  public var certificateDER: [UInt8]
+  public var protocolVersion: Int
+  public var lastAddress: String?
+  /// The port it listens on, known only after we have connected to it.
+  public var lastPort: Int?
+  public var lastSeen: Date?
+  public var settings: DeviceSettings
+
+  public init(id: String, name: String, type: DeviceType, certificateDER: [UInt8], protocolVersion: Int,
+              lastAddress: String? = nil, lastPort: Int? = nil, lastSeen: Date? = nil, settings: DeviceSettings = .init()) {
+    self.id = id
+    self.name = name
+    self.type = type
+    self.certificateDER = certificateDER
+    self.protocolVersion = protocolVersion
+    self.lastAddress = lastAddress
+    self.lastPort = lastPort
+    self.lastSeen = lastSeen
+    self.settings = settings
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    name = try container.decode(String.self, forKey: .name)
+    type = try container.decode(DeviceType.self, forKey: .type)
+    certificateDER = try container.decode([UInt8].self, forKey: .certificateDER)
+    protocolVersion = try container.decode(Int.self, forKey: .protocolVersion)
+    lastAddress = try container.decodeIfPresent(String.self, forKey: .lastAddress)
+    lastPort = try container.decodeIfPresent(Int.self, forKey: .lastPort)
+    lastSeen = try container.decodeIfPresent(Date.self, forKey: .lastSeen)
+    settings = try container.decodeIfPresent(DeviceSettings.self, forKey: .settings) ?? .init()
+  }
+}
+
+public protocol TrustStore: Sendable {
+  func all() async -> [TrustedDevice]
+  func device(id: String) async -> TrustedDevice?
+  func save(_ device: TrustedDevice) async throws
+  func remove(id: String) async throws
+}
+
+public enum TrustStoreError: Error, Equatable { case damagedFileNotBackedUp }
+
+public actor FileTrustStore: TrustStore {
+  /// Where the old file went, if it couldn't be read. The user has to be told, because their devices are gone.
+  public private(set) var recoveredFrom: URL?
+  private let file: URL
+  private var devices: [String: TrustedDevice] = [:]
+  private var mayWrite = true
+
+  public init(directory: URL) {
+    file = directory.appending(path: "devices.json")
+    guard FileManager.default.fileExists(atPath: file.path) else { return }
+    if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([TrustedDevice].self, from: data) {
+      devices = Dictionary(saved.map { ($0.id, $0) }) { $1 }
+      return
+    }
+    let backup = directory.appending(path: "devices-damaged-\(UUID().uuidString).json")
+    do {
+      try FileManager.default.moveItem(at: file, to: backup)
+      recoveredFrom = backup
+    } catch {
+      recoveredFrom = file
+      mayWrite = false
+    }
+  }
+
+  public func all() -> [TrustedDevice] { Array(devices.values) }
+  public func device(id: String) -> TrustedDevice? { devices[id] }
+
+  public func save(_ device: TrustedDevice) throws {
+    var updated = devices
+    updated[device.id] = device
+    try write(updated)
+  }
+
+  public func remove(id: String) throws {
+    var updated = devices
+    updated[id] = nil
+    try write(updated)
+  }
+
+  private func write(_ updated: [String: TrustedDevice]) throws {
+    guard mayWrite else { throw TrustStoreError.damagedFileNotBackedUp }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    try PrivateFile.write(try encoder.encode(updated.values.sorted { $0.id < $1.id }), to: file)
+    devices = updated
+  }
+}
+
+/// Keeps devices in memory only, for tests.
+public actor MemoryTrustStore: TrustStore {
+  private var devices: [String: TrustedDevice]
+
+  public init(_ devices: [TrustedDevice] = []) { self.devices = Dictionary(devices.map { ($0.id, $0) }) { $1 } }
+
+  public func all() -> [TrustedDevice] { Array(devices.values) }
+  public func device(id: String) -> TrustedDevice? { devices[id] }
+  public func save(_ device: TrustedDevice) { devices[device.id] = device }
+  public func remove(id: String) { devices[id] = nil }
+}
