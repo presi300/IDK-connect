@@ -113,6 +113,13 @@ struct DeviceSettingsView: View {
         }
       }
       Section {
+        Toggle(isOn: Binding(get: { device.settings.remoteInput }, set: { model.setRemoteInput($0, for: device) })) {
+          Text("Control this Mac")
+          Text("Use the phone as a trackpad and keyboard. Gives it full control of this Mac.")
+        }
+        if model.permissionIsMissing, device.usesInput { MissingPermissionView() }
+      }
+      Section {
         Button("Unpair…", role: .destructive) { isUnpairing = true }
       }
     }

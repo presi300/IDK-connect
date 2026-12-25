@@ -2,7 +2,6 @@ import AppKit
 import IOKit.ps
 import KDEConnectKit
 import SwiftUI
-import Synchronization
 
 @main
 enum IDKConnectApp {
@@ -23,10 +22,10 @@ enum IDKConnectApp {
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
   private var settingsWindow: NSWindow?
-  private var checkNotifications: () async -> Void = {}
+  private var checkPermissions: () async -> Void = {}
 
   /// The user may be coming back from System Settings.
-  func applicationDidBecomeActive(_ notification: Notification) { Task { await checkNotifications() } }
+  func applicationDidBecomeActive(_ notification: Notification) { Task { await checkPermissions() } }
 
   func applicationDidFinishLaunching(_ notification: Notification) { Task { await launch() } }
 
@@ -44,7 +43,8 @@ enum IDKConnectApp {
     let log = ConnectionLog()
     let trust = FileTrustStore(directory: directory)
     let notifier = LocalNotifier { [weak self] in self?.statusItem?.open() }
-    let features = Features(trust: trust, notifier: notifier)
+    let permission = AccessibilityPermission()
+    let features = Features(trust: trust, notifier: notifier, permission: permission, input: MacInput(permission: permission), log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)
@@ -52,8 +52,17 @@ enum IDKConnectApp {
     self.manager = manager
 
     let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom,
-                         macName: identity.name, identityStore: identityStore, log: log)
-    checkNotifications = { model.notificationsAllowed = await notifier.isAllowed() }
+                         macName: identity.name, identityStore: identityStore, log: log, permission: permission)
+    checkPermissions = {
+      model.notificationsAllowed = await notifier.isAllowed()
+      await model.checkPermission()
+    }
+    Task {
+      while true {
+        try? await Task.sleep(for: .seconds(2))
+        if model.usesInput { await model.checkPermission() }
+      }
+    }
     model.openSettings = { [weak self] in self?.openSettings(model) }
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }
@@ -123,34 +132,6 @@ enum IDKConnectApp {
       }
     }
     return .terminateLater
-  }
-}
-
-/// Makes the features for each connected device.
-private final class Features: Sendable {
-  let manager = Mutex<ConnectionManager?>(nil)
-  private let trust: any TrustStore
-  private let notifier: any UserNotifier
-  private let batteryAlerts = Mutex<[String: LowBatteryAlert]>([:])
-
-  init(trust: any TrustStore, notifier: any UserNotifier) {
-    self.trust = trust
-    self.notifier = notifier
-  }
-
-  func make(_ context: FeatureContext) -> [any FeatureHandler] {
-    let id = context.id, name = context.name
-    let alert = batteryAlerts.withLock { alerts in
-      let alert = alerts[id] ?? LowBatteryAlert()
-      alerts[id] = alert
-      return alert
-    }
-    return [
-      BatteryHandler(
-        deviceName: name, alert: alert, alertEnabled: { [trust] in await trust.device(id: id)?.settings.lowBatteryAlert ?? true },
-        notifier: notifier, onChange: { [weak self] level in await self?.manager.withLock { $0 }?.updateBattery(level, for: id) }),
-      PingHandler(deviceName: name, notifier: notifier),
-    ]
   }
 }
 

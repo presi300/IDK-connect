@@ -14,9 +14,16 @@ public actor RemoteInputHandler: FeatureHandler {
 
   private let sink: any InputSink
   private let uptime: @Sendable () -> Duration
+  private let log: ConnectionLog?
+  private var unknownFields: Set<String> = []
+  private static let knownFields: Set<String> = [
+    "dx", "dy", "scroll", "singleclick", "doubleclick", "middleclick", "rightclick", "singlehold", "singlerelease",
+    "key", "specialKey", "ctrl", "alt", "shift", "super",
+  ]
   private var translator = InputTranslator()
 
-  public init(sink: any InputSink, clock: any Clock<Duration>) {
+  public init(sink: any InputSink, clock: any Clock<Duration>, log: ConnectionLog? = nil) {
+    self.log = log
     self.sink = sink
     uptime = stopwatch(clock)
   }
@@ -27,10 +34,15 @@ public actor RemoteInputHandler: FeatureHandler {
     try? await send(Packet(type: "kdeconnect.mousepad.keyboardstate", body: ["state": .bool(true)]))
   }
 
-  public func receive(_ packet: Packet) {
+  public func receive(_ packet: Packet) async {
     guard sink.isAllowed else { return }
     let events = translator.translate(packet, on: sink.surface(), at: uptime())
     if !events.isEmpty { sink.post(events) }
+    // Their names only, since the values may be what the user typed. A few are enough to investigate.
+    let news = Set(packet.body.keys).subtracting(Self.knownFields).subtracting(unknownFields)
+    guard !news.isEmpty, unknownFields.count < 20 else { return }
+    unknownFields.formUnion(news)
+    await log?.add("remote input with unknown fields: \(news.sorted().prefix(20).map { String($0.prefix(40)) }.joined(separator: ", "))")
   }
 
   public func disconnected() { letGo() }

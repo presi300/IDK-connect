@@ -12,9 +12,11 @@ struct PanelPictures {
   private struct SilentNotifier: UserNotifier { func notify(title: String, body: String, id: String) async {} }
 
   private func phone(_ connection: ConnectionState = .connected, _ pairing: PairingState = .paired, id: String = "a", name: String = "Nothing Phone 2a",
-                     battery: Int? = nil, failure: PairingFailure? = nil, reinstallOf: String? = nil) -> DeviceSnapshot {
-    DeviceSnapshot(id: id, name: name, type: .phone, connection: connection, pairing: pairing, pairingFailure: failure,
-                   battery: battery.map { BatteryLevel(percent: $0, charging: $0 > 50) }, lastSeen: .now.addingTimeInterval(-240), likelyReinstallOf: reinstallOf)
+                     battery: Int? = nil, failure: PairingFailure? = nil, reinstallOf: String? = nil, settings change: (inout DeviceSettings) -> Void = { $0.hasSeenRemoteOffer = true }) -> DeviceSnapshot {
+    var settings = DeviceSettings()
+    change(&settings)
+    return DeviceSnapshot(id: id, name: name, type: .phone, connection: connection, pairing: pairing, pairingFailure: failure,
+                   battery: battery.map { BatteryLevel(percent: $0, charging: $0 > 50) }, lastSeen: .now.addingTimeInterval(-240), likelyReinstallOf: reinstallOf, settings: settings)
   }
 
   private func model(_ devices: [DeviceSnapshot], welcomed: Bool = true, damaged: Bool = false) throws -> AppModel {
@@ -22,7 +24,7 @@ struct PanelPictures {
       identity: try .generate(name: "Mac", type: .laptop, now: .now), trust: MemoryTrustStore(), discovery: LANDiscovery(),
       listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _ in [] })
     let model = AppModel(manager: manager, notifier: SilentNotifier(), defaults: MemoryDefaults(),
-                         recoveredFrom: damaged ? URL(filePath: "/x") : nil, macName: "Studio")
+                         recoveredFrom: damaged ? URL(filePath: "/x") : nil, macName: "Studio", permission: FakePermission(isGranted: false))
     if welcomed { model.finishWelcome() }
     model.show(ManagerSnapshot(devices: devices, nextAttempt: .now.addingTimeInterval(12)))
     return model
@@ -53,8 +55,11 @@ struct PanelPictures {
       ("replacing", replacing),
       ("adding-blocked", offline),
       ("long-names", try model([phone(name: long, battery: 82), phone(id: "b", name: long)])),
+      ("offer", try model([phone(battery: 82) { _ in }])),
+      ("not-allowed", try model([phone(battery: 82) { $0.remoteInput = true; $0.hasSeenRemoteOffer = true }])),
       ("welcome", try model([], welcomed: false)),
     ]
+    let controlled = try model([phone { $0.remoteInput = true }])
     states[0].1.notificationsAllowed = false
     for (name, dark) in [("light", false), ("dark", true)] {
       let panels = HStack(alignment: .top, spacing: 24) {
@@ -69,7 +74,7 @@ struct PanelPictures {
       try draw(panels.padding(24).background(dark ? Color.black : Color.gray), dark: dark, to: folder.appending(path: "panel-\(name).png"))
       let settings = HStack(spacing: 24) {
         GeneralSettingsView(model: states[0].1).frame(width: 480, height: 440)
-        DeviceSettingsView(model: states[0].1, device: phone()).frame(width: 480, height: 440)
+        DeviceSettingsView(model: controlled, device: controlled.pairedDevices[0]).frame(width: 480, height: 440)
       }
       try draw(settings.background(Color(nsColor: .windowBackgroundColor)), dark: dark, to: folder.appending(path: "settings-\(name).png"))
     }

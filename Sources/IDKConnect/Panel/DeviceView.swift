@@ -19,6 +19,8 @@ struct DeviceView: View {
         if let battery = device.battery { batteryText(battery).fixedSize() }
       }
       if let replacement = model.replacement, replacement.new.id == device.id { ReplaceView(model: model, old: replacement.old) }
+      if model.offer?.id == device.id { OfferView(model: model) }
+      if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
       switch device.connection {
       case .connected: actions
       case .connecting: tryAgain

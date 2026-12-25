@@ -31,6 +31,8 @@ import Observation
   private(set) var pingResult: String?
   /// Whether macOS shows our notifications.
   var notificationsAllowed = true
+  /// Whether macOS lets us post input.
+  private(set) var isInputAllowed: Bool
   /// The device the user chose last.
   var selectedID: String? { didSet { defaults.set(selectedID, forKey: Self.selectionKey) } }
 
@@ -43,6 +45,7 @@ import Observation
   @ObservationIgnored var onWelcomeFinished: () -> Void = {}
   @ObservationIgnored var openSettings: () -> Void = {}
   @ObservationIgnored let log: ConnectionLog
+  @ObservationIgnored private let permission: any InputPermission
   @ObservationIgnored private let identityStore: IdentityStore?
   @ObservationIgnored private var search: (isOn: Bool, task: Task<Void, Never>?) = (false, nil)
   @ObservationIgnored private let notifier: any UserNotifier
@@ -56,13 +59,16 @@ import Observation
   private static let hiddenKey = "hiddenFromNewDevices"
 
   init(manager: ConnectionManager, notifier: any UserNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil,
-       macName: String = "", identityStore: IdentityStore? = nil, log: ConnectionLog = ConnectionLog()) {
+       macName: String = "", identityStore: IdentityStore? = nil, log: ConnectionLog = ConnectionLog(),
+       permission: any InputPermission = AccessibilityPermission()) {
     self.manager = manager
     self.notifier = notifier
     self.defaults = defaults
     self.macName = macName
     self.identityStore = identityStore
     self.log = log
+    self.permission = permission
+    isInputAllowed = permission.isGranted
     selectedID = defaults.string(forKey: Self.selectionKey)
     hasSeenWelcome = defaults.bool(forKey: Self.welcomeKey)
     savedAddresses = defaults.stringArray(forKey: Self.addressesKey) ?? []
@@ -151,6 +157,52 @@ import Observation
     Task { await manager.changeSettings(for: device.id) { $0.lowBatteryAlert = isOn } }
   }
 
+  // MARK: Control of this Mac
+
+  func setRemoteInput(_ isOn: Bool, for device: DeviceSnapshot) {
+    change(device, isTurningOn: isOn) {
+      $0.remoteInput = isOn
+      $0.hasSeenRemoteOffer = true
+    }
+  }
+
+  func setMacMedia(_ isOn: Bool, for device: DeviceSnapshot) {
+    change(device, isTurningOn: isOn) { $0.macMedia = isOn }
+  }
+
+  private func change(_ device: DeviceSnapshot, isTurningOn: Bool, _ change: @escaping @Sendable (inout DeviceSettings) -> Void) {
+    if isTurningOn, !permission.isGranted { permission.request() }
+    Task {
+      await checkPermission()
+      await manager.changeSettings(for: device.id, change)
+    }
+  }
+
+  /// Whether anything is switched on that needs the permission.
+  var usesInput: Bool { pairedDevices.contains(where: \.usesInput) }
+
+  /// Something is switched on that macOS doesn't allow.
+  var permissionIsMissing: Bool { usesInput && !isInputAllowed }
+
+  /// The device to ask about remote input, once.
+  var offer: DeviceSnapshot? {
+    guard replacement == nil, let device = selected, device.pairing == .paired, device.connection == .connected,
+          !device.settings.hasSeenRemoteOffer, !device.settings.remoteInput else { return nil }
+    return device
+  }
+
+  func answerOffer(accepts: Bool) {
+    guard let offer else { return }
+    setRemoteInput(accepts, for: offer)
+  }
+
+  /// Finds out whether the permission was given or taken away. macOS doesn't tell.
+  func checkPermission() async {
+    guard permission.isGranted != isInputAllowed else { return }
+    isInputAllowed.toggle()
+    await manager.refreshFeatures()
+  }
+
   func ping(_ device: DeviceSnapshot) {
     Task {
       do {
@@ -232,6 +284,9 @@ import Observation
 }
 
 extension DeviceSnapshot {
+  /// Whether anything is switched on that needs the Accessibility permission.
+  var usesInput: Bool { settings.remoteInput || settings.macMedia }
+
   var isPairing: Bool {
     switch pairing {
     case .requested, .requestedByPeer: true

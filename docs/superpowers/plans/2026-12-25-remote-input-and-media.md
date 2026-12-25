@@ -194,7 +194,7 @@ Special keys to key codes: 1→51, 2→48, 4→123, 5→126, 6→124, 7→125, 8
 - [ ] **Step 1: Write the failing tests** with a fake permission
   - `asksOnlyWhenTurnedOn`: nothing at launch or after pairing; turning either switch on calls `request()` once; with access already granted, never.
   - `noticesWhenAccessComesAndGoes`: granting makes the phone reconnect with `kdeconnect.mousepad.request`; withdrawing makes it reconnect without it and sets `permissionIsMissing`.
-  - `offersOnceAfterPairing`: shown after a new pairing, gone for good after either answer or after using the switch, also after a restart. Never at the same time as the "same phone" question.
+  - `offersOnceAfterPairing`: shown for a paired, connected phone, gone for good after either answer or after using the switch, also after a restart. Never at the same time as the "same phone" question.
   - `replacingKeepsTheSwitches`: "Same phone" carries both switches over.
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3: Implement.** Check the permission every 2 seconds while a switch is on, and when the app becomes active. On a change call `refreshFeatures()`. Texts:
@@ -202,7 +202,7 @@ Special keys to key codes: 1→51, 2→48, 4→123, 5→126, 6→124, 7→125, 8
   - Switches: "Control this Mac" / "Use the phone as a trackpad and keyboard. Gives it full control of this Mac."; "Control media on this Mac" / "Play, pause, skip and volume from the phone."
   - Missing access, in the panel and Settings: "macOS doesn't allow IDK Connect to control this Mac, so the phone can't either." with "Open Accessibility settings", which opens `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`.
 - [ ] **Step 4:** Run `scripts/test`, draw the pictures and look at each new state in light and dark. Commit `add remote control switches`.
-  A phone paired before this version gets no offer; the switch is in Settings.
+  A phone paired before this version gets the offer too.
 - [ ] **Step 5: Short check with the owner's phone:** turn it on, grant access, then move, click, drag, scroll, type "é🙂" and press Command-C. Note whether scrolling goes the right way and which packets arrive that aren't handled (field names only). Fix before going on.
 
 ---

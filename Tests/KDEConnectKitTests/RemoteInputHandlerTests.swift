@@ -107,6 +107,16 @@ struct RemoteInputHandlerTests {
     #expect(sink.events.count == 2)
   }
 
+  /// Names only: the values may be what the user typed.
+  @Test func logsUnknownFieldsOnce() async throws {
+    let log = ConnectionLog()
+    let handler = RemoteInputHandler(sink: sink, clock: ContinuousClock(), log: log)
+    for _ in 0..<2 { await handler.receive(input(["gesture": .string("secret"), "key": .string("private")])) }
+    let text = await log.text()
+    #expect(text.components(separatedBy: "gesture").count == 2)
+    #expect(!text.contains("secret") && !text.contains("private") && !text.contains("key"))
+  }
+
   @Test func unpairedPhoneCannotControl() async throws {
     let phone = try SimulatedPhone()
     let harness = try await connected(phone, isPaired: false)

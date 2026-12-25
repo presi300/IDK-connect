@@ -47,6 +47,6 @@ let package = Package(
         .product(name: "Crypto", package: "swift-crypto"),
       ]),
     .executableTarget(name: "IDKConnect", dependencies: ["KDEConnectKit"]),
-    .testTarget(name: "IDKConnectTests", dependencies: ["IDKConnect", "KDEConnectKit"]),
+    .testTarget(name: "IDKConnectTests", dependencies: ["IDKConnect", "KDEConnectKit", "SimulatedPhone"]),
     .testTarget(name: "SimulatedPhoneTests", dependencies: ["KDEConnectKit", "SimulatedPhone"]),
   ])
