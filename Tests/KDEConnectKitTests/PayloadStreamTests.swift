@@ -1,5 +1,6 @@
 import Crypto
 import NIOCore
+import NIOEmbedded
 import NIOPosix
 import SimulatedPhone
 import Synchronization
@@ -145,19 +146,19 @@ struct PayloadStreamTests {
     try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton).serverChannelOption(.socketOption(.so_reuseaddr), value: 1).bind(host: "127.0.0.1", port: port).get()
   }
 
-  private func send(_ content: [UInt8], ports: ClosedRange<Int>, wait: Duration = .seconds(5), pause: Duration = .seconds(5), announced: AsyncStream<Int>.Continuation, progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws {
+  private func send(_ content: [UInt8], ports: ClosedRange<Int>, wait: Duration = .seconds(5), pause: Duration = .seconds(5), greeting: Duration = .seconds(5), announced: AsyncStream<Int>.Continuation, progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws {
     let source = Source(content)
-    try await PayloadSender(identity: harness.mac, ports: ports, host: "127.0.0.1", wait: wait, pause: pause)
+    try await PayloadSender(identity: harness.mac, ports: ports, host: "127.0.0.1", wait: wait, pause: pause, greeting: greeting)
       .send(size: Int64(content.count), to: certificate, read: { source.read($0) }, announce: { announced.yield($0) }, progress: progress)
   }
 
   /// Starts sending and returns the packet that says where.
-  private func offering(_ content: [UInt8], wait: Duration = .seconds(5), pause: Duration = .seconds(5), progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws -> (Task<Void, any Error>, Packet) {
+  private func offering(_ content: [UInt8], wait: Duration = .seconds(5), pause: Duration = .seconds(5), greeting: Duration = .seconds(5), progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws -> (Task<Void, any Error>, Packet) {
     let ports = try await freePorts()
     let (stream, announced) = AsyncStream.makeStream(of: Int.self)
     let sending = Task {
       defer { announced.finish() }
-      try await send(content, ports: ports, wait: wait, pause: pause, announced: announced, progress: progress)
+      try await send(content, ports: ports, wait: wait, pause: pause, greeting: greeting, announced: announced, progress: progress)
     }
     var packet = Packet(type: "kdeconnect.share.request")
     packet.payloadSize = Int64(content.count)
@@ -243,6 +244,23 @@ struct PayloadStreamTests {
     }
     #expect(hasSeenIt)
     await stop()
+  }
+
+  /// Anyone on the network can connect to the port and say nothing.
+  @Test func silentVisitorsDoNotKeepTheirPlaces() async throws {
+    let (sending, packet) = try await offering([1, 2, 3], greeting: .milliseconds(200))
+    var silent: [any Channel] = []
+    for _ in 0..<8 { silent.append(try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).connect(host: "127.0.0.1", port: packet.payloadPort ?? 0).get()) }
+    try await eventually("closed", within: .seconds(2)) { silent.allSatisfy { !$0.isActive } }
+    #expect(try await phone.fetch(packet) == [1, 2, 3])
+    try await sending.value
+    await stop()
+  }
+
+  @Test func strangersLeaveRoomForTheDevice() {
+    let visitors = Visitors(), channels = (0..<20).map { _ in EmbeddedChannel() }
+    #expect(channels[0..<10].map { visitors.add($0, isExpected: false) }.count { $0 } == 4)
+    #expect(channels[10..<20].map { visitors.add($0, isExpected: true) }.count { $0 } == 4)
   }
 
   @Test func sourceThatFails() async throws {

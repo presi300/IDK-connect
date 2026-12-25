@@ -30,7 +30,7 @@ import Testing
 
   var height: CGFloat { view.fittingSize.height }
 
-  struct Element { let role, name: String }
+  struct Element { let role, name, value: String; var text: String { "\(name) \(value)" } }
 
   var elements: [Element] {
     func text(_ element: NSObject, _ key: String) -> String {
@@ -45,7 +45,7 @@ import Testing
       // macOS makes the scroll bars.
       guard text(element, "accessibilityRole") != "AXScrollBar" else { return [] }
       let children = element.responds(to: NSSelectorFromString("accessibilityChildren")) ? element.value(forKey: "accessibilityChildren") as? [Any] ?? [] : []
-      return [Element(role: text(element, "accessibilityRole"), name: name)] + children.flatMap { walk($0, depth + 1) }
+      return [Element(role: text(element, "accessibilityRole"), name: name, value: text(element, "accessibilityValue"))] + children.flatMap { walk($0, depth + 1) }
     }
     return walk(view, 0)
   }

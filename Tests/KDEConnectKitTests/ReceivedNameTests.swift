@@ -12,6 +12,22 @@ struct ReceivedNameTests {
     #expect(Array(receivedName(raw).unicodeScalars) == Array(name.unicodeScalars))
   }
 
+  /// A mark that belongs to the character before it must not hide that one from the checks.
+  @Test(arguments: [("a/\u{301}b.txt", "\u{301}b.txt"), (".\u{301}zshrc", "\u{301}zshrc"), ("a:\u{301}b", "a-\u{301}b"), ("..\\\u{301}x", "\u{301}x")])
+  func marksHideNothing(raw: String, name: String) {
+    #expect(Array(receivedName(raw).unicodeScalars) == Array(name.precomposedStringWithCanonicalMapping.unicodeScalars))
+  }
+
+  @Test func absurdNames() {
+    let start = ContinuousClock.now
+    for piece in ["a", "👨‍👩‍👧", "\u{301}", "/", " ", "."] {
+      let name = receivedName(String(repeating: piece, count: 1_000_000 / piece.unicodeScalars.count) + ".jpg")
+      #expect(name.utf8.count <= 255 && !name.isEmpty && !name.hasPrefix("."), "\(piece)")
+    }
+    #expect(ContinuousClock.now - start < .seconds(8))
+    #expect(receivedName("a" + String(repeating: "\u{301}", count: 400) + ".jpg") == "File.jpg")
+  }
+
   @Test func shortensLongNames() {
     let name = receivedName(String(repeating: "é", count: 300) + ".jpg")
     #expect(name.utf8.count <= 255 && name.utf8.count > 250 && name.hasSuffix("é.jpg"))

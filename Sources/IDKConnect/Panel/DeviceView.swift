@@ -28,8 +28,12 @@ struct DeviceView: View {
         actions
         if let player = device.media { NowPlayingView(player: player) { model.control($0, player.name, on: device) } }
         if !device.notifications.isEmpty { NotificationsView(model: model, device: device) }
-      case .connecting: tryAgain
+      case .connecting:
+        result
+        tryAgain
       case .disconnected(let diagnosis):
+        // Something may just have failed because the phone went away.
+        result
         DiagnosisView(diagnosis: diagnosis)
         tryAgain
       }
@@ -86,6 +90,10 @@ struct DeviceView: View {
     .accessibilityLabel("Battery \(battery.percent)%\(battery.charging ? ", charging" : "")")
   }
 
+  @ViewBuilder private var result: some View {
+    if let result = model.result { Text(result).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true) }
+  }
+
   private var actions: some View {
     VStack(alignment: .leading, spacing: 8) {
       Button { model.chooseFiles(device) } label: { Label("Send files…", systemImage: "doc") }.buttonStyle(PanelButtonStyle(isMain: true))
@@ -95,7 +103,7 @@ struct DeviceView: View {
         Button { model.ping(device) } label: { Label("Ping", systemImage: "bell") }
       }
       .buttonStyle(PanelButtonStyle())
-      if let result = model.result { Text(result).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true) }
+      result
       if model.privateQuestion?.deviceID == device.id { PrivateTextView(model: model) }
       if model.clipboardAccess == .denied || (device.settings.clipboard && model.clipboardAccess == .mustAsk) { ClipboardPausedView(model: model).buttonStyle(PanelButtonStyle()).padding(.top, 8) }
     }

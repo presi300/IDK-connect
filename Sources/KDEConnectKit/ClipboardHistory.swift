@@ -35,10 +35,10 @@ public struct ClipboardHistory: Sendable {
     return text
   }
 
-  /// Something was just copied on a device. Returns whether to put it on this Mac's clipboard.
   /// For text that the user has sent here on purpose. It counts like any other text from a device.
   public mutating func placed(_ new: String, now: Date) { _ = take(new, at: now) }
 
+  /// Something was just copied on a device. Returns whether to put it on this Mac's clipboard.
   public mutating func received(_ new: String, now: Date) -> Bool {
     // Our own text coming straight back must not replace what was copied here since.
     if let sent, sent.text == new, !isFromDevice, now.timeIntervalSince(sent.date) < 5 { return false }

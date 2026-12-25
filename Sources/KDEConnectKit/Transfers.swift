@@ -95,8 +95,15 @@ public actor Transfers {
 
   /// Sends what is left of a batch that failed.
   public func retry(_ id: UUID) {
-    guard let index = index(id), case .failed = all[index].state, let files = left[id], let first = files.first else { return }
+    guard let index = index(id), case .failed = all[index].state, let previous = left[id], let first = previous.first else { return }
     let old = all[index]
+    // As they are now: a file that changed is why most of these failed.
+    let files: [ChosenFile]
+    do { files = try previous.map { try ChosenFile($0.url) } } catch {
+      all[index].state = .failed(error as? TransferError ?? .cannotRead)
+      return publish()
+    }
+    left[id] = files
     all[index] = Transfer(id: id, deviceID: old.deviceID, direction: .toDevice, files: files.count, name: first.url.lastPathComponent, total: files.reduce(0) { $0 + $1.size })
     publish()
     sendNext(to: old.deviceID)
@@ -173,7 +180,7 @@ public actor Transfers {
     guard file.size > 0 else { return try await connection.send(packet, to: deviceID) }
     packet.payloadSize = file.size
     try await sender.send(
-      size: file.size, to: peer.certificateDER, read: { try await file.read($0) },
+      size: file.size, to: peer.certificateDER, at: peer.host, read: { try await file.read($0) },
       announce: { [packet] port in
         var packet = packet
         packet.payloadPort = port
@@ -212,7 +219,13 @@ public actor Transfers {
         transfer.name = name
         guard files == nil else { return }
         transfer.files += 1
-        transfer.total = transfer.total.flatMap { total in size.map { total + $0 } }
+        transfer.total = transfer.total.flatMap { total in
+          // A device can claim any size.
+          size.flatMap { size in
+            let (sum, isTooMuch) = total.addingReportingOverflow(size)
+            return isTooMuch ? nil : sum
+          }
+        }
       }
     } else {
       // Files without a size, or empty ones, have no payload size to add up.

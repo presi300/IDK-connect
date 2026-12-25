@@ -358,22 +358,33 @@ import Observation
       do { try await transferrer.send(files, to: device.id) } catch {
         let problem = transferProblem(error as? TransferError ?? .cannotRead)
         say(problem, for: .seconds(6))
-        if !isPanelOpen { await notifier.notify(title: "Nothing was sent", body: problem, id: LocalNotifier.transferPrefix + UUID().uuidString, target: .panel) }
+        await tellOutside("Nothing was sent", problem)
       }
-    case .link(let link): await report("link") { try await manager.sendLink(link, to: device.id) }
+    case .link(let link): await report("link", device) { try await manager.sendLink(link, to: device.id) }
     case .text(let text):
-      guard ClipboardHistory.isSendable(text) else { return say("The text is too long to send") }
-      await report("text") { try await manager.sendText(text, to: device.id) }
+      guard ClipboardHistory.isSendable(text) else {
+        say("The text is too long to send", for: .seconds(6))
+        return await tellOutside("The text is too long to send", "Send it as a file instead.")
+      }
+      await report("text", device) { try await manager.sendText(text, to: device.id) }
     }
   }
 
-  private func report(_ what: String, _ send: () async throws -> Void) async {
+  private func report(_ what: String, _ device: DeviceSnapshot, _ send: () async throws -> Void) async {
     do {
       try await send()
       say("\(what.capitalized) sent")
+      await tellOutside("\(what.capitalized) sent", "To \(device.name).")
     } catch {
-      say("The \(what) couldn't be sent")
+      say("The \(what) couldn't be sent", for: .seconds(6))
+      await tellOutside("The \(what) couldn't be sent", "Check that \(device.name) is connected.")
     }
+  }
+
+  /// The panel shows results itself, but something can be dropped on the icon while it is closed.
+  private func tellOutside(_ title: String, _ body: String) async {
+    guard !isPanelOpen else { return }
+    await notifier.notify(title: title, body: body, id: LocalNotifier.transferPrefix + UUID().uuidString, target: .panel)
   }
 
   func cancel(_ transfer: Transfer) async { await transferrer.cancel(transfer.id) }

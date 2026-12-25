@@ -4,12 +4,18 @@ private let longestName = 255
 
 /// A name for a file here, made from the one that a device gave. It never leaves the folder and never looks like another.
 func receivedName(_ raw: String?) -> String {
+  // Scalars, not characters: an accent after a slash makes the two another character, but it is still a slash on the disk.
   // A device may use either separator.
-  let last = (raw ?? "").split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? ""
-  let scalars = last.unicodeScalars.filter { $0.properties.generalCategory != .control && !turnsText($0) }
-  let visible = String(String.UnicodeScalarView(scalars)).replacing(":", with: "-")
+  let isSeparator = { (scalar: Unicode.Scalar) in scalar == "/" || scalar == "\\" }
+  var last = (raw ?? "").unicodeScalars[...]
+  while let end = last.last, isSeparator(end) { last.removeLast() }
+  if let separator = last.lastIndex(where: isSeparator) { last = last[last.index(after: separator)...] }
+  // Shortening takes long for something as absurd as a megabyte. The end has the extension.
+  if last.count > 1000 { last = (String.UnicodeScalarView(last.prefix(500)) + last.suffix(500))[...] }
+  let visible = last.filter { $0.properties.generalCategory != .control && !turnsText($0) }.map { $0 == ":" ? "-" : $0 }
   // A leading dot would hide it.
-  let name = visible.drop { $0 == "." || $0.isWhitespace }.trimmingCharacters(in: .whitespaces)
+  let shown = visible.drop { $0 == "." || $0.properties.isWhitespace }
+  let name = String(String.UnicodeScalarView(shown)).trimmingCharacters(in: .whitespaces)
   return name.isEmpty ? "File" : fitting(name.precomposedStringWithCanonicalMapping, "")
 }
 
@@ -25,6 +31,8 @@ private func fitting(_ name: String, _ addition: String) -> String {
     (stem, end) = (name[..<start], name[start...])
   }
   while stem.utf8.count + addition.utf8.count + end.utf8.count > longestName { stem = stem.dropLast() }
+  // One character can be longer than all that is allowed.
+  if stem.isEmpty { stem = "File" }
   return stem + addition + end
 }
 

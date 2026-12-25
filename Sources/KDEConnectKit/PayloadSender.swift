@@ -13,26 +13,29 @@ public struct PayloadSender: Sendable {
   private let host: String
   private let wait: Duration
   private let pause: Duration
+  private let greeting: Duration
 
   /// `wait` is how long the device may take to come, `pause` how long it may take nothing.
-  public init(identity: DeviceIdentity, ports: ClosedRange<Int> = 1739...1764, host: String = "0.0.0.0", wait: Duration = .seconds(30), pause: Duration = .seconds(30)) {
+  /// `greeting` is how long anyone who connects may take to prove who they are.
+  public init(identity: DeviceIdentity, ports: ClosedRange<Int> = 1739...1764, host: String = "0.0.0.0", wait: Duration = .seconds(30), pause: Duration = .seconds(30), greeting: Duration = .seconds(5)) {
     self.identity = identity
     self.ports = ports
     self.host = host
     self.wait = wait
     self.pause = pause
+    self.greeting = greeting
   }
 
   /// Returns once the device's system has everything.
   ///
-  /// `announce` gets the port and tells the device about it. `read` returns at most as many bytes as asked for.
-  public func send(size: Int64, to certificateDER: [UInt8], read: @escaping @Sendable (Int) async throws -> ByteBuffer?,
+  /// `address` is where the device is, if known: others can't take all places. `announce` gets the port and tells the device about it. `read` returns at most as many bytes as asked for.
+  public func send(size: Int64, to certificateDER: [UInt8], at address: String? = nil, read: @escaping @Sendable (Int) async throws -> ByteBuffer?,
                    announce: @escaping @Sendable (Int) async throws -> Void, progress: @escaping @Sendable (Int64) -> Void) async throws {
     let loop = MultiThreadedEventLoopGroup.singleton.next()
     let visitors = Visitors(), arrival = loop.makePromise(of: (any Channel).self)
     // Also ends the wait if nobody comes, or an error comes first.
     defer { arrival.fail(CancellationError()) }
-    let listener = try await listen(for: certificateDER, visitors, arrival)
+    let listener = try await listen(for: certificateDER, at: address, visitors, arrival)
     do { try await send(size, from: listener, arrival, read, announce, progress, onCancel: visitors.closeAll) } catch {
       visitors.closeAll()
       // The port must be free again when this returns.
@@ -64,14 +67,14 @@ public struct PayloadSender: Sendable {
     }
   }
 
-  private func listen(for certificateDER: [UInt8], _ visitors: Visitors, _ arrival: EventLoopPromise<any Channel>) async throws -> any Channel {
+  private func listen(for certificateDER: [UInt8], at address: String?, _ visitors: Visitors, _ arrival: EventLoopPromise<any Channel>) async throws -> any Channel {
     let setup = TLSSetup(identity: identity, expected: certificateDER, mismatch: {})
     let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
       .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
       .childChannelInitializer { channel in
         channel.eventLoop.makeCompletedFuture {
-          guard visitors.add(channel) else { return channel.close(promise: nil) }
-          try setup.add(to: channel, role: .server, before: ArrivalHandler(arrival))
+          guard visitors.add(channel, isExpected: address == nil || channel.remoteAddress?.ipAddress == address) else { return channel.close(promise: nil) }
+          try setup.add(to: channel, role: .server, before: ArrivalHandler(arrival, within: TimeAmount(greeting)))
         }
       }
     for port in ports {
@@ -108,16 +111,17 @@ public struct PayloadSender: Sendable {
 }
 
 /// Everyone who has connected, invited or not.
-private final class Visitors: Sendable {
-  private let channels = Mutex<[any Channel]?>([])
-  /// Returns false if it is too late, or too many are here already.
-  func add(_ channel: any Channel) -> Bool {
+final class Visitors: Sendable {
+  private static let most = 4
+  private let channels = Mutex<[(channel: any Channel, isExpected: Bool)]?>([])
+  /// Returns false if it is too late, or too many are here already. The device we expect has places of its own.
+  func add(_ channel: any Channel, isExpected: Bool) -> Bool {
     let isWelcome = channels.withLock { channels in
-      guard let count = channels?.count, count < 8 else { return false }
-      channels?.append(channel)
+      guard let count = channels?.count(where: { $0.isExpected == isExpected }), count < Self.most else { return false }
+      channels?.append((channel, isExpected))
       return true
     }
-    if isWelcome { channel.closeFuture.whenComplete { [self] _ in channels.withLock { $0?.removeAll { $0 === channel } } } }
+    if isWelcome { channel.closeFuture.whenComplete { [self] _ in channels.withLock { $0?.removeAll { $0.channel === channel } } } }
     return isWelcome
   }
   func closeAll() {
@@ -125,7 +129,7 @@ private final class Visitors: Sendable {
       defer { channels = nil }
       return channels ?? []
     }
-    for channel in all { channel.close(promise: nil) }
+    for (channel, _) in all { channel.close(promise: nil) }
   }
 }
 
@@ -133,10 +137,21 @@ private final class Visitors: Sendable {
 private final class ArrivalHandler: ChannelInboundHandler {
   typealias InboundIn = ByteBuffer
   private let arrival: EventLoopPromise<any Channel>
-  init(_ arrival: EventLoopPromise<any Channel>) { self.arrival = arrival }
+  private let limit: TimeAmount
+  private var deadline: Scheduled<Void>?
+  init(_ arrival: EventLoopPromise<any Channel>, within limit: TimeAmount) { (self.arrival, self.limit) = (arrival, limit) }
+
+  func handlerAdded(context: ChannelHandlerContext) {
+    let channel = context.channel
+    deadline = context.eventLoop.scheduleTask(in: limit) { channel.close(promise: nil) }
+  }
+  func handlerRemoved(context: ChannelHandlerContext) { deadline?.cancel() }
 
   func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
-    if case .handshakeCompleted? = event as? TLSUserEvent { arrival.succeed(context.channel) }
+    if case .handshakeCompleted? = event as? TLSUserEvent {
+      deadline?.cancel()
+      arrival.succeed(context.channel)
+    }
     context.fireUserInboundEventTriggered(event)
   }
   func errorCaught(context: ChannelHandlerContext, error: any Error) { context.close(promise: nil) }

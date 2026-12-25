@@ -115,6 +115,30 @@ struct SharingTests {
     await app.stop(phone)
   }
 
+  /// The phone can leave while the user is still choosing files.
+  @Test func saysSoWhenThePhoneIsGone() async throws {
+    try await app.start(phone)
+    let device = try app.device, file = try file("a.txt")
+    await phone.disconnect()
+    try await app.soon("gone") { try app.device.connection != .connected }
+    model.isPanelOpen = true
+    await model.share(.files([file]), to: device)
+    let hosted = try await Hosted(PanelView(model: model))
+    #expect(hosted.elements.contains { $0.text.contains("Your phone isn't connected.") })
+    #expect(app.banners.notices.isEmpty)
+
+    // Dropped on the icon, with the panel closed.
+    model.isPanelOpen = false
+    await model.share(.link(URL(string: "https://example.com")!), to: device)
+    await model.share(.text(String(repeating: "a", count: 40_000_000)), to: device)
+    #expect(app.banners.notices == ["The link couldn't be sent", "The text is too long to send"])
+    #expect(app.banners.noticeTargets == [.panel, .panel])
+    try await app.connect(phone)
+    await model.share(.link(URL(string: "https://example.com")!), to: try app.device)
+    #expect(app.banners.notices.last == "Link sent")
+    await app.stop(phone)
+  }
+
   @Test func failuresStay() async throws {
     try await app.start(phone)
     model.finishedStay = .milliseconds(50)

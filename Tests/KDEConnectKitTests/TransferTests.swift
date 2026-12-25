@@ -156,6 +156,42 @@ struct TransferTests {
     await stop()
   }
 
+  @Test func changedFilesCanBeTriedAgain() async throws {
+    let url = try file("a.bin", 3_000_000)
+    try await transfers.send([url], to: id)
+    let packet = try await offered()
+    try handle(url).truncate(atOffset: 2_000_000)
+    _ = try? await phone.fetch(packet)
+    try await waitFor(.failed(.changed))
+    await transfers.retry(current[0].id)
+    #expect(try await phone.fetch(offered()).count == 2_000_000)
+    try await waitFor(.done)
+    #expect(current[0].total == 2_000_000)
+    await stop()
+  }
+
+  @Test func deletedFilesCanNotBeTriedAgain() async throws {
+    let url = try file("a.bin", 3_000_000)
+    try await transfers.send([url], to: id)
+    _ = try? await phone.fetch(offered(), fault: .otherCertificate)
+    try await waitFor(.failed(.notFetched))
+    try FileManager.default.removeItem(at: url)
+    await transfers.retry(current[0].id)
+    try await waitFor(.failed(.cannotRead))
+    await stop()
+  }
+
+  /// Added up, they are more than a number can hold.
+  @Test func absurdSizes() async throws {
+    for name in ["a", "b", "c"] {
+      var packet = Packet(type: "kdeconnect.share.request", body: ["filename": .string(name)])
+      (packet.payloadSize, packet.payloadPort) = (.max, 1)
+      await transfers.receive(packet, from: id)
+    }
+    try await eventually("failed") { current.contains { $0.state.isOver } }
+    await stop()
+  }
+
   @Test func retrySendsTheRest() async throws {
     let files = try ["a", "b", "c"].map { try file($0, 2_000_000) }
     try await transfers.send(files, to: id)
