@@ -1,0 +1,150 @@
+import KDEConnectKit
+import SwiftUI
+
+/// One paired device, connected or not.
+struct DeviceView: View {
+  let model: AppModel
+  let device: DeviceSnapshot
+  @State private var isEnteringAddress = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      LinkLineView(state: LinkLineState(device))
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
+          name
+          status
+        }
+        Spacer(minLength: 0)
+        if let battery = device.battery { batteryText(battery) }
+      }
+      switch device.connection {
+      case .connected: actions
+      case .connecting: tryAgain
+      case .disconnected(let diagnosis):
+        DiagnosisView(diagnosis: diagnosis)
+        tryAgain
+      }
+      if device.connection != .connected, let new = model.newDevices.first(where: { $0.likelyReinstallOf == device.id }) {
+        ReinstallView(model: model, device: new)
+      }
+    }
+  }
+
+  @ViewBuilder private var name: some View {
+    if model.pairedDevices.count > 1 {
+      Menu {
+        ForEach(model.pairedDevices) { other in
+          Toggle(other.name, isOn: Binding(get: { other.id == device.id }, set: { _ in model.selectedID = other.id }))
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Text(device.name).font(.system(size: 17, weight: .semibold))
+          Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        }
+      }
+      .menuStyle(.button).buttonStyle(.plain).fixedSize()
+      .accessibilityLabel("Device: \(device.name)")
+    } else {
+      Text(device.name).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+    }
+  }
+
+  @ViewBuilder private var status: some View {
+    switch device.connection {
+    case .connected: Text("Connected").foregroundStyle(Color.link)
+    case .connecting: Text("Connecting…").foregroundStyle(.secondary)
+    case .disconnected: Text(lastSeenText).foregroundStyle(.secondary)
+    }
+  }
+
+  private var lastSeenText: String {
+    guard let lastSeen = device.lastSeen else { return "Not connected" }
+    // "in 0 seconds" would be the answer for something that just happened.
+    guard Date.now.timeIntervalSince(lastSeen) >= 60 else { return "Not connected, last seen just now" }
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .short
+    return "Not connected, last seen \(formatter.localizedString(for: lastSeen, relativeTo: .now))"
+  }
+
+  private func batteryText(_ battery: BatteryLevel) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 4) {
+      Text("\(battery.percent)%").font(.system(size: 17)).monospacedDigit()
+      if battery.charging { Text("charging").font(.system(size: 12)).foregroundStyle(.secondary) }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Battery \(battery.percent)%\(battery.charging ? ", charging" : "")")
+  }
+
+  private var actions: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button { model.ping(device) } label: { Label("Ping", systemImage: "bell") }
+        .buttonStyle(PanelButtonStyle())
+      if let result = model.pingResult { Text(result).foregroundStyle(.secondary) }
+    }
+  }
+
+  private var tryAgain: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 8) {
+        Button("Try now") { model.tryNow() }.buttonStyle(PanelButtonStyle(isMain: device.connection != .disconnected(.localNetworkDenied)))
+        Button("Use IP address…") { isEnteringAddress.toggle() }.buttonStyle(PanelButtonStyle())
+      }
+      if isEnteringAddress { AddressField(model: model) { isEnteringAddress = false } }
+      TimelineView(.periodic(from: .now, by: 1)) { context in
+        Text(nextAttemptText(secondsLeft: model.snapshot.nextAttempt?.timeIntervalSince(context.date)))
+          .monospacedDigit().foregroundStyle(.secondary)
+      }
+    }
+  }
+}
+
+/// Suggests pairing again with a phone that looks like one we know.
+struct ReinstallView: View {
+  let model: AppModel
+  let device: DeviceSnapshot
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Did you reinstall KDE Connect on this phone? Pair it again.").fixedSize(horizontal: false, vertical: true)
+      if let failure = device.pairingFailure.flatMap(pairingFailureText) { WarningText(text: failure) }
+      Button("Pair \(device.name)") { model.requestPairing(device) }.buttonStyle(PanelButtonStyle())
+    }
+  }
+}
+
+/// Takes an address for networks where devices can't find each other.
+struct AddressField: View {
+  let model: AppModel
+  /// Set where the field appears because the user asked for it, so typing can start right away.
+  var takesFocus = true
+  var onDone: () -> Void = {}
+  @State private var text = ""
+  @State private var isWrong = false
+  @FocusState private var isFocused: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        TextField("Address", text: $text, prompt: Text("192.168.1.20"))
+          .textFieldStyle(.roundedBorder).focused($isFocused).onSubmit(add)
+          .accessibilityLabel("The phone's IP address")
+        Button("Add", action: add).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+      }
+      if isWrong { WarningText(text: "Enter an address like 192.168.1.20.") }
+    }
+    .onAppear { isFocused = takesFocus }
+    .onChange(of: text) { isWrong = false }
+  }
+
+  private func add() {
+    Task {
+      if await model.addAddress(text) {
+        text = ""
+        onDone()
+      } else {
+        isWrong = true
+      }
+    }
+  }
+}

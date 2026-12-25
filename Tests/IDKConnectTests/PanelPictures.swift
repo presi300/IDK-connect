@@ -1,0 +1,81 @@
+import AppKit
+import KDEConnectKit
+import SwiftUI
+import Testing
+@testable import IDKConnect
+
+/// Draws the panel in every state, without showing anything on screen, so that it can be looked at:
+///   IDK_PICTURES=<folder> scripts/test --filter PanelPictures
+@MainActor
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["IDK_PICTURES"] != nil))
+struct PanelPictures {
+  private struct SilentNotifier: UserNotifier { func notify(title: String, body: String, id: String) async {} }
+
+  private func phone(_ connection: ConnectionState = .connected, _ pairing: PairingState = .paired, id: String = "a", name: String = "Nothing Phone 2a",
+                     battery: Int? = nil, failure: PairingFailure? = nil, reinstallOf: String? = nil) -> DeviceSnapshot {
+    DeviceSnapshot(id: id, name: name, type: .phone, connection: connection, pairing: pairing, pairingFailure: failure,
+                   battery: battery.map { BatteryLevel(percent: $0, charging: $0 > 50) }, lastSeen: .now.addingTimeInterval(-240), likelyReinstallOf: reinstallOf)
+  }
+
+  private func model(_ devices: [DeviceSnapshot], welcomed: Bool = true, damaged: Bool = false) throws -> AppModel {
+    let manager = ConnectionManager(
+      identity: try .generate(name: "Mac", type: .laptop, now: .now), trust: MemoryTrustStore(), discovery: LANDiscovery(),
+      listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _, _ in [] })
+    let model = AppModel(manager: manager, notifier: SilentNotifier(), defaults: try #require(UserDefaults(suiteName: "pictures-\(UUID().uuidString)")),
+                         recoveredFrom: damaged ? URL(filePath: "/x") : nil, macName: "Studio")
+    if welcomed { model.finishWelcome() }
+    model.show(ManagerSnapshot(devices: devices, nextAttempt: .now.addingTimeInterval(12)))
+    return model
+  }
+
+  @Test func draw() async throws {
+    let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let adding = try model([phone(), phone(.connected, .unpaired, id: "b", name: "Pixel 9", failure: .clocksDiffer), phone(.connected, .unpaired, id: "c", name: "Kitchen tablet")])
+    adding.isAddingDevice = true
+    let states: [(String, AppModel)] = [
+      ("connected", try model([phone(battery: 82)])),
+      ("low-two-phones", try model([phone(battery: 9), phone(id: "b", name: "Work phone")])),
+      ("connecting", try model([phone(.connecting)])),
+      ("not-answering", try model([phone(.disconnected(.notAnswering))])),
+      ("denied", try model([phone(.disconnected(.localNetworkDenied))])),
+      ("impostor", try model([phone(.disconnected(.identityMismatch))])),
+      ("reinstalled", try model([phone(.disconnected(.notAnswering)), phone(.connected, .unpaired, id: "b", reinstallOf: "a")])),
+      ("asked", try model([phone(.connected, .requestedByPeer(code: "4F2A 91C7"))])),
+      ("asking", try model([phone(.connected, .requested(code: "4F2A 91C7"))])),
+      ("adding", adding),
+      ("empty-damaged", try model([], damaged: true)),
+      ("welcome", try model([], welcomed: false)),
+    ]
+    for (name, dark) in [("light", false), ("dark", true)] {
+      let panels = HStack(alignment: .top, spacing: 24) {
+        ForEach(0..<4, id: \.self) { column in
+          VStack(spacing: 24) {
+            ForEach(Array(stride(from: column, to: states.count, by: 4)), id: \.self) { index in
+              PanelView(model: states[index].1).background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 14))
+            }
+          }
+        }
+      }
+      try draw(panels.padding(24).background(dark ? Color.black : Color.gray), dark: dark, to: folder.appending(path: "panel-\(name).png"))
+      let settings = HStack(spacing: 24) {
+        GeneralSettingsView(model: states[0].1).frame(width: 480, height: 440)
+        DeviceSettingsView(model: states[0].1, device: phone()).frame(width: 480, height: 440)
+      }
+      try draw(settings.background(Color(nsColor: .windowBackgroundColor)), dark: dark, to: folder.appending(path: "settings-\(name).png"))
+    }
+  }
+
+  private func draw(_ content: some View, dark: Bool, to file: URL) throws {
+    let view = NSHostingView(rootView: content)
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.contentView = view
+    view.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: .now.addingTimeInterval(0.3))
+    let picture = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: picture)
+    try #require(picture.representation(using: .png, properties: [:])).write(to: file)
+  }
+}

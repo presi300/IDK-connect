@@ -536,4 +536,39 @@ struct ConnectionManagerTests {
     try await harness.waitFor("battery", id) { $0.battery == BatteryLevel(percent: 50, charging: true) }
     await harness.manager.stop()
   }
+
+  // MARK: Settings
+
+  @Test func newNameIsAnnounced() async throws {
+    let harness = try await started()
+    let port = try await harness.port()
+    let old = harness.mac
+    await harness.manager.updateIdentity(DeviceIdentity(
+      id: old.id, name: "Studio", type: old.type, certificateDER: old.certificateDER, privateKeyPEM: old.privateKeyPEM))
+    #expect(await harness.discovery.name == "Studio")
+    #expect(try await harness.port() == port)
+    try await eventually("announced") { await harness.discovery.announcements.count == 2 }
+    // Another device's identity isn't a new name for this one.
+    await harness.manager.updateIdentity(try .generate(name: "Other", type: .laptop, now: .now))
+    #expect(await harness.discovery.name == "Studio")
+    await harness.manager.stop()
+  }
+
+  @Test func deviceSettingsAreSavedAndShown() async throws {
+    let phone = try SimulatedPhone()
+    let id = await phone.identity.id
+    let harness = try await started(pairedWith: [phone])
+    var settings = DeviceSettings()
+    settings.lowBatteryAlert = false
+    await harness.manager.updateSettings(settings, for: id)
+    try await harness.waitFor("shown", id) { !$0.settings.lowBatteryAlert }
+    #expect(await harness.trust.device(id: id)?.settings == settings)
+    // Connecting saves the device again, which must not undo it.
+    try await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
+    try await harness.waitUntilConnected(id)
+    try await eventually("saved again") { await harness.trust.device(id: id)?.lastAddress != nil }
+    #expect(await harness.trust.device(id: id)?.settings == settings)
+    await harness.manager.stop()
+    await phone.stop()
+  }
 }

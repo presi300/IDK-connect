@@ -33,6 +33,8 @@ import SwiftUI
     popover.contentViewController?.view.window?.makeKey()
   }
 
+  func close() { popover.performClose(nil) }
+
   func popoverDidClose(_ notification: Notification) { model.isPanelOpen = false }
 
   @objc private func clicked() {

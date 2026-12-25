@@ -1,0 +1,119 @@
+import AppKit
+import KDEConnectKit
+import SwiftUI
+
+struct SettingsView: View {
+  let model: AppModel
+  @State private var page: String? = Self.general
+  private static let general = "general"
+
+  var body: some View {
+    NavigationSplitView {
+      List(selection: $page) {
+        Label("General", systemImage: "gearshape").tag(Self.general)
+        Section("Devices") {
+          ForEach(model.pairedDevices) { Label($0.name, systemImage: "iphone").tag($0.id) }
+        }
+      }
+      .navigationSplitViewColumnWidth(200)
+    } detail: {
+      if let device = model.pairedDevices.first(where: { $0.id == page }) {
+        DeviceSettingsView(model: model, device: device).id(device.id)
+      } else {
+        GeneralSettingsView(model: model)
+      }
+    }
+    .frame(minWidth: 640, minHeight: 420)
+  }
+}
+
+struct GeneralSettingsView: View {
+  @Bindable var model: AppModel
+  @State private var name = ""
+  @State private var isWrongName = false
+  @State private var hasCopied = false
+
+  var body: some View {
+    Form {
+      Section {
+        TextField("This Mac's name", text: $name).onSubmit(rename)
+        if name != model.macName { Button("Save name", action: rename) }
+        if isWrongName { WarningText(text: "Use at least one letter or number.") }
+        Toggle(isOn: $model.isVisible) {
+          Text("Visible to new devices")
+          Text("When this is off, only paired devices can find this Mac, except while you add a device.")
+        }
+      }
+      Section {
+        ForEach(model.savedAddresses, id: \.self) { address in
+          HStack {
+            Text(address)
+            Spacer()
+            Button("Remove") { Task { await model.removeAddress(address) } }.accessibilityLabel("Remove \(address)")
+          }
+        }
+        AddressField(model: model, takesFocus: false)
+      } header: {
+        Text("Saved addresses")
+        Text("For networks where your phone isn't found by itself, such as a VPN.")
+      }
+      Section {
+        LabeledContent {
+          Button(hasCopied ? "Copied" : "Copy connection log", action: copyLog)
+        } label: {
+          Text("Connection log")
+          Text("What happened to your connections. It has no messages, clipboard or file contents.")
+        }
+      }
+    }
+    .formStyle(.grouped)
+    .navigationTitle("General")
+    .onAppear { name = model.macName }
+  }
+
+  private func rename() {
+    Task {
+      isWrongName = await !model.rename(to: name)
+      if !isWrongName { name = model.macName }
+    }
+  }
+
+  private func copyLog() {
+    Task {
+      let text = await model.log.text()
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+      hasCopied = true
+      try? await Task.sleep(for: .seconds(2))
+      hasCopied = false
+    }
+  }
+}
+
+struct DeviceSettingsView: View {
+  let model: AppModel
+  let device: DeviceSnapshot
+  @State private var isUnpairing = false
+
+  var body: some View {
+    Form {
+      Section {
+        Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
+          Text("Low battery alert")
+          Text("When the phone drops below 20%")
+        }
+      }
+      Section {
+        Button("Unpair…", role: .destructive) { isUnpairing = true }
+      }
+    }
+    .formStyle(.grouped)
+    .navigationTitle(device.name)
+    .navigationSubtitle(device.connection == .connected ? "Connected" : "Not connected")
+    .confirmationDialog("Unpair \(device.name)?", isPresented: $isUnpairing) {
+      Button("Unpair", role: .destructive) { model.unpair(device) }
+    } message: {
+      Text("To connect again, you'll need to pair again.")
+    }
+  }
+}

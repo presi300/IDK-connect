@@ -106,4 +106,86 @@ struct AppModelTests {
     model.dismissStartupNotice()
     #expect(model.startupNotice == nil)
   }
+
+  // MARK: Which screen
+
+  @Test func welcomeComesFirstAndOnce() async {
+    let first = model()
+    first.show(snapshot(device("a")))
+    #expect(first.screen == .welcome)
+    var starts = 0
+    first.onWelcomeFinished = { starts += 1 }
+    first.finishWelcome()
+    #expect(starts == 1)
+    #expect(first.screen == .device(device("a")))
+    #expect(model().screen == .addDevice)
+  }
+
+  @Test func pairingComesBeforeEverythingElse() {
+    let model = welcomed()
+    model.isAddingDevice = true
+    let asked = device("b", .requested(code: "1"))
+    model.show(snapshot(device("a"), asked))
+    #expect(model.screen == .pairing(asked))
+    let asking = device("c", .requestedByPeer(code: "2"))
+    model.show(snapshot(device("a"), asked, asking))
+    #expect(model.screen == .pairing(asking))
+  }
+
+  @Test func showsTheNewDeviceAfterPairing() {
+    let model = welcomed()
+    model.isAddingDevice = true
+    model.show(snapshot(device("a"), device("b", .requested(code: "1"))))
+    model.show(snapshot(device("a"), device("b")))
+    #expect(!model.isAddingDevice)
+    #expect(model.screen == .device(device("b")))
+  }
+
+  @Test func looksForNewDevicesOnlyWhileShowingThem() {
+    let model = welcomed()
+    #expect(!model.wantsNewDevices)
+    model.isPanelOpen = true
+    #expect(model.wantsNewDevices)
+    model.show(snapshot(device("a")))
+    #expect(!model.wantsNewDevices)
+    model.isAddingDevice = true
+    #expect(model.wantsNewDevices)
+    // Closing the panel to look at the phone must not end the pairing.
+    model.show(snapshot(device("a"), device("b", .requested(code: "1"))))
+    model.isPanelOpen = false
+    #expect(model.wantsNewDevices)
+    model.show(snapshot(device("a")))
+    #expect(!model.wantsNewDevices)
+  }
+
+  @Test func closingThePanelLeavesAddDevice() {
+    let model = welcomed()
+    model.show(snapshot(device("a")))
+    model.isPanelOpen = true
+    model.isAddingDevice = true
+    model.isPanelOpen = false
+    #expect(!model.isAddingDevice)
+  }
+
+  // MARK: Settings
+
+  @Test func remembersAddressesAndVisibility() async {
+    let first = model()
+    #expect(first.isVisible)
+    #expect(await first.addAddress(" 192.0.2.7 "))
+    #expect(await first.addAddress("192.0.2.7"))
+    #expect(await !first.addAddress("300.1.1.1"))
+    first.isVisible = false
+    let second = model()
+    #expect(second.savedAddresses == ["192.0.2.7"])
+    #expect(!second.isVisible)
+    await second.removeAddress("192.0.2.7")
+    #expect(model().savedAddresses.isEmpty)
+  }
+
+  private func welcomed() -> AppModel {
+    let model = model()
+    model.finishWelcome()
+    return model
+  }
 }

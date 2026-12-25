@@ -1,0 +1,90 @@
+import Foundation
+import KDEConnectKit
+
+// What the panel says, kept apart from how it looks.
+
+enum LinkLineState: Hashable {
+  case connected(battery: Int?), connecting, brokenNearMac, brokenNearPhone, pairing
+
+  init(_ device: DeviceSnapshot) {
+    guard device.pairing == .paired else {
+      self = .pairing
+      return
+    }
+    switch device.connection {
+    case .connected: self = .connected(battery: device.battery?.percent)
+    case .connecting: self = .connecting
+    case .disconnected(.noNetwork), .disconnected(.localNetworkDenied), .disconnected(.portsInUse): self = .brokenNearMac
+    case .disconnected(.notAnswering), .disconnected(.identityMismatch): self = .brokenNearPhone
+    }
+  }
+
+  var accessibilityText: String {
+    switch self {
+    case .connected(let battery?): "Your Mac and phone are linked. The phone's battery is at \(battery)%."
+    case .connected(nil): "Your Mac and phone are linked."
+    case .connecting: "Your Mac is looking for your phone."
+    case .brokenNearMac: "The link is broken near your Mac."
+    case .brokenNearPhone: "The link is broken near your phone."
+    case .pairing: "Your Mac and phone are waiting to be linked."
+    }
+  }
+}
+
+struct CheckRow: Equatable {
+  enum Status { case ok, failed, notChecked }
+  let status: Status
+  let title: String
+  let advice: String?
+}
+
+/// The checks in the order they are made. Those after the failed one say nothing, because nobody looked.
+func checkRows(for diagnosis: Diagnosis) -> [CheckRow] {
+  let checks: [(diagnosis: Diagnosis, ok: String, failed: String, advice: String?)] = [
+    (.noNetwork, "Your Mac is connected to a network", "Your Mac isn't connected to a network", nil),
+    (.localNetworkDenied, "IDK Connect may use your local network", "IDK Connect isn't allowed to use your local network", nil),
+    (.portsInUse, "Your Mac is ready for connections", "Another app is using KDE Connect's ports", "Quit the official KDE Connect app."),
+    (.notAnswering, "A device is answering", "Your phone isn't answering",
+     "Unlock it and open KDE Connect. Check that it's on the same Wi-Fi as this Mac."),
+    (.identityMismatch, "It's the phone you paired", "A device is using this phone's name but can't prove it's the same phone",
+     "If you don't recognize this, don't pair."),
+  ]
+  let failed = checks.firstIndex { $0.diagnosis == diagnosis }!
+  return checks.enumerated().map { index, check in
+    index == failed
+      ? CheckRow(status: .failed, title: check.failed, advice: check.advice)
+      : CheckRow(status: index < failed ? .ok : .notChecked, title: check.ok, advice: nil)
+  }
+}
+
+func nextAttemptText(secondsLeft: TimeInterval?) -> String {
+  guard let secondsLeft, secondsLeft > 0 else { return "Looking for it now" }
+  let seconds = Int(secondsLeft.rounded(.up))
+  return "Trying again in \(seconds) second\(seconds == 1 ? "" : "s")"
+}
+
+/// nil means there is nothing worth saying.
+func pairingFailureText(_ failure: PairingFailure) -> String? {
+  switch failure {
+  case .clocksDiffer: "The clocks don't match. Check the date and time on both devices."
+  case .expired: "The request expired. Try again."
+  case .rejected: "Your phone declined the request."
+  case .notSaved: "The pairing couldn't be saved. Check that this Mac has free disk space, then try again."
+  case .cancelled: nil
+  }
+}
+
+/// The IPv4 address or host name in `text`, or nil if it is neither.
+func validAddress(_ text: String) -> String? {
+  let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+  var ip = in_addr()
+  if inet_pton(AF_INET, address, &ip) == 1 { return address }
+  let labels = address.split(separator: ".", omittingEmptySubsequences: false)
+  let isName = address.utf8.count <= 253 && labels.allSatisfy { label in
+    (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-"
+      && label.utf8.allSatisfy { $0 == UInt8(ascii: "-") || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0 | 0x20) }
+  }
+  // Only digits at the end means a mistyped IP address.
+  guard isName, let last = labels.last, last.contains(where: \.isLetter) else { return nil }
+  return address
+}

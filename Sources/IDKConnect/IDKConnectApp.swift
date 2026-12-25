@@ -1,6 +1,7 @@
 import AppKit
 import IOKit.ps
 import KDEConnectKit
+import SwiftUI
 import Synchronization
 
 @main
@@ -10,6 +11,7 @@ enum IDKConnectApp {
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)
+    app.mainMenu = mainMenu()
     // The delegate isn't retained by the app.
     withExtendedLifetime(delegate) { app.run() }
   }
@@ -20,15 +22,17 @@ enum IDKConnectApp {
   private var manager: ConnectionManager?
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
+  private var settingsWindow: NSWindow?
 
   func applicationDidFinishLaunching(_ notification: Notification) { Task { await launch() } }
 
   private func launch() async {
     let directory = URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "IDK Connect")
+    let identityStore = IdentityStore(directory: directory)
     let identity: DeviceIdentity
     do {
       let name = Host.current().localizedName ?? "Mac"
-      identity = try IdentityStore(directory: directory).loadOrCreate(name: name, type: hasBattery() ? .laptop : .desktop, now: .now)
+      identity = try identityStore.loadOrCreate(name: name, type: hasBattery() ? .laptop : .desktop, now: .now)
     } catch {
       return reportUnreadableIdentity(directory)
     }
@@ -43,18 +47,45 @@ enum IDKConnectApp {
     features.manager.withLock { $0 = manager }
     self.manager = manager
 
-    let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom)
+    let model = AppModel(manager: manager, notifier: notifier, defaults: .standard, recoveredFrom: await trust.recoveredFrom,
+                         macName: identity.name, identityStore: identityStore, log: log)
+    model.openSettings = { [weak self] in self?.openSettings(model) }
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }
       Task { model.notificationsDenied = await notifier.isDenied() }
     }
     Task { await model.follow() }
-    await manager.start()
-    let systemEvents = SystemEvents { await manager.handle($0) }
-    systemEvents.start()
-    self.systemEvents = systemEvents
-    await notifier.requestPermission()
-    model.notificationsDenied = await notifier.isDenied()
+    let connect = { [weak self] in
+      await model.restoreSettings()
+      await manager.start()
+      let systemEvents = SystemEvents { await manager.handle($0) }
+      systemEvents.start()
+      self?.systemEvents = systemEvents
+      await notifier.requestPermission()
+      model.notificationsDenied = await notifier.isDenied()
+    }
+    // Starting is what makes macOS ask for permission, so the user hears why first.
+    if model.hasSeenWelcome {
+      await connect()
+    } else {
+      model.onWelcomeFinished = { Task { await connect() } }
+      statusItem?.open()
+    }
+  }
+
+  private func openSettings(_ model: AppModel) {
+    statusItem?.close()
+    if settingsWindow == nil {
+      let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+      window.title = "IDK Connect Settings"
+      window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+      window.setContentSize(NSSize(width: 720, height: 480))
+      window.isReleasedWhenClosed = false
+      window.center()
+      settingsWindow = window
+    }
+    NSApp.activate()
+    settingsWindow?.makeKeyAndOrderFront(nil)
   }
 
   /// A new identity would silently undo every pairing, so that is left to the user.
@@ -123,4 +154,23 @@ private func hasBattery() -> Bool {
     let details = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any]
     return details?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
   }
+}
+
+/// Never visible in a menu bar app, but without it shortcuts such as Paste and Close don't work.
+@MainActor private func mainMenu() -> NSMenu {
+  func submenu(_ title: String, _ items: [(String, Selector, String)]) -> NSMenuItem {
+    let menu = NSMenu(title: title)
+    for (title, action, key) in items { menu.addItem(withTitle: title, action: action, keyEquivalent: key) }
+    let item = NSMenuItem()
+    item.submenu = menu
+    return item
+  }
+  let menu = NSMenu()
+  menu.addItem(submenu("IDK Connect", [("Quit IDK Connect", #selector(NSApplication.terminate), "q")]))
+  menu.addItem(submenu("Edit", [
+    ("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut), "x"),
+    ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste), "v"), ("Select All", #selector(NSText.selectAll), "a"),
+  ]))
+  menu.addItem(submenu("Window", [("Close", #selector(NSWindow.performClose), "w"), ("Minimize", #selector(NSWindow.performMiniaturize), "m")]))
+  return menu
 }

@@ -87,6 +87,7 @@ actor FakeDiscovery: Discovery {
   private let foundContinuation: AsyncStream<DiscoveredDevice>.Continuation
   private let problemContinuation: AsyncStream<DiscoveryProblem?>.Continuation
   private(set) var tcpPort: Int?
+  private(set) var name: String?
   private(set) var announcements: [[String]] = []
   private(set) var invitations: [String] = []
 
@@ -95,7 +96,7 @@ actor FakeDiscovery: Discovery {
     (problems, problemContinuation) = AsyncStream.makeStream()
   }
 
-  func start(identity: DeviceIdentity, tcpPort: Int) { self.tcpPort = tcpPort }
+  func start(identity: DeviceIdentity, tcpPort: Int) { self.tcpPort = tcpPort; name = identity.name }
   func announce(to savedAddresses: [String]) { announcements.append(savedAddresses.sorted()) }
   func invite(_ address: String) { invitations.append(address) }
   func stop() { tcpPort = nil }

@@ -29,9 +29,11 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
   public var lastSeen: Date?
   /// The missing paired device this one probably used to be, before its app was reinstalled.
   public var likelyReinstallOf: String?
+  public var settings: DeviceSettings
 
   public init(id: String, name: String, type: DeviceType, connection: ConnectionState, pairing: PairingState,
-              pairingFailure: PairingFailure? = nil, battery: BatteryLevel? = nil, lastSeen: Date? = nil, likelyReinstallOf: String? = nil) {
+              pairingFailure: PairingFailure? = nil, battery: BatteryLevel? = nil, lastSeen: Date? = nil, likelyReinstallOf: String? = nil,
+              settings: DeviceSettings = .init()) {
     self.id = id
     self.name = name
     self.type = type
@@ -41,6 +43,7 @@ public struct DeviceSnapshot: Sendable, Equatable, Identifiable {
     self.battery = battery
     self.lastSeen = lastSeen
     self.likelyReinstallOf = likelyReinstallOf
+    self.settings = settings
   }
 }
 
@@ -116,7 +119,7 @@ public actor ConnectionManager {
   private static let replacementGrace: Duration = .seconds(3)
   private static let attemptsBeforeGivingUp = 3
 
-  private let identity: DeviceIdentity
+  private var identity: DeviceIdentity
   private let trust: any TrustStore
   private let discovery: any Discovery
   private let listener: LinkListener
@@ -212,7 +215,7 @@ public actor ConnectionManager {
     DeviceSnapshot(
       id: device.id, name: device.name, type: device.type, connection: connectionState(device), pairing: device.pairing.state,
       pairingFailure: device.pairingFailure, battery: device.battery, lastSeen: trusted[device.id]?.lastSeen,
-      likelyReinstallOf: likelyReinstall(device))
+      likelyReinstallOf: likelyReinstall(device), settings: trusted[device.id]?.settings ?? .init())
   }
 
   private func connectionState(_ device: Device) -> ConnectionState {
@@ -858,6 +861,21 @@ public actor ConnectionManager {
     }
     look(startingOver: true)
     await finish(endings)
+  }
+
+  /// Uses a new name for this Mac. Devices that are connected learn it when they next connect.
+  public func updateIdentity(_ new: DeviceIdentity) async {
+    guard new.id == identity.id, new.certificateDER == identity.certificateDER else { return }
+    identity = new
+    guard isOnline, let port = try? await listener.start() else { return }
+    try? await discovery.start(identity: new, tcpPort: port)
+    await discovery.announce(to: [])
+  }
+
+  public func updateSettings(_ settings: DeviceSettings, for id: String) async {
+    trusted[id]?.settings = settings
+    publish()
+    await save(id)
   }
 
   /// While on, looks for devices that aren't paired yet.

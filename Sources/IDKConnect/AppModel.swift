@@ -7,23 +7,59 @@ import Observation
   private(set) var snapshot = ManagerSnapshot(devices: [], nextAttempt: nil)
   /// Set when saved pairings were lost, until the user dismisses it.
   private(set) var startupNotice: String?
-  var isPanelOpen = false
+  var isPanelOpen = false {
+    didSet {
+      if !isPanelOpen {
+        isAddingDevice = false
+        pingResult = nil
+      }
+      updateSearch()
+    }
+  }
+  /// Whether the user opened Add device.
+  var isAddingDevice = false { didSet { updateSearch() } }
+  private(set) var hasSeenWelcome: Bool
+  private(set) var macName: String
+  private(set) var savedAddresses: [String]
+  var isVisible: Bool {
+    didSet {
+      defaults.set(!isVisible, forKey: Self.hiddenKey)
+      Task { [manager, isVisible] in await manager.setVisibleToNewDevices(isVisible) }
+    }
+  }
+  /// What came of the last ping, shown briefly.
+  private(set) var pingResult: String?
   var notificationsDenied = false
   /// The device the user chose last.
   var selectedID: String? { didSet { defaults.set(selectedID, forKey: Self.selectionKey) } }
 
   @ObservationIgnored let manager: ConnectionManager
+  @ObservationIgnored var onWelcomeFinished: () -> Void = {}
+  @ObservationIgnored var openSettings: () -> Void = {}
+  @ObservationIgnored let log: ConnectionLog
+  @ObservationIgnored private let identityStore: IdentityStore?
+  @ObservationIgnored private var search: (isOn: Bool, task: Task<Void, Never>?) = (false, nil)
   @ObservationIgnored private let notifier: any UserNotifier
   @ObservationIgnored private let defaults: UserDefaults
   /// The code last seen from each device that is asking to pair, so that each request is announced once.
   @ObservationIgnored private var seenCodes: [String: String] = [:]
   private static let selectionKey = "selectedDevice"
+  private static let welcomeKey = "hasSeenWelcome"
+  private static let addressesKey = "savedAddresses"
+  private static let hiddenKey = "hiddenFromNewDevices"
 
-  init(manager: ConnectionManager, notifier: any UserNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil) {
+  init(manager: ConnectionManager, notifier: any UserNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil,
+       macName: String = "", identityStore: IdentityStore? = nil, log: ConnectionLog = ConnectionLog()) {
     self.manager = manager
     self.notifier = notifier
     self.defaults = defaults
+    self.macName = macName
+    self.identityStore = identityStore
+    self.log = log
     selectedID = defaults.string(forKey: Self.selectionKey)
+    hasSeenWelcome = defaults.bool(forKey: Self.welcomeKey)
+    savedAddresses = defaults.stringArray(forKey: Self.addressesKey) ?? []
+    isVisible = !defaults.bool(forKey: Self.hiddenKey)
     if recoveredFrom != nil {
       startupNotice = "Your paired devices couldn't be read, so you'll need to pair again. A copy of the old file was kept."
     }
@@ -39,6 +75,107 @@ import Observation
     incomingRequest ?? pairedDevices.first { $0.id == selectedID } ?? pairedDevices.first
   }
 
+  // MARK: Which screen
+
+  enum Screen: Equatable { case welcome, addDevice, pairing(DeviceSnapshot), device(DeviceSnapshot) }
+
+  var screen: Screen {
+    if !hasSeenWelcome { return .welcome }
+    if let device = pairingDevice { return .pairing(device) }
+    if !isAddingDevice, let selected { return .device(selected) }
+    return .addDevice
+  }
+
+  private var pairingDevice: DeviceSnapshot? {
+    incomingRequest ?? snapshot.devices.first { if case .requested = $0.pairing { true } else { false } }
+  }
+
+  /// Whether to look for devices that aren't paired yet. Not while the panel is closed, except to finish pairing.
+  var wantsNewDevices: Bool {
+    hasSeenWelcome && (pairingDevice != nil || (isPanelOpen && screen == .addDevice))
+  }
+
+  private func updateSearch() {
+    let isOn = wantsNewDevices
+    guard isOn != search.isOn else { return }
+    // One after the other, so that the last one wins.
+    search = (isOn, Task { [manager, previous = search.task] in
+      await previous?.value
+      await manager.setAddingDevice(isOn)
+    })
+  }
+
+  func finishWelcome() {
+    hasSeenWelcome = true
+    defaults.set(true, forKey: Self.welcomeKey)
+    updateSearch()
+    onWelcomeFinished()
+  }
+
+  // MARK: What the user does
+
+  func tryNow() { Task { await manager.handle(.userTriedNow) } }
+
+  func requestPairing(_ device: DeviceSnapshot) {
+    Task { await manager.requestPairing(device.id, replacing: device.likelyReinstallOf) }
+  }
+
+  func accept(_ device: DeviceSnapshot) {
+    guard let code = device.requestedCode else { return }
+    Task { await manager.acceptPairing(device.id, code: code, replacing: device.likelyReinstallOf) }
+  }
+
+  func cancelPairing(_ device: DeviceSnapshot) { Task { await manager.cancelPairing(device.id) } }
+  func unpair(_ device: DeviceSnapshot) { Task { await manager.unpair(device.id) } }
+
+  func setLowBatteryAlert(_ isOn: Bool, for device: DeviceSnapshot) {
+    var settings = device.settings
+    settings.lowBatteryAlert = isOn
+    Task { await manager.updateSettings(settings, for: device.id) }
+  }
+
+  func ping(_ device: DeviceSnapshot) {
+    Task {
+      do {
+        try await manager.send(Packet(type: "kdeconnect.ping"), to: device.id)
+        pingResult = "Ping sent"
+      } catch {
+        pingResult = "The ping couldn't be sent"
+      }
+      try? await Task.sleep(for: .seconds(3))
+      pingResult = nil
+    }
+  }
+
+  /// Returns whether it is an address.
+  func addAddress(_ text: String) async -> Bool {
+    guard let address = validAddress(text) else { return false }
+    if !savedAddresses.contains(address) { savedAddresses.append(address) }
+    defaults.set(savedAddresses, forKey: Self.addressesKey)
+    try? await manager.addAddress(address)
+    return true
+  }
+
+  func removeAddress(_ address: String) async {
+    savedAddresses.removeAll { $0 == address }
+    defaults.set(savedAddresses, forKey: Self.addressesKey)
+    await manager.removeAddress(address)
+  }
+
+  /// Returns whether the name could be used.
+  func rename(to name: String) async -> Bool {
+    guard let name = DeviceRules.cleanName(name), let identity = try? identityStore?.rename(to: name) else { return false }
+    macName = identity.name
+    await manager.updateIdentity(identity)
+    return true
+  }
+
+  /// Gives the manager what was saved. Call before starting it.
+  func restoreSettings() async {
+    await manager.setVisibleToNewDevices(isVisible)
+    for address in savedAddresses { try? await manager.addAddress(address) }
+  }
+
   /// Without notifications, the menu bar icon is the only way to say that a phone is asking to pair.
   var needsBadge: Bool { notificationsDenied && incomingRequest != nil }
 
@@ -52,7 +189,13 @@ import Observation
   /// Returns the task that tells the user about a new request, if there is one.
   @discardableResult
   func show(_ snapshot: ManagerSnapshot) -> Task<Void, Never>? {
+    let unpaired = Set(newDevices.map(\.id))
     self.snapshot = snapshot
+    if let new = pairedDevices.first(where: { unpaired.contains($0.id) }) {
+      selectedID = new.id
+      isAddingDevice = false
+    }
+    updateSearch()
     let asking = snapshot.devices.filter { device in device.requestedCode.map { $0 != seenCodes[device.id] } ?? false }
     seenCodes = Dictionary(snapshot.devices.compactMap { device in device.requestedCode.map { (device.id, $0) } }) { $1 }
     guard !asking.isEmpty, !isPanelOpen else { return nil }

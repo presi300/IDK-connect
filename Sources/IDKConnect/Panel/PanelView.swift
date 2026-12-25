@@ -6,21 +6,33 @@ struct PanelView: View {
   let model: AppModel
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: 16) {
       if let notice = model.startupNotice {
-        HStack(alignment: .top) {
-          Text(notice).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .top, spacing: 8) {
+          WarningText(text: notice)
+          Spacer(minLength: 0)
           Button("Dismiss", systemImage: "xmark") { model.dismissStartupNotice() }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
+        Divider()
       }
-      if let device = model.selected {
-        Text(device.name).font(.headline)
-        Text(device.connection == .connected ? "Connected" : "Not connected").foregroundStyle(.secondary)
-      } else {
-        Text("No paired phone").font(.headline)
+      switch model.screen {
+      case .welcome: WelcomeView(model: model)
+      case .addDevice: AddDeviceView(model: model)
+      case .pairing(let device): PairingView(model: model, device: device)
+      case .device(let device): DeviceView(model: model, device: device).id(device.id)
+      }
+      if model.hasSeenWelcome {
+        Divider()
+        HStack {
+          if case .device = model.screen { Button("Add device") { model.isAddingDevice = true } }
+          Spacer()
+          Button("Settings…") { model.openSettings() }
+        }
+        .buttonStyle(.borderless).foregroundStyle(.primary).fontWeight(.medium)
       }
     }
-    .padding(16)
+    .font(.system(size: 13))
+    .padding(18)
     .frame(width: 340, alignment: .leading)
   }
 }
