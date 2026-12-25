@@ -1,0 +1,244 @@
+import Foundation
+import KDEConnectKit
+import NIOCore
+import NIOPosix
+import Synchronization
+
+public enum PhoneError: Error, Equatable { case timedOut, notConnected, badIdentity, noFreePort, rejected }
+
+/// A stand-in for the KDE Connect phone app, on 127.0.0.1.
+public actor SimulatedPhone {
+  public static let capabilities = Capabilities(
+    incoming: ["kdeconnect.ping", "kdeconnect.battery"], outgoing: ["kdeconnect.ping", "kdeconnect.battery"])
+
+  public private(set) var identity: DeviceIdentity
+  public private(set) var isPaired = false
+  public private(set) var peerID: String?
+  public private(set) var peerCertificateDER: [UInt8]?
+  /// How many times this phone has finished connecting.
+  public private(set) var connectionCount = 0
+  /// When each TCP connection arrived, including dropped ones.
+  public nonisolated var arrivals: [ContinuousClock.Instant] { arrivalTimes.withLock { $0 } }
+
+  private let faults: Faults
+  private let numbers = Mutex(0)
+  private let arrivalTimes = Mutex<[ContinuousClock.Instant]>([])
+  private let events: AsyncStream<PhoneEvent>.Continuation
+  private var listener: (any Channel)?
+  private var link: (number: Int, channel: any Channel)?
+  private var closedNumbers: Set<Int> = []
+  private var openChannels: [any Channel] = []
+  private var inbox: [Packet] = []
+  private var requestedByPeer = false
+  private var asking = false
+  private var rejected = false
+  private var hasVanished = false
+
+  public init(name: String = "Test Phone", identity: DeviceIdentity? = nil, faults: Faults = .none) throws {
+    self.identity = try identity ?? .generate(name: name, type: .phone, now: .now)
+    self.faults = faults
+    let (stream, continuation) = AsyncStream.makeStream(of: PhoneEvent.self)
+    events = continuation
+    Task { [weak self] in
+      for await event in stream { await self?.handle(event) }
+    }
+  }
+
+  deinit { events.finish() }
+
+  // MARK: Connecting
+
+  /// Listens on 127.0.0.1 and returns the port. Without a range, any free port.
+  @discardableResult
+  public func start(ports: ClosedRange<Int>? = nil) async throws -> Int {
+    let identity = identity, faults = faults, events = events
+    let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+      .childChannelInitializer { [weak self] channel in
+        channel.eventLoop.makeCompletedFuture {
+          guard let self else { return }
+          let isRepeat = self.recordArrival()
+          if faults.refuseConnections || (faults.dropRepeatsWithinOneSecond && isRepeat) {
+            channel.close(promise: nil)
+            return
+          }
+          let session = PhoneSession(number: self.nextNumber(), identity: identity, faults: faults, events: events)
+          channel.closeFuture.whenComplete { _ in events.yield(.closed(session.number)) }
+          try channel.pipeline.syncOperations.addHandler(PlainStage(session: session))
+        }
+      }
+    for port in ports ?? 0...0 {
+      if let channel = try? await bootstrap.bind(host: "127.0.0.1", port: port).get(), let bound = channel.localAddress?.port {
+        listener = channel
+        return bound
+      }
+    }
+    throw PhoneError.noFreePort
+  }
+
+  /// Opens a connection, as the phone does after hearing an announcement.
+  public func connect(toPort port: Int, targetID: String) async throws {
+    let session = PhoneSession(number: nextNumber(), identity: identity, faults: faults, events: events)
+    let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+      .connect(host: "127.0.0.1", port: port) { channel in channel.eventLoop.makeSucceededFuture(channel) }
+    openChannels.append(channel)
+    let events = events
+    channel.closeFuture.whenComplete { _ in events.yield(.closed(session.number)) }
+    if faults.stallAt == .plainIdentity { return }
+    try await channel.eventLoop.submit {
+      session.write(try session.plainIdentity(targetID: targetID).encoded(), to: channel)
+      if session.faults.stallAt != .tls { try session.addTLS(to: channel, asServer: true) }
+    }.get()
+    if faults.stallAt != nil { return }
+    try await wait { self.link?.number == session.number || self.closedNumbers.contains(session.number) }
+    if closedNumbers.contains(session.number) { throw PhoneError.notConnected }
+  }
+
+  public func waitUntilConnected(within limit: Duration = .seconds(5)) async throws {
+    try await wait(within: limit) { self.link != nil }
+  }
+
+  public func waitUntilDisconnected(within limit: Duration = .seconds(5)) async throws {
+    try await wait(within: limit) { self.link == nil }
+  }
+
+  // MARK: Packets
+
+  public func send(_ packet: Packet) async throws {
+    guard let link else { throw PhoneError.notConnected }
+    if hasVanished { return }
+    let bytes = try packet.encoded()
+    guard faults.splitPackets else {
+      try await link.channel.writeAndFlush(ByteBuffer(bytes: bytes))
+      return
+    }
+    for start in stride(from: 0, to: bytes.count, by: 7) {
+      try await link.channel.writeAndFlush(ByteBuffer(bytes: bytes[start..<min(start + 7, bytes.count)]))
+    }
+  }
+
+  /// The first unread packet of this type, waiting for it if necessary.
+  public func received(_ type: String, within limit: Duration = .seconds(5)) async throws -> Packet {
+    try await wait(within: limit) { self.inbox.contains { $0.type == type } }
+    return inbox.remove(at: inbox.firstIndex { $0.type == type }!)
+  }
+
+  /// Accepts a waiting request, or asks and waits for the answer.
+  public func pair() async throws {
+    if requestedByPeer {
+      requestedByPeer = false
+      isPaired = true
+      try await send(Packet(type: "kdeconnect.pair", body: ["pair": .bool(true)]))
+      return
+    }
+    asking = true
+    rejected = false
+    try await send(Packet(type: "kdeconnect.pair", body: ["pair": .bool(true), "timestamp": .int(Int64(Date().timeIntervalSince1970))]))
+    try await wait(within: .seconds(30)) { self.isPaired || self.rejected }
+    if rejected { throw PhoneError.rejected }
+  }
+
+  public func unpair() async throws {
+    isPaired = false
+    requestedByPeer = false
+    asking = false
+    try await send(Packet(type: "kdeconnect.pair", body: ["pair": .bool(false)]))
+  }
+
+  // MARK: Going away
+
+  /// Stops answering without closing anything, like a phone that left the network.
+  public func vanish() async {
+    hasVanished = true
+    try? await listener?.close()
+    listener = nil
+    for channel in openChannels { try? await channel.setOption(.autoRead, value: false).get() }
+  }
+
+  /// Closes the current connection but keeps listening.
+  public func disconnect() async {
+    let channel = link?.channel
+    link = nil
+    channel?.close(promise: nil)
+  }
+
+  public func stop() async {
+    try? await listener?.close()
+    listener = nil
+    link = nil
+    for channel in openChannels { channel.close(promise: nil) }
+    openChannels = []
+  }
+
+  /// Like clearing the app's data: same name, but a new ID and certificate, and nothing paired.
+  public func reinstall() async throws {
+    await stop()
+    identity = try .generate(name: identity.name, type: identity.type, now: .now)
+    isPaired = false
+    requestedByPeer = false
+    asking = false
+    inbox = []
+    peerID = nil
+  }
+
+  // MARK: Private
+
+  private func handle(_ event: PhoneEvent) {
+    switch event {
+    case .ready(let number, let channel, let id, let certificate):
+      guard !closedNumbers.contains(number) else { return }
+      openChannels.append(channel)
+      let old = link?.channel
+      link = (number, channel)
+      peerID = id
+      peerCertificateDER = certificate
+      connectionCount += 1
+      old?.close(promise: nil)
+    case .packet(let number, let packet):
+      guard number == link?.number, !hasVanished else { return }
+      if packet.type == "kdeconnect.pair" { handlePairing(packet) }
+      inbox.append(packet)
+    case .closed(let number):
+      closedNumbers.insert(number)
+      if link?.number == number { link = nil }
+    }
+  }
+
+  private func handlePairing(_ packet: Packet) {
+    if packet.bool("pair") != true {
+      isPaired = false
+      requestedByPeer = false
+      rejected = asking
+      asking = false
+    } else if asking {
+      asking = false
+      isPaired = true
+    } else if packet.int("timestamp") != nil {
+      isPaired = false
+      requestedByPeer = true
+    }
+  }
+
+  private nonisolated func nextNumber() -> Int {
+    numbers.withLock {
+      $0 += 1
+      return $0
+    }
+  }
+
+  /// Whether the previous connection arrived less than a second ago.
+  private nonisolated func recordArrival() -> Bool {
+    arrivalTimes.withLock { times in
+      let now = ContinuousClock.now
+      defer { times.append(now) }
+      return times.last.map { now - $0 < .seconds(1) } ?? false
+    }
+  }
+
+  private func wait(within limit: Duration = .seconds(5), until condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + limit
+    while !condition() {
+      if ContinuousClock.now > deadline { throw PhoneError.timedOut }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+}

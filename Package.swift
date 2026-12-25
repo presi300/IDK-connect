@@ -4,7 +4,10 @@ import PackageDescription
 let package = Package(
   name: "IDKConnect",
   platforms: [.macOS(.v15)],
-  products: [.library(name: "KDEConnectKit", targets: ["KDEConnectKit"])],
+  products: [
+    .library(name: "KDEConnectKit", targets: ["KDEConnectKit"]),
+    .executable(name: "simphone", targets: ["simphone"]),
+  ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
     .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.39.1"),
@@ -22,5 +25,25 @@ let package = Package(
         .product(name: "X509", package: "swift-certificates"),
         .product(name: "Crypto", package: "swift-crypto"),
       ]),
-    .testTarget(name: "KDEConnectKitTests", dependencies: ["KDEConnectKit", .product(name: "X509", package: "swift-certificates"), .product(name: "Crypto", package: "swift-crypto")]),
+    .target(
+      name: "SimulatedPhone",
+      dependencies: [
+        "KDEConnectKit",
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "NIOTLS", package: "swift-nio"),
+        .product(name: "NIOSSL", package: "swift-nio-ssl"),
+      ]),
+    .executableTarget(name: "simphone", dependencies: ["KDEConnectKit", "SimulatedPhone"]),
+    .testTarget(
+      name: "KDEConnectKitTests",
+      dependencies: [
+        "KDEConnectKit", "SimulatedPhone",
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOEmbedded", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "X509", package: "swift-certificates"),
+        .product(name: "Crypto", package: "swift-crypto"),
+      ]),
+    .testTarget(name: "SimulatedPhoneTests", dependencies: ["KDEConnectKit", "SimulatedPhone"]),
   ])
