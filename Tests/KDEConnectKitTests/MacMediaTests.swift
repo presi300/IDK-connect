@@ -106,22 +106,19 @@ struct MacMediaTests {
   @Test func reportsVolumeChanges() async throws {
     await connect()
     for level in 1...10 { volume.change(to: level) }
-    try await Task.sleep(for: settle)
-    #expect(sent.volumes == [10])
+    try await eventually("told once") { sent.volumes == [10] }
     volume.change(to: 10)
     try await Task.sleep(for: settle)
     #expect(sent.volumes == [10], "nothing changed")
     volume.change(to: 50)
-    try await Task.sleep(for: settle)
-    #expect(sent.volumes == [10, 50])
+    try await eventually("told again") { sent.volumes == [10, 50] }
     await handler.disconnected()
   }
 
   @Test func noAdjustableVolume() async throws {
     await connect()
     volume.change(to: nil)
-    try await Task.sleep(for: settle)
-    #expect(sent.volumes == [-1])
+    try await eventually("told") { sent.volumes == [-1] }
     await handler.disconnected()
   }
 
@@ -142,6 +139,7 @@ struct MacMediaTests {
     await connect()
     await connect()
     volume.change(to: 5)
+    try await eventually("told") { !sent.volumes.isEmpty }
     try await Task.sleep(for: settle)
     #expect(sent.volumes == [5], "a replaced connection must not report twice")
     volume.change(to: 6)

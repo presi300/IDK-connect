@@ -188,7 +188,8 @@ struct ClipboardMonitorTests {
     await join(phone)
     try await copy(.text("first"))
     pasteboard.copy(.text("second"))
-    let old = Packet(type: "kdeconnect.clipboard.connect", body: ["content": .string("old"), "timestamp": .int(Int64(clock.date.timeIntervalSince1970 * 1000))])
+    // Newer than the first, but older than the look that will find the second.
+    let old = Packet(type: "kdeconnect.clipboard.connect", body: ["content": .string("old"), "timestamp": .int(Int64(clock.date.timeIntervalSince1970 * 1000) + 200)])
     await monitor.receive(old, from: phone.key)
     #expect(pasteboard.written.isEmpty)
     try await look()
