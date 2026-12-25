@@ -164,3 +164,7 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - T1 F5 pressed on the phone's keyboard also starts a presentation in Keynote, PowerPoint and Preview
 - T2 Google Slides and other presentations in a browser must be started on the Mac
 - T3 the pointer over real full-screen slides, and with a second screen, has no automated test
+- C1 locking the screen uses a function that Apple doesn't document, so a new macOS may break it
+- C2 a shortcut that was deleted stays on the list, and says that it didn't work
+- C3 a shortcut that is running goes on when the app quits, and can't be stopped from the phone after it reconnects with new settings
+- C4 at most 10 commands run at once for each phone; more are ignored

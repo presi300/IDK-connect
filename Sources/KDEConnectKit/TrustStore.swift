@@ -20,6 +20,8 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
   public var ringsMac = true
   /// Mutes this Mac while the device is on a call. Off until the user turns it on.
   public var muteDuringCalls = false
+  /// Lets the device run what is on the list of commands. Off until the user turns it on.
+  public var runsCommands = false
 
   public init() {}
 
@@ -37,6 +39,7 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
     callAlerts = try container.decodeIfPresent(Bool.self, forKey: .callAlerts) ?? callAlerts
     ringsMac = try container.decodeIfPresent(Bool.self, forKey: .ringsMac) ?? ringsMac
     muteDuringCalls = try container.decodeIfPresent(Bool.self, forKey: .muteDuringCalls) ?? muteDuringCalls
+    runsCommands = try container.decodeIfPresent(Bool.self, forKey: .runsCommands) ?? runsCommands
   }
 }
 

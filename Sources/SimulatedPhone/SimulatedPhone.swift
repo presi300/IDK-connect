@@ -10,9 +10,10 @@ public enum PhoneError: Error, Equatable { case timedOut, notConnected, badIdent
 public actor SimulatedPhone {
   public static let capabilities = Capabilities(
     incoming: ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.mpris", "kdeconnect.mpris.request", "kdeconnect.findmyphone.request",
-               "kdeconnect.telephony.request_mute", "kdeconnect.notification.action", "kdeconnect.mousepad.request"],
+               "kdeconnect.telephony.request_mute", "kdeconnect.notification.action", "kdeconnect.mousepad.request",
+               "kdeconnect.runcommand", "kdeconnect.runcommand.output"],
     outgoing: ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.mpris", "kdeconnect.mpris.request", "kdeconnect.telephony", "kdeconnect.mousepad.keyboardstate",
-               "kdeconnect.connectivity_report", "kdeconnect.findmyphone.request", "kdeconnect.presenter"])
+               "kdeconnect.connectivity_report", "kdeconnect.findmyphone.request", "kdeconnect.presenter", "kdeconnect.runcommand.request"])
 
   public private(set) var identity: DeviceIdentity
   public private(set) var isPaired = false

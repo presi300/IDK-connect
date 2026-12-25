@@ -124,6 +124,9 @@ enum IDKConnectApp {
     model.showRinging = { ringWindow.show() }
     model.hideRinging = { ringWindow.close() }
     stopRinging = { model.stopRinging() }
+    model.commandList = features.commandList
+    let commands = Features.Commands(runner: MacCommandRunner()) { await model.openCommands() }
+    features.commands.withLock { $0 = commands }
     features.ring.withLock { $0 = { await model.startRinging(for: $0) } }
     model.closeControl = { [weak self] in self?.controlWindow?.window.close() }
     updater = SparkleUpdater.start(for: model.updates, isInApplications: MacLoginItem().isInApplications)

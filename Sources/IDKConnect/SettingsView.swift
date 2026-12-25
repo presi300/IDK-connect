@@ -4,22 +4,23 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
-  let model: AppModel
-  @State private var page: String? = Self.general
-  private static let general = "general"
+  @Bindable var model: AppModel
 
   var body: some View {
     NavigationSplitView {
-      List(selection: $page) {
-        Label("General", systemImage: "gearshape").tag(Self.general)
+      List(selection: $model.settingsPage) {
+        Label("General", systemImage: "gearshape").tag(AppModel.generalPage)
+        Label("Commands", systemImage: "terminal").tag(AppModel.commandsPage)
         Section("Devices") {
           ForEach(model.pairedDevices) { Label($0.name, systemImage: "iphone").tag($0.id) }
         }
       }
       .navigationSplitViewColumnWidth(200)
     } detail: {
-      if let device = model.pairedDevices.first(where: { $0.id == page }) {
+      if let device = model.pairedDevices.first(where: { $0.id == model.settingsPage }) {
         DeviceSettingsView(model: model, device: device).id(device.id)
+      } else if model.settingsPage == AppModel.commandsPage {
+        CommandsSettingsView(model: model)
       } else {
         GeneralSettingsView(model: model)
       }
@@ -189,6 +190,10 @@ struct DeviceSettingsView: View {
         Toggle(isOn: Binding(get: { device.settings.macMedia }, set: { model.setMacMedia($0, for: device) })) {
           Text("Control media on this Mac")
           Text("Play, pause, skip and change the volume from the phone.")
+        }
+        Toggle(isOn: Binding(get: { device.settings.runsCommands }, set: { model.setRunsCommands($0, for: device) })) {
+          Text("Run commands on this Mac")
+          Text("Only those you have added under Commands.")
         }
         if model.permissionIsMissing, device.usesInput { MissingPermissionView() }
       }

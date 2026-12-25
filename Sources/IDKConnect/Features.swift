@@ -9,6 +9,13 @@ final class Features: Sendable {
   let sharing = Mutex<(transfers: Transfers, receiver: any ShareReceiver)?>(nil)
   /// Makes this Mac ring for the phone with this name. Set before the manager starts.
   let ring = Mutex<(@Sendable (String) async -> Void)?>(nil)
+  struct Commands: Sendable {
+    let runner: any CommandRunner
+    let openList: @Sendable () async -> Void
+  }
+  let commandList = CommandList()
+  /// Without it, phones can't run anything. Set before the manager starts.
+  let commands = Mutex<Commands?>(nil)
   private let trust: any TrustStore
   private let notifier: any UserNotifier
   private let presenter: any NotificationPresenter
@@ -86,6 +93,9 @@ final class Features: Sendable {
       PhoneControlHandler(onChange: { [weak self] in await self?.manager.withLock { $0 }?.updateTyping($1, for: id, from: $0) }),
     ]
     if context.settings.ringsMac { features.append(RingHandler { [weak self] in await self?.ring.withLock { $0 }?(name) }) }
+    if context.settings.runsCommands, let commands = commands.withLock({ $0 }) {
+      features.append(RunCommandHandler(list: commandList, runner: commands.runner, openList: commands.openList, log: log))
+    }
     if context.settings.showsMacBattery, power.battery() != nil {
       features.append(MacBatteryHandler(power: power, memory: { [weak self] in self?.lowMacBattery(for: id) ?? .init() }))
     }

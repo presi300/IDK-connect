@@ -113,6 +113,7 @@ import Observation
   private static let addressesKey = "savedAddresses"
   private static let noticeKey = "pairingsWereLost"
   private static let hiddenKey = "hiddenFromNewDevices"
+  private static let commandsKey = "commands"
 
   init(manager: ConnectionManager, notifier: any AppNotifier, defaults: UserDefaults, recoveredFrom: URL? = nil,
        macName: String = "", identityStore: IdentityStore? = nil, log: ConnectionLog = ConnectionLog(),
@@ -137,6 +138,7 @@ import Observation
     hasSeenWelcome = defaults.bool(forKey: Self.welcomeKey)
     savedAddresses = defaults.stringArray(forKey: Self.addressesKey) ?? []
     isVisible = !defaults.bool(forKey: Self.hiddenKey)
+    if let saved = defaults.string(forKey: Self.commandsKey) { commands = (try? JSONDecoder().decode([MacCommand].self, from: Data(saved.utf8))) ?? [] }
     // The damaged file is moved away at once, so a later launch wouldn't know about it.
     if recoveredFrom != nil { defaults.set(true, forKey: Self.noticeKey) }
     if defaults.bool(forKey: Self.noticeKey) {
@@ -733,6 +735,45 @@ import Observation
   func controlClosed() {
     phoneControl?.end()
     phoneControl = nil
+  }
+
+  // MARK: Commands
+
+  static let builtInActions: [MacCommand.Action] = [.lockScreen, .displayOff, .screenSaver]
+  /// What phones can run here, if they are allowed to.
+  private(set) var commands: [MacCommand] = [] {
+    didSet {
+      if let data = try? JSONEncoder().encode(commands) { defaults.set(String(decoding: data, as: UTF8.self), forKey: Self.commandsKey) }
+      commandList?.set(commands)
+    }
+  }
+  @ObservationIgnored var commandList: CommandList? { didSet { commandList?.set(commands) } }
+  @ObservationIgnored var loadShortcuts: () async -> [Shortcut] = { await MacCommandRunner.allShortcuts() }
+  /// Which part of the settings shows: a device's ID, or one of these.
+  var settingsPage: String? = AppModel.generalPage
+  static let generalPage = "general", commandsPage = "commands"
+
+  func addCommand(named name: String, _ action: MacCommand.Action) {
+    guard !commands.contains(where: { $0.action == action }) else { return }
+    commands.append(MacCommand(id: UUID().uuidString, name: name, action: action))
+  }
+
+  func renameCommand(_ id: String, to name: String) {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, let index = commands.firstIndex(where: { $0.id == id }), commands[index].name != name else { return }
+    commands[index].name = name
+  }
+
+  func removeCommand(_ id: String) { commands.removeAll { $0.id == id } }
+
+  func setRunsCommands(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task { await manager.changeSettings(for: device.id) { $0.runsCommands = isOn } }
+  }
+
+  /// The user wants to add one from the phone.
+  func openCommands() {
+    settingsPage = Self.commandsPage
+    openSettings()
   }
 
   // MARK: Ringing here

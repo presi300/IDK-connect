@@ -285,6 +285,38 @@ From the phone. **[source]** except where marked. The packet only moves a pointe
 - Few Mac apps start a presentation with F5. IDK Connect presses ⌥⌘P in Keynote, ⇧⌘Return in PowerPoint and ⇧⌘F in Preview instead, and Command instead of Control for zooming. **[choice]**
 - With a second screen, IDK Connect shows the pointer on the first one that isn't built in. **[choice]**
 
+### Running commands: `kdeconnect.runcommand`
+
+The phone runs commands that the computer offers. **[source]** except where marked.
+
+**To the phone**, `kdeconnect.runcommand`, on connecting, when asked, and when the list changes:
+
+| Field | Meaning |
+|---|---|
+| `commandList` | The list as **text that holds JSON**: an object whose keys are the commands' IDs, each with `name` and `command`. The phone shows both |
+| `canAddCommand` | Whether the phone offers a button to add one |
+
+**From the phone**, `kdeconnect.runcommand.request`, with one of these:
+
+| Field | Meaning |
+|---|---|
+| `requestCommandList: true` | Send the list |
+| `key` | Run the command with this ID |
+| `setup: true` | Open the list on the computer, to add something there |
+| `stop: true` | Stop everything that is running |
+
+**To the phone**, `kdeconnect.runcommand.output`, each with the `id` (a number) of this run:
+
+| Fields | Meaning |
+|---|---|
+| `commandStarted: true`, `command` | It has started. The phone shows `command` |
+| `commandOutput: true`, `stdout`, `stderr` | Lists of lines it wrote |
+| `commandFinished: true`, `success` | It has ended |
+
+- The phone sorts the list by name, and keeps it for its widgets while it isn't connected. An ID it sends may be gone by then.
+- KDE's desktop app runs any command line. IDK Connect offers only built-in actions and the user's shortcuts, and answers an unknown ID with the current list. **[choice]**
+- `command` holds what kind of command it is, and the `command` of a run is its name. **[choice]**
+
 ### Computer as trackpad and keyboard
 
 The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mouse receiver" and "Keyboard receiver" in the plugin settings of its app, and Accessibility permission. **[phone]** for moving, tapping, dragging, scrolling, the buttons and typing as a whole; the rest is **[source]**.
@@ -370,7 +402,7 @@ The phone reports only changes. After a new connection it doesn't say that a cal
 
 ### Others
 
-There are more, such as SMS, contacts, browsing the phone's files and running commands. See Valent's reference.
+There are more, such as SMS, contacts and browsing the phone's files. See Valent's reference.
 
 ## Adding to this file
 

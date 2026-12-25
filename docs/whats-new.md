@@ -1,1 +1,1 @@
-- Your phone can be a presentation remote: change slides, start and end the presentation, and point at things by tilting the phone. Turn on "Control this Mac" in Settings, then choose the presentation remote in KDE Connect on the phone.
+- Your phone can run commands on this Mac: lock the screen, turn off the display, start the screen saver, or run any of your shortcuts. Add them in Settings, under Commands, and turn it on for your phone there. They then appear in KDE Connect on the phone, under Run command.

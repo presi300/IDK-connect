@@ -115,6 +115,16 @@ extension Transfer {
   }
 }
 
+/// Runs nothing.
+final class RecordingRunner: CommandRunner {
+  private let list = Mutex<[MacCommand.Action]>([])
+  var ran: [MacCommand.Action] { list.withLock { $0 } }
+  func run(_ action: MacCommand.Action) async -> Bool {
+    list.withLock { $0.append(action) }
+    return true
+  }
+}
+
 /// Shows no dot.
 final class FakeSlides: SlidePointer {
   private let state = Mutex((moves: [CGVector](), hides: 0))
@@ -181,6 +191,7 @@ actor NoDiscovery: Discovery {
   let login = FakeLoginItem()
   let alarm = FakeAlarm()
   let slides = FakeSlides()
+  let runner = RecordingRunner()
   let folder = FileManager.default.temporaryDirectory.appending(path: "idk-files-\(UUID().uuidString)")
   var downloads: URL { folder.appending(path: "Downloads") }
   let transfers: Transfers
@@ -208,6 +219,9 @@ actor NoDiscovery: Discovery {
     shares.model = model
     model.forgetNotifications = features.forgetNotifications
     model.alarm = alarm
+    model.commandList = features.commandList
+    let commands = Features.Commands(runner: runner) { [model] in await model.openCommands() }
+    features.commands.withLock { $0 = commands }
     features.ring.withLock { [model] in $0 = { await model.startRinging(for: $0) } }
     model.patience = (.milliseconds(300), .milliseconds(300), .milliseconds(500))
     model.finishWelcome()
