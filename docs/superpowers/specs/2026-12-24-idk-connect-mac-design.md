@@ -49,7 +49,7 @@ SMS, call alerts, controlling the phone with the Mac's mouse and keyboard, showi
 - The development Mac runs macOS 26 with Swift 6.3 and Command Line Tools. **Xcode is not installed**, so the app must build with Swift Package Manager plus a bundling script.
 - There is no code signing identity. See section 10.
 - The official app uses the same ports, so only one of the two can run at a time.
-- KDE's code is GPL. Use it to learn how the protocol behaves, but do not copy or translate its code. The license for this project is undecided and must be chosen before it is distributed.
+- KDE's code is GPL. Use it to learn how the protocol behaves, but do not copy or translate its code. This project is under the GPL, version 3 or later (chosen by the owner on 2026-12-25).
 
 ## 4. Approaches considered
 

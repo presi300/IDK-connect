@@ -4,7 +4,7 @@ The table from section 11 of the design. `scripts/connection-report` counts from
 
 | Check | Target | Result |
 |---|---|---|
-| Launch the app | connected within 5 s, 20 of 20 | passed 2026-12-25: 20 of 20, slowest 2.1 s, release build efeb57a |
+| Launch the app | connected within 5 s, 20 of 20 | passed 2026-12-25: 20 of 20, slowest 2.1 s, release build |
 | Wake the Mac | within 10 s, 20 of 20 | not run |
 | Phone's Wi-Fi off and on | loss shown within 30 s, back within 30 s, 10 of 10 | not run |
 | Drop while the phone is locked and on battery for 2 minutes | within 10 s, 10 of 10 | not run |
