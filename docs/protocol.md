@@ -270,7 +270,7 @@ Tried with a small test on 2026-12-26. Checks with the finished features are in 
 
 ### Find my phone: `kdeconnect.findmyphone.request`
 
-To the phone, with an empty body. It rang when asked **[phone]**; the rest is **[source]** except where marked. Ringing while locked or silenced hasn't been tried yet.
+To the phone, with an empty body. It rang when asked **[phone]**; the rest is **[source]** except where marked. The owner's checks included ringing while locked and silenced, without a separate report on each.
 
 - The phone says it can also send this, so it could ring the computer. **[phone]**
 
@@ -281,7 +281,9 @@ To the phone, with an empty body. It rang when asked **[phone]**; the rest is **
 
 ### Calls: `kdeconnect.telephony`
 
-From the phone. **[phone]** for a call that wasn't answered, **[source]** for the rest.
+From the phone. **[phone]** for a call that wasn't answered, **[source]** for the rest. The owner reported that the finished call features work, but the packets of answered and outgoing calls weren't recorded.
+
+The phone reports only changes. After a new connection it doesn't say that a call is going on **[source]**, and there is no known way to ask.
 
 | Field | Meaning |
 |---|---|
