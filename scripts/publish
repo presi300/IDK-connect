@@ -1,0 +1,57 @@
+#!/bin/bash
+# Puts the app on GitHub for everyone, after asking. Needs GitHub's tool: brew install gh, then gh auth login.
+#   scripts/publish v0.1.0-beta.2
+# A new tag: builds the disk image from this commit, uploads the tag and publishes a release with docs/release-notes.md.
+# A tag that has a release: only puts the disk image from build/ there, instead of one with the same name.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+repository=presi300/IDK-connect remote=github
+certificate=6CEB9AAEA6AA25BA1F8C8AA390EE799C223C6CF5
+fail() { echo "$1" >&2; exit 1; }
+
+[[ $# -eq 1 ]] || fail "usage: scripts/publish <tag>, such as v0.1.0-beta.2"
+tag="$1" version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+[[ "$tag" == "v$version" || "$tag" == "v$version-"* ]] || fail "the app's version is $version, so the tag must start with v$version"
+command -v gh >/dev/null || fail "GitHub's tool is missing: brew install gh"
+gh auth status --hostname github.com >/dev/null 2>&1 || fail "not signed in to GitHub: gh auth login"
+image="build/IDK-Connect-$version.dmg"
+
+git fetch -q "$remote" main
+onGitHub="$(git ls-remote --tags "$remote" "refs/tags/$tag")"
+if [[ -n "$onGitHub" ]]; then
+  gh release view "$tag" --repo "$repository" >/dev/null || fail "$tag is on GitHub, but its release can't be read"
+  [[ -f "$image" ]] || fail "$image is missing"
+  what="Put $image into the release $tag"
+else
+  [[ "$(git rev-parse HEAD)" == "$(git rev-parse "$remote/main")" ]] || fail "this commit isn't the newest one of main on GitHub"
+  ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || fail "$tag exists only on this Mac. To remove it: git tag -d $tag"
+  scripts/release
+  what="Publish $tag with $image"
+fi
+
+# Signed by another certificate, it would be another app to macOS, which would forget its permissions.
+mount="$(mktemp -d)"
+hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$mount" "$image"
+isRight=
+if codesign --verify --strict --deep -R="certificate leaf = H\"$certificate\"" "$mount/IDK Connect.app"; then isRight=1; fi
+hdiutil detach -quiet "$mount"
+rmdir "$mount"
+[[ -n "$isRight" ]] || fail "the app isn't signed with the usual certificate"
+
+read -r -p "$what, for everyone to see? [y/N] " answer
+[[ "$answer" == [yY] ]] || fail "nothing was uploaded"
+if [[ -n "$onGitHub" ]]; then
+  gh release upload "$tag" "$image" --repo "$repository" --clobber
+else
+  git tag -a "$tag" -m "IDK Connect ${tag#v}"
+  git push -q "$remote" "refs/tags/$tag"
+  flags=()
+  if [[ "$tag" == *-* ]]; then flags=(--prerelease); fi
+  gh release create "$tag" "$image" --repo "$repository" --verify-tag --title "IDK Connect ${tag#v}" --notes-file docs/release-notes.md ${flags[@]+"${flags[@]}"}
+fi
+
+check="$(mktemp -d)"
+trap 'rm -rf "$check"' EXIT
+gh release download "$tag" --repo "$repository" --pattern "$(basename "$image")" --dir "$check"
+cmp "$image" "$check/$(basename "$image")" || fail "what GitHub has differs from $image"
+echo "done: https://github.com/$repository/releases/tag/$tag"
