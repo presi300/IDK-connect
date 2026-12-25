@@ -171,6 +171,8 @@ public actor SimulatedPhone {
 
   /// Closes the current connection but keeps listening.
   public func disconnect() async {
+    // The other side can be ready a moment before this one is.
+    try? await waitUntilConnected(within: .seconds(2))
     let channel = link?.channel
     link = nil
     channel?.close(promise: nil)

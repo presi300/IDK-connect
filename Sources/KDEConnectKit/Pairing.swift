@@ -4,7 +4,7 @@ public enum PairingState: Sendable, Equatable {
   case unpaired, requested(code: String), requestedByPeer(code: String), paired
 }
 
-public enum PairingFailure: Sendable, Equatable { case clocksDiffer, rejected, expired, cancelled }
+public enum PairingFailure: Sendable, Equatable { case clocksDiffer, rejected, expired, cancelled, notSaved }
 
 /// The rules of pairing with one connected device. It only decides: the caller sends the packets and runs the timer.
 public struct PairingMachine: Sendable {

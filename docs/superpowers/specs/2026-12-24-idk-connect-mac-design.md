@@ -174,7 +174,7 @@ This is the heart of the app.
 
 **Sleep and network changes.** On wake, close existing connections and reconnect. On a network change, close any connection whose local address no longer exists, then look again.
 
-**Duplicate connections.** Both sides may connect at once. If a new connection presents the same certificate, it replaces the old one with no visible disconnection. If the certificate differs, refuse it. Limit new connections from one device to one per second, and allow at most 42 unpaired connections. Android drops a second connection or discovery packet from the same device within one second, so space our attempts accordingly and treat such a close as "try again", not a failure.
+**Duplicate connections.** Both sides may connect at once. If a new connection presents the same certificate, it replaces the old one with no visible disconnection. The phone may have kept the older one instead, so keep that open for 3 seconds and go back to it if the phone closes the newer one. **[call]** If the certificate differs, refuse it. Limit new connections from one device to one per second, and allow at most 42 unpaired connections. Android drops a second connection or discovery packet from the same device within one second, so space our attempts accordingly and treat such a close as "try again", not a failure.
 
 **Saved addresses.** "Use IP address" saves an address for networks that block discovery, such as a VPN. The app sends its identity there by UDP and the phone connects back.
 
