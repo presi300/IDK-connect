@@ -742,6 +742,30 @@ public actor ConnectionManager {
     publish()
   }
 
+  /// Gets what the device offers next to `packet`, or throws without keeping the device waiting.
+  public func fetchPayload(of packet: Packet, from id: String, limit: Int) async throws -> [UInt8] {
+    let (device, host) = try payloadSource(id)
+    guard let port = packet.payloadPort else { throw PayloadError.badPort }
+    let size = Int(clamping: packet.payloadSize ?? 0)
+    let receiver = PayloadReceiver(identity: identity)
+    guard size <= limit else {
+      await receiver.decline(host: host, port: port, certificateDER: device.certificateDER)
+      throw PayloadError.tooLarge
+    }
+    return try await receiver.fetch(host: host, port: port, size: size, certificateDER: device.certificateDER)
+  }
+
+  /// Tells the device that we don't need what it offers next to `packet`. It would wait for us otherwise.
+  public func declinePayload(of packet: Packet, from id: String) async {
+    guard let (device, host) = try? payloadSource(id), let port = packet.payloadPort else { return }
+    await PayloadReceiver(identity: identity).decline(host: host, port: port, certificateDER: device.certificateDER)
+  }
+
+  private func payloadSource(_ id: String) throws -> (TrustedDevice, host: String) {
+    guard let device = trusted[id], let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
+    return (device, link.remoteAddress)
+  }
+
   public func updateMedia(_ media: PhonePlayer?, for id: String) {
     guard devices[id]?.liveLink != nil else { return }
     devices[id]?.media = media

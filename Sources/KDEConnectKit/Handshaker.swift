@@ -112,8 +112,6 @@ public struct Handshaker: Sendable {
 
   // MARK: Both
 
-  private enum Role { case server, client }
-
   /// What the parts of one handshake share.
   private struct Session: Sendable {
     let trusted: TrustedDevice?
@@ -144,44 +142,14 @@ public struct Handshaker: Sendable {
   }
 
   /// Must run on the channel's event loop.
-  private func addTLS(to channel: any Channel, role: Role, session: Session) throws {
-    let certificate = try NIOSSLCertificate(bytes: identity.certificateDER, format: .der)
-    let key = try NIOSSLPrivateKey(bytes: Array(identity.privateKeyPEM.utf8), format: .pem)
-    var configuration: TLSConfiguration
-    switch role {
-    case .server:
-      configuration = .makeServerConfiguration(certificateChain: [.certificate(certificate)], privateKey: .privateKey(key))
-    case .client:
-      configuration = .makeClientConfiguration()
-      configuration.certificateChain = [.certificate(certificate)]
-      configuration.privateKey = .privateKey(key)
-    }
-    configuration.minimumTLSVersion = .tlsv12
-    // Asks for the other side's certificate. Whether to trust it is decided only in `verify`.
-    configuration.certificateVerification = .noHostnameVerification
-    configuration.shutdownTimeout = .seconds(1)
-    // A new context for every connection means no session can be resumed, which would skip `verify`.
-    let context = try NIOSSLContext(configuration: configuration)
-
-    let verify: NIOSSLCustomVerificationCallback = { chain, answer in
-      guard let der = try? chain.first?.toDERBytes() else { return answer.succeed(.failed) }
-      if let trusted = session.trusted, trusted.certificateDER != der {
-        session.fail(HandshakeError.certificateMismatch)
-        return answer.succeed(.failed)
-      }
-      session.certificate.der.withLock { $0 = der }
-      answer.succeed(.certificateVerified)
-    }
-    let link = LinkHandler(
+  private func addTLS(to channel: any Channel, role: TLSSetup.Role, session: Session) throws {
+    let setup = TLSSetup(
+      identity: identity, expected: session.trusted?.certificateDER,
+      accepted: { der in session.certificate.der.withLock { $0 = der } },
+      mismatch: { session.fail(HandshakeError.certificateMismatch) })
+    try setup.add(to: channel, role: role, before: LinkHandler(
       encrypted: session.encrypted, identity: session.identity, packets: session.packets,
-      limitAfterIdentity: session.trusted == nil ? PacketLimit.unpaired : PacketLimit.paired)
-    switch role {
-    case .server:
-      try channel.pipeline.syncOperations.addHandlers(NIOSSLServerHandler(context: context, customVerificationCallback: verify), link)
-    case .client:
-      try channel.pipeline.syncOperations.addHandlers(
-        NIOSSLClientHandler(context: context, serverHostname: nil, customVerificationCallback: verify), link)
-    }
+      limitAfterIdentity: session.trusted == nil ? PacketLimit.unpaired : PacketLimit.paired))
   }
 
   private func finish(_ channel: any Channel, session: Session, deviceID: String, version: Int) async throws -> Link {

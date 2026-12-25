@@ -27,6 +27,7 @@ public actor SimulatedPhone {
 
   private let faults: Faults
   private let numbers = Mutex(0)
+  private let payloadCounts = PayloadCounts()
   private let arrivalTimes = Mutex<[ContinuousClock.Instant]>([])
   private let events: AsyncStream<PhoneEvent>.Continuation
   private var listener: (any Channel)?
@@ -127,6 +128,34 @@ public actor SimulatedPhone {
       try await link.channel.writeAndFlush(ByteBuffer(bytes: bytes[start..<min(start + 7, bytes.count)]))
     }
   }
+
+  /// Offers `payload` next to the packet, on a port of its own.
+  public func send(_ packet: Packet, payload: [UInt8], fault: PayloadFault? = nil) async throws {
+    let sender = identity
+    let identity = fault == .otherCertificate ? try DeviceIdentity.generate(name: "Other", type: .phone, now: .now) : sender
+    let counts = payloadCounts
+    let content = switch fault {
+    case .cutShort: Array(payload.prefix(payload.count / 2))
+    case .tooLong: payload + [UInt8](repeating: 7, count: 1000)
+    default: payload
+    }
+    let listener = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+      .childChannelInitializer { channel in
+        counts.values.withLock { $0.opened += 1 }
+        channel.closeFuture.whenComplete { _ in counts.values.withLock { $0.ended += 1 } }
+        return channel.eventLoop.makeCompletedFuture {
+          try addPayloadServer(to: channel, identity: identity, content: fault == .stall ? nil : content)
+        }
+      }
+      .bind(host: "127.0.0.1", port: 0).get()
+    openChannels.append(listener)
+    var packet = packet
+    packet.payloadSize = Int64(payload.count)
+    packet.payloadPort = listener.localAddress?.port
+    try await send(packet)
+  }
+
+  public nonisolated var payloadConnections: (opened: Int, ended: Int) { payloadCounts.values.withLock { $0 } }
 
   /// The first unread packet of this type, waiting for it if necessary.
   public func received(_ type: String, within limit: Duration = .seconds(5)) async throws -> Packet {
