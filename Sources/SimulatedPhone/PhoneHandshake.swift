@@ -9,6 +9,7 @@ import Synchronization
 // if both sides had the same mistake, the tests would pass and a real phone would not connect.
 
 enum PhoneEvent: Sendable {
+  case opened(any Channel)
   case ready(Int, any Channel, peerID: String, certificateDER: [UInt8])
   case packet(Int, Packet)
   case closed(Int)

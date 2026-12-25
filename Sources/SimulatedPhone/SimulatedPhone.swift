@@ -32,6 +32,7 @@ public actor SimulatedPhone {
   private var requestedByPeer = false
   private var asking = false
   private var rejected = false
+  private var requestTimestamp: Int64?
   private var hasVanished = false
 
   public init(name: String = "Test Phone", identity: DeviceIdentity? = nil, faults: Faults = .none) throws {
@@ -63,6 +64,7 @@ public actor SimulatedPhone {
           }
           let session = PhoneSession(number: self.nextNumber(), identity: identity, faults: faults, events: events)
           channel.closeFuture.whenComplete { _ in events.yield(.closed(session.number)) }
+          events.yield(.opened(channel))
           try channel.pipeline.syncOperations.addHandler(PlainStage(session: session))
         }
       }
@@ -101,6 +103,11 @@ public actor SimulatedPhone {
     try await wait(within: limit) { self.link == nil }
   }
 
+  /// Waits until every connection this phone took part in has closed.
+  public func waitUntilAllClosed(within limit: Duration = .seconds(5)) async throws {
+    try await wait(within: limit) { self.openChannels.allSatisfy { !$0.isActive } }
+  }
+
   // MARK: Packets
 
   public func send(_ packet: Packet) async throws {
@@ -132,9 +139,17 @@ public actor SimulatedPhone {
     }
     asking = true
     rejected = false
-    try await send(Packet(type: "kdeconnect.pair", body: ["pair": .bool(true), "timestamp": .int(Int64(Date().timeIntervalSince1970))]))
+    let timestamp = Int64(Date().timeIntervalSince1970)
+    requestTimestamp = timestamp
+    try await send(Packet(type: "kdeconnect.pair", body: ["pair": .bool(true), "timestamp": .int(timestamp)]))
     try await wait(within: .seconds(30)) { self.isPaired || self.rejected }
     if rejected { throw PhoneError.rejected }
+  }
+
+  /// When this phone last asked to pair, which the verification code depends on.
+  public func lastPairingRequest(within limit: Duration = .seconds(5)) async throws -> Int64 {
+    try await wait(within: limit) { self.requestTimestamp != nil }
+    return requestTimestamp!
   }
 
   public func unpair() async throws {
@@ -184,9 +199,10 @@ public actor SimulatedPhone {
 
   private func handle(_ event: PhoneEvent) {
     switch event {
+    case .opened(let channel):
+      openChannels.append(channel)
     case .ready(let number, let channel, let id, let certificate):
       guard !closedNumbers.contains(number) else { return }
-      openChannels.append(channel)
       let old = link?.channel
       link = (number, channel)
       peerID = id
