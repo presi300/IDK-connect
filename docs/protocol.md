@@ -264,9 +264,9 @@ Several files are one packet each, one after another, every one with `numberOfFi
 - **If you don't know whether something is playing,** as on macOS, say `isPlaying: false`, `canPlay: true`, `canPause: false`. The phone then always shows a play button and sends `PlayPause`, which works either way. **[phone]**
 - The phone needs access to notifications for its own media to be controlled.
 
-## Not built yet
+## Ringing and calls
 
-IDK Connect doesn't use these so far. They were tried with a small test on 2026-12-26.
+Tried with a small test on 2026-12-26. Checks with the finished features are in `docs/checks/daily-features.md`.
 
 ### Find my phone: `kdeconnect.findmyphone.request`
 
