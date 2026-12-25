@@ -1,4 +1,7 @@
 # IDK-connect
+
+<img src="docs/icon.png" width="128" alt="The app icon: a tablet and a phone">
+
 An actually functional KDE connect client for macos
 
 It is a native menu bar app for macOS 15 or later on Apple silicon, and works with the KDE Connect app on Android. It isn't made by or connected to KDE.
