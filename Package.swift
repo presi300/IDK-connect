@@ -22,5 +22,5 @@ let package = Package(
         .product(name: "X509", package: "swift-certificates"),
         .product(name: "Crypto", package: "swift-crypto"),
       ]),
-    .testTarget(name: "KDEConnectKitTests", dependencies: ["KDEConnectKit"]),
+    .testTarget(name: "KDEConnectKitTests", dependencies: ["KDEConnectKit", .product(name: "X509", package: "swift-certificates"), .product(name: "Crypto", package: "swift-crypto")]),
   ])
