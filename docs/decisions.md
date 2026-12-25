@@ -170,3 +170,4 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - C5 command lines are saved as plain text in the app's preferences
 - C6 a phone that is unlocked in someone else's hands can run everything on the list
 - C4 at most 10 commands run at once for each phone; more are ignored
+- C7 media isn't paused during calls, only muted. macOS offers a combined play and pause key, so the app must know whether something is playing. Core Audio says which apps have their sound output open: measured on 2026-12-25, TIDAL closed it at once when paused (two of two), but the browser Helium only about 10 seconds later (two of two). A call in that time would start a paused video. The owner decided to leave it out as too inconsistent
