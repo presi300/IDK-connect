@@ -8,6 +8,7 @@ This is a test version. Please expect mistakes.
 - clipboard, and sending files both ways
 - media control both ways, and muting the Mac during calls
 - controlling the Mac from the phone, and the phone from the Mac
+- a presentation remote, with a pointer you move by tilting the phone
 
 **To install**
 1. Quit the official KDE Connect app, because both use the same ports.

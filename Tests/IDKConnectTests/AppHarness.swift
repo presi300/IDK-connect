@@ -115,6 +115,15 @@ extension Transfer {
   }
 }
 
+/// Shows no dot.
+final class FakeSlides: SlidePointer {
+  private let state = Mutex((moves: [CGVector](), hides: 0))
+  var moves: [CGVector] { state.withLock { $0.moves } }
+  var hides: Int { state.withLock { $0.hides } }
+  func move(by change: CGVector) async { state.withLock { $0.moves.append(change) } }
+  func hide() async { state.withLock { $0.hides += 1 } }
+}
+
 /// Makes no sound.
 @MainActor final class FakeAlarm: Alarm {
   private(set) var starts = 0
@@ -171,6 +180,7 @@ actor NoDiscovery: Discovery {
   let opener = RecordingOpener()
   let login = FakeLoginItem()
   let alarm = FakeAlarm()
+  let slides = FakeSlides()
   let folder = FileManager.default.temporaryDirectory.appending(path: "idk-files-\(UUID().uuidString)")
   var downloads: URL { folder.appending(path: "Downloads") }
   let transfers: Transfers
@@ -181,7 +191,7 @@ actor NoDiscovery: Discovery {
   init(power: any PowerSource = FakeMacPower(), callObserver: (any CallObserver)? = nil) throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
     let monitor = ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() })
-    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), volume: NoMedia(), keys: NoMedia(), power: power, calls: banners, callObserver: callObserver, log: log)
+    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), slides: slides, volume: NoMedia(), keys: NoMedia(), power: power, calls: banners, callObserver: callObserver, log: log)
     let manager = ConnectionManager(
       identity: mac, trust: trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make, usualPhonePort: 1)

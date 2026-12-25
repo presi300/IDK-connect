@@ -15,6 +15,17 @@ final class MacInput: InputSink {
 
   private let postNative: @Sendable (CGEvent) -> Void
 
+  /// The phone starts a presentation with F5, which many apps on the Mac don't know.
+  static func adapted(_ event: InputEvent, to app: String?) -> InputEvent {
+    guard event == .key(code: UInt16(kVK_F5), []) else { return event }
+    return switch app {
+    case "com.apple.iWork.Keynote", "com.apple.Keynote": .shortcut("p", [.option, .command])
+    case "com.microsoft.Powerpoint": .key(code: UInt16(kVK_Return), [.shift, .command])
+    case "com.apple.Preview": .shortcut("f", [.shift, .command])
+    default: event
+    }
+  }
+
   @MainActor init(permission: any InputPermission, postNative: @escaping @Sendable (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
     self.postNative = postNative
     self.permission = permission
@@ -46,6 +57,7 @@ final class MacInput: InputSink {
     let round = typingRound.withLock { $0 }
     queue.async { [self] in
       for event in events where !event.isTyping || typingRound.withLock({ $0 }) == round {
+        let event = event.isTyping ? Self.adapted(event, to: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) : event
         for native in native(event) { postNative(native) }
       }
     }

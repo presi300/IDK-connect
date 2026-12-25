@@ -161,3 +161,6 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - S1 if the app crashes while ringing, the volume stays raised
 - S2 ringing doesn't wake a Mac that sleeps, since it isn't connected then
 - S3 ringing on the real speakers, and putting their volume back, has no automated test
+- T1 F5 pressed on the phone's keyboard also starts a presentation in Keynote, PowerPoint and Preview
+- T2 Google Slides and other presentations in a browser must be started on the Mac
+- T3 the pointer over real full-screen slides, and with a second screen, has no automated test

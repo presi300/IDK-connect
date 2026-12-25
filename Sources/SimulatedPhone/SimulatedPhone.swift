@@ -12,7 +12,7 @@ public actor SimulatedPhone {
     incoming: ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.mpris", "kdeconnect.mpris.request", "kdeconnect.findmyphone.request",
                "kdeconnect.telephony.request_mute", "kdeconnect.notification.action", "kdeconnect.mousepad.request"],
     outgoing: ["kdeconnect.ping", "kdeconnect.battery", "kdeconnect.mpris", "kdeconnect.mpris.request", "kdeconnect.telephony", "kdeconnect.mousepad.keyboardstate",
-               "kdeconnect.connectivity_report", "kdeconnect.findmyphone.request"])
+               "kdeconnect.connectivity_report", "kdeconnect.findmyphone.request", "kdeconnect.presenter"])
 
   public private(set) var identity: DeviceIdentity
   public private(set) var isPaired = false

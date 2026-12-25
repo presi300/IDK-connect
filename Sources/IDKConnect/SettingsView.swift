@@ -184,7 +184,7 @@ struct DeviceSettingsView: View {
       Section {
         Toggle(isOn: Binding(get: { device.settings.remoteInput }, set: { model.setRemoteInput($0, for: device) })) {
           Text("Control this Mac")
-          Text("Use the phone as a trackpad and keyboard. Gives it full control of this Mac.")
+          Text("Use the phone as a trackpad, keyboard and presentation remote. Gives it full control of this Mac.")
         }
         Toggle(isOn: Binding(get: { device.settings.macMedia }, set: { model.setMacMedia($0, for: device) })) {
           Text("Control media on this Mac")

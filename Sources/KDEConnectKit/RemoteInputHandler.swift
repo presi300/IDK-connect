@@ -1,3 +1,5 @@
+import CoreGraphics
+
 /// Carries out input on this Mac.
 public protocol InputSink: Sendable {
   /// Whether macOS lets us.
@@ -9,12 +11,13 @@ public protocol InputSink: Sendable {
   func discardTyping()
 }
 
-/// Lets the device move the pointer and type.
+/// Lets the device move the pointer, type and present slides.
 public actor RemoteInputHandler: FeatureHandler {
-  public static let receives: Set<String> = ["kdeconnect.mousepad.request"]
+  public static let receives: Set<String> = ["kdeconnect.mousepad.request", "kdeconnect.presenter"]
   public static let sends: Set<String> = ["kdeconnect.mousepad.keyboardstate"]
 
   private let sink: any InputSink
+  private let slides: (any SlidePointer)?
   private let uptime: @Sendable () -> Duration
   private let log: ConnectionLog?
   private var unknownFields: Set<String> = []
@@ -31,9 +34,10 @@ public actor RemoteInputHandler: FeatureHandler {
   private var answer: Task<Void, Never>?
   private var lastAnswer: Duration?
 
-  public init(sink: any InputSink, clock: any Clock<Duration>, log: ConnectionLog? = nil) {
+  public init(sink: any InputSink, slides: (any SlidePointer)? = nil, clock: any Clock<Duration>, log: ConnectionLog? = nil) {
     self.log = log
     self.sink = sink
+    self.slides = slides
     uptime = stopwatch(clock)
   }
 
@@ -49,6 +53,7 @@ public actor RemoteInputHandler: FeatureHandler {
     // Once disconnected, nothing would release a button.
     guard send != nil, sink.isAllowed else { return }
     let time = uptime()
+    if packet.type == "kdeconnect.presenter" { return await point(packet, at: time) }
     let events = translator.translate(packet, on: sink.surface(), at: time)
     if !events.isEmpty { sink.post(events) }
     if packet.body["dx"] != nil {
@@ -62,10 +67,20 @@ public actor RemoteInputHandler: FeatureHandler {
     await log?.add("remote input with unknown fields: \(news.sorted().prefix(20).map { String($0.prefix(40)) }.joined(separator: ", "))")
   }
 
-  public func disconnected() {
+  private func point(_ packet: Packet, at time: Duration) async {
+    if packet.bool("stop") == true { await slides?.hide(); return }
+    let change = [packet.double("dx"), packet.double("dy")]
+    guard change.contains(where: { $0 != nil }) else { return }
+    keepAwake(at: time)
+    let steps = change.map { $0.map { $0.isFinite ? min(max($0, -1), 1) : 0 } ?? 0 }
+    await slides?.move(by: CGVector(dx: steps[0], dy: steps[1]))
+  }
+
+  public func disconnected() async {
     sink.discardTyping()
     letGo()
     stopAnswering()
+    await slides?.hide()
   }
 
   /// Sends the phone something while it moves the pointer. Otherwise its Wi-Fi may rest between movements to save

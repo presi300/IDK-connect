@@ -1,2 +1,1 @@
-- The panel shows your phone's mobile signal and kind of network next to its battery.
-- Your phone can make this Mac ring, so you can find it. In KDE Connect on the phone, open this Mac and choose Ring. You can turn this off in Settings.
+- Your phone can be a presentation remote: change slides, start and end the presentation, and point at things by tilting the phone. Turn on "Control this Mac" in Settings, then choose the presentation remote in KDE Connect on the phone.

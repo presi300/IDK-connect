@@ -75,7 +75,7 @@ enum IDKConnectApp {
     self.muter = muter
     await muter.recover()
     let features = Features(trust: trust, notifier: notifier, presenter: notifier, icons: IconStore(folder: .cachesDirectory.appending(path: directory.lastPathComponent).appending(path: "Icons")),
-                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), volume: MacVolume(), keys: MacMediaKeys(), power: power, calls: notifier, callObserver: muter, log: log)
+                            clipboard: clipboard, permission: permission, input: MacInput(permission: permission), slides: MacSlidePointer(), volume: MacVolume(), keys: MacMediaKeys(), power: power, calls: notifier, callObserver: muter, log: log)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make)

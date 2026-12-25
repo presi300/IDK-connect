@@ -120,6 +120,8 @@ public struct InputTranslator: Sendable {
       return Self.specialKeys[number].map { [.key(code: $0, modifiers)] } ?? []
     }
     guard let text = packet.string("key"), !text.isEmpty else { return nil }
+    // The zoom buttons of the phone's presentation remote. Mac apps zoom with Command.
+    if modifiers == .control, text == "+" || text == "-" { modifiers = .command }
     return text.prefix(Self.mostCharacters).map { character in
       if character.isNewline { return .key(code: Self.returnKey, modifiers) }
       if character == "\t" { return .key(code: Self.tabKey, modifiers) }

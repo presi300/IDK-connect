@@ -263,6 +263,28 @@ Several files are one packet each, one after another, every one with `numberOfFi
 - Release a held button if the phone disconnects. Its `singlerelease` may never arrive.
 - **Movement can be choppy because the phone's Wi-Fi rests between packets.** Answering movements, at most every 15 ms, with any small packet seems to prevent it. Without answers, 7 of 16 swipes had gaps over 16 ms (90th percentile); with them, 0 of 15. IDK Connect repeats `keyboardstate`. **[phone]**, though it was a small test and the person testing knew which was which.
 
+### Presentation remote: `kdeconnect.presenter`
+
+From the phone. **[source]** except where marked. The packet only moves a pointer over the slides. Everything else is an ordinary key in `kdeconnect.mousepad.request`, so a computer that accepts one should accept both.
+
+| Field | Meaning |
+|---|---|
+| `dx`, `dy` | How far the phone was turned since the last packet, as a part of the screen. Positive is right and down |
+| `stop` | `true` when the pointer button is let go |
+
+| Button on the phone | What it sends |
+|---|---|
+| Next, previous | `specialKey` 9 and 8, page down and page up. The volume keys can do the same |
+| Start | `specialKey` 25, F5 |
+| End | `specialKey` 14, escape |
+| Zoom | `key` `+` or `-` with `ctrl` |
+
+- The phone sends its gyroscope's readings for as long as the button is held, also when it is still. The pointer starts in the middle of the screen.
+- KDE's desktop app multiplies `dy` by the screen's width divided by its height, so the same turn covers the same distance in both directions.
+- `stop` may get lost. KDE's desktop app removes the pointer after half a second of silence. IDK Connect waits 2 seconds. **[choice]**
+- Few Mac apps start a presentation with F5. IDK Connect presses ⌥⌘P in Keynote, ⇧⌘Return in PowerPoint and ⇧⌘F in Preview instead, and Command instead of Control for zooming. **[choice]**
+- With a second screen, IDK Connect shows the pointer on the first one that isn't built in. **[choice]**
+
 ### Computer as trackpad and keyboard
 
 The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mouse receiver" and "Keyboard receiver" in the plugin settings of its app, and Accessibility permission. **[phone]** for moving, tapping, dragging, scrolling, the buttons and typing as a whole; the rest is **[source]**.
@@ -348,7 +370,7 @@ The phone reports only changes. After a new connection it doesn't say that a cal
 
 ### Others
 
-There are more, such as SMS, contacts, browsing the phone's files, running commands and presenter mode. See Valent's reference.
+There are more, such as SMS, contacts, browsing the phone's files and running commands. See Valent's reference.
 
 ## Adding to this file
 
