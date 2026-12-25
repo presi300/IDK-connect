@@ -242,6 +242,21 @@ struct CallMuterTests {
     try await eventually("unmuted") { sound.muted("speakers") == false && sound.savedNote == nil }
   }
 
+  /// Bluetooth headphones can be listed before they can be muted.
+  @Test func unmutesAnOutputThatIsSlowToComeBack() async throws {
+    await muter.recover()
+    await muter.callStarted(on: "a")
+    sound.plugged { $0.muted["speakers"] = nil }
+    await muter.callEnded(on: "a")
+    #expect(sound.savedNote == "speakers")
+    sound.change { $0.muted["speakers"] = true }
+    for wait in [1, 5] {
+      try await eventually("another try") { clock.isSleeping(for: .seconds(wait)) || sound.muted("speakers") == false }
+      clock.advance(by: .seconds(wait))
+    }
+    try await eventually("unmuted") { sound.muted("speakers") == false && sound.savedNote == nil }
+  }
+
   /// A call during the wait for another try is muted as usual, and is unmuted at its own end.
   @Test func callWhileUnmutingFails() async throws {
     await muter.callStarted(on: "a")

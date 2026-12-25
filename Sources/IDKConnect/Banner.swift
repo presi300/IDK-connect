@@ -32,13 +32,15 @@ struct BannerResponse: Equatable, Sendable {
   let device: String
   let notification: String
   let title: String
+  let text: String
   let replyID: String?
   let choice: Choice
 
-  init(device: String, notification: String, title: String, replyID: String?, choice: Choice) {
+  init(device: String, notification: String, title: String, text: String = "", replyID: String?, choice: Choice) {
     self.device = device
     self.notification = notification
     self.title = title
+    self.text = text
     self.replyID = replyID
     self.choice = choice
   }
@@ -55,7 +57,7 @@ struct BannerResponse: Equatable, Sendable {
       guard let index = names.indices.first(where: { action == Banner.actionPrefix + String($0) }) else { return nil }
       choice = .action(names[index])
     }
-    (device, notification, title) = (banner.device, banner.notification, content.title)
+    (device, notification, title, self.text) = (banner.device, banner.notification, content.title, content.body)
     replyID = content.userInfo[Banner.replyKey] as? String
   }
 }

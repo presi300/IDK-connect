@@ -18,6 +18,7 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | Muting while music plays | silent during the call, back within 2 s after it | not run |
 | Muting during a video call on the Mac, or when already muted | nothing changes | not run |
 | Wi-Fi off during a call | sound is back after about a minute | not run |
+| Wi-Fi off for about 10 s, while the call ends | sound is back within about a minute | not run |
 | Quitting during a call | sound is back | not run |
 | Headphones connected during a call | the first output is unmuted afterwards | not run |
 

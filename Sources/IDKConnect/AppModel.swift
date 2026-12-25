@@ -563,16 +563,16 @@ import Observation
   func press(_ action: String, of notification: PhoneNotification, on device: DeviceSnapshot) async {
     let banner = BannerID(device: device.id, notification: notification.id)
     guard pressing.insert(banner).inserted else { return }
-    let problem = await press(action, of: banner)
+    let problem = await press(action, of: banner, heading: notification.heading, text: notification.text)
     pressing.remove(banner)
     if let problem { say(problem, for: .seconds(6)) } else { say("Sent to \(device.name)") }
   }
 
   /// Returns what went wrong. It is never tried again later, since a late "Delete" could surprise.
-  private func press(_ action: String, of banner: BannerID) async -> String? {
+  private func press(_ action: String, of banner: BannerID, heading: String, text: String) async -> String? {
     let name = snapshot.devices.first { $0.id == banner.device }?.name ?? "The phone"
     do {
-      try await manager.press(action, of: banner.notification, on: banner.device)
+      try await manager.press(action, of: banner.notification, on: banner.device) { $0.heading == heading && $0.text == text }
       return nil
     } catch ManagerError.changed {
       return "That notification has changed."
@@ -594,7 +594,7 @@ import Observation
     case .action(let action):
       await wait(for: patience.connection) { isConnected(response.device) }
       if isConnected(response.device) { await wait(for: patience.list) { current(response.notification, response.device) != nil } }
-      guard let problem = await press(action, of: BannerID(device: response.device, notification: response.notification)) else { return }
+      guard let problem = await press(action, of: BannerID(device: response.device, notification: response.notification), heading: response.title, text: response.text) else { return }
       let name = snapshot.devices.first { $0.id == response.device }?.name ?? "your phone"
       await notifier.notify(title: "Not sent to \(name)", body: problem, id: LocalNotifier.unsentPrefix + UUID().uuidString)
     case .reply(let text):

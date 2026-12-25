@@ -59,7 +59,7 @@ public actor CallMuter: CallObserver {
   public func recover() async {
     let changes = sound.outputsChanged
     following = Task { [weak self] in
-      for await _ in changes { await self?.next { await $0.unmute() } }
+      for await _ in changes { await self?.next { await $0.outputsChanged() } }
     }
     await next { muter in
       muter.owed.formUnion(await muter.sound.note?.split(separator: "\n").map(String.init) ?? [])
@@ -165,18 +165,24 @@ public actor CallMuter: CallObserver {
     await show()
   }
 
+  private func outputsChanged() async {
+    // One that is back may need a moment, so try often again.
+    retrying?.cancel()
+    retrying = nil
+    await unmute()
+  }
+
   /// Unmutes everything we muted, except what is muted for a call now.
   private func unmute() async {
     if calls.isEmpty { muted = nil }
-    var hasFailed = false
     for output in owed where output != muted {
-      // If it is gone, it is unmuted when it comes back.
+      // If it is gone or doesn't answer, it stays noted.
       guard let isMuted = await sound.isMuted(output) else { continue }
-      if !isMuted { owed.remove(output) } else if await sound.setMuted(false, output) { owed.remove(output) } else { hasFailed = true }
+      if !isMuted { owed.remove(output) } else if await sound.setMuted(false, output) { owed.remove(output) }
     }
     await writeNote()
     await show()
-    if hasFailed { retry() }
+    if isLeft { retry() }
   }
 
   private func retry() {
@@ -193,12 +199,12 @@ public actor CallMuter: CallObserver {
   /// Returns whether nothing is left to do.
   private func tryAgain() async -> Bool {
     await next { await $0.unmute() }
-    // What is gone is waited for in another way.
-    var isLeft = false
-    for output in owed where output != muted { if await sound.isMuted(output) == true { isLeft = true } }
-    if !isLeft { retrying = nil }
+    // Cancelled if outputs changed meanwhile. Another one is trying then.
+    if !isLeft, !Task.isCancelled { retrying = nil }
     return !isLeft
   }
+
+  private var isLeft: Bool { owed.contains { $0 != muted } }
 
   private func writeNote() async { await sound.setNote(owed.isEmpty ? nil : owed.sorted().joined(separator: "\n")) }
 

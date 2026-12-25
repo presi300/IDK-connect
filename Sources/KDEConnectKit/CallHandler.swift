@@ -46,6 +46,7 @@ public actor CallHandler: FeatureHandler {
   private let observer: any CallObserver
   private let log: ConnectionLog?
   private var tracker = CallTracker()
+  private var hasEnded = false
 
   public init(deviceID: String, alerts: Alerts?, observer: any CallObserver, log: ConnectionLog? = nil) {
     self.deviceID = deviceID
@@ -57,29 +58,40 @@ public actor CallHandler: FeatureHandler {
   /// Runs what others should do one after another, without holding up other packets.
   private var telling: Task<Void, Never>?
 
-  /// A connection that replaces another doesn't end a call.
-  public func connected(send: @escaping @Sendable (Packet) async throws -> Void) {}
+  /// A connection can replace one whose loss nobody noticed. The end of a call may be lost with it, and the phone doesn't
+  /// repeat what it said. So this is the same as losing the phone: if the call goes on, the next packet starts it again.
+  public func connected(send: @escaping @Sendable (Packet) async throws -> Void) async {
+    hasEnded = false
+    guard tracker.call != nil else { return }
+    loseCall()
+    await alerts?.onChange(self, nil)
+  }
 
   public func receive(_ packet: Packet) async {
+    guard !hasEnded else { return }
     let old = tracker.call
     let change = tracker.receive(packet)
-    switch change {
-    case .none, .answered, .ended, .endedUnanswered: break
-    case .started:
-      // Never who it is.
-      await log?.add("a call started", device: deviceID)
-      tell { [deviceID, observer] in await observer.callStarted(on: deviceID) }
-    }
-    if tracker.call == nil, old != nil { await log?.add("a call ended", device: deviceID) }
+    // Everything is put in order before waiting for anything.
+    if case .started = change { tell { [deviceID, observer] in await observer.callStarted(on: deviceID) } }
     // It may have started on an earlier connection.
     if CallTracker.isOver(packet) || (old != nil && tracker.call == nil) { tell { [deviceID, observer] in await observer.callEnded(on: deviceID) } }
-    guard let alerts else { return }
-    show(change, alerts)
-    if tracker.call != old { await alerts.onChange(self, tracker.call) }
+    let new = tracker.call
+    if let alerts {
+      show(change, alerts)
+      if new != old { await alerts.onChange(self, new) }
+    }
+    // Never who it is.
+    if case .started = change { await log?.add("a call started", device: deviceID) }
+    if new == nil, old != nil { await log?.add("a call ended", device: deviceID) }
   }
 
   public func disconnected() {
+    hasEnded = true
     // The manager clears what the panel shows.
+    loseCall()
+  }
+
+  private func loseCall() {
     tracker.reset()
     tell { [deviceID, alerts, observer] in
       await alerts?.presenter.removeCall(on: deviceID)

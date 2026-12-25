@@ -92,6 +92,26 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - Fails if under 256 KB leaves in 25 s - not a normal home network - cost: very slow Wi-Fi can't send
 - Two copies of the app both offer the Finder item - owner checks after installing - cost: a double menu item until the build copy is removed
 
+## Ringing, calls, notification buttons and battery (2026-12)
+
+- the trial buttons are in a window of their own, not in Settings, and the record goes to build/trial.log — easier to use during a call, and nothing to paste — cost if wrong: none, all of it is removed.
+- go on although the owner tried one ring, one unanswered call, no answered or outgoing call — the packets seen match the source reading exactly, and CallTracker accepts odd orders — cost if wrong: a wrong call state, found in the final checks. MUST be tried in Task 6: ring locked and silenced, answered call, outgoing call, where the battery shows.
+- the button shows "Ring", and VoiceOver says "Ring phone" — three buttons fit in one row only with short names — cost if wrong: slightly less clear, but it asks first.
+- a plugged-in Mac counts as charging, also when macOS holds the charge — the phone knows only charging or not — cost if wrong: "charging" shown while the level stands still.
+- PowerSource.battery() isn't async — the features are chosen synchronously — no cost.
+- buttons aren't hidden if the phone doesn't list notification.action — a phone that sends buttons accepts presses, and the owner's does — cost if wrong: a press that does nothing.
+- a banner's combination is identified by a hash of the names, and combinations macOS still knows are kept at launch — names stay out of system logs, old banners keep their buttons — no cost.
+- an unconfirmed press says "It may not have reached <phone>. Check the phone before trying again." — the spec has no text for it — wording only.
+- any packet saying that a call is over ends the call shown, whichever event it names — Android says it only when no call is left — cost if wrong: a row or mute ends early.
+- a second ringing with another caller, or during a call, is shown as a new call; the plan said "a second ringing changes nothing" — Android may ring before it knows the caller, and calls can wait — cost: none known.
+- calls are followed by QuietCallHandler when only muting is on, since request_mute may be announced only with alerts.
+- a call banner left by a crash is removed at the next launch.
+- the rules live in the actor CallMuter; there is no separate value CallMute — the sound is behind a protocol, so the actor is tested directly — no cost.
+- the note may name several outputs, and a failed unmute is tried every 30 s after 1 and 5 s — an unplugged output must not stop later calls from muting, or be forgotten — no cost.
+- while muted, it looks every 2 s whether the user unmuted, and gives up its claim after two looks — otherwise the row stays and a mute of the user's own would be undone — cost: a small timer during calls.
+- quitting waits at most 2 s for unmuting, which comes first — a stuck sound system must not block quitting; the note finishes it at the next launch.
+- A connection that replaces another one during a call counts as losing the phone: the row goes and the 60 seconds start - the plan kept the call, and the Mac could stay muted - cost: after a short drop the row is gone although the call goes on.
+
 ## Known small problems, left for later
 
 - Bonjour released without stop() could race a callback; harmless while the app keeps one instance.
@@ -115,3 +135,8 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - F11 opening a file on a dead network drive holds up all transfers
 - F12 saving fails if Downloads is on a disk without exclusive rename
 - F14 the panel can grow taller than the screen with very many failed transfers or unsent replies
+- D3 the row says that this Mac is muted also after switching to another output, which isn't muted
+- D5 the listener for outputs that come and go may not be removed; harmless, since it lives as long as the app
+- D6 line breaks and text-reversing characters in a notification button's name are shown as they are
+- D7 "Call from ... ended" banners stay after unpairing
+- D8 replying from an old banner can answer another notification if an app on the phone used its ID again

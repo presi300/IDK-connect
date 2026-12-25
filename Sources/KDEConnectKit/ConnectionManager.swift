@@ -812,10 +812,11 @@ public actor ConnectionManager {
     try await link.sendConfirmed(packet, within: limit)
   }
 
-  /// Presses one of a notification's buttons. Throws `changed` if the device no longer has that button.
-  public func press(_ action: String, of notificationID: String, on id: String) async throws {
+  /// Presses one of a notification's buttons. Throws `changed` if the device no longer has that button, or if `isSame`
+  /// says that the notification isn't the one the user saw. Apps use an ID again for something else.
+  public func press(_ action: String, of notificationID: String, on id: String, if isSame: @Sendable (PhoneNotification) -> Bool) async throws {
     guard let device = devices[id], device.liveLink != nil else { throw ManagerError.notConnected }
-    guard device.notifications.contains(where: { $0.id == notificationID && $0.actions.contains(action) }) else { throw ManagerError.changed }
+    guard device.notifications.contains(where: { $0.id == notificationID && $0.actions.contains(action) && isSame($0) }) else { throw ManagerError.changed }
     try await sendConfirmed(Packet(type: "kdeconnect.notification.action", body: ["key": .string(notificationID), "action": .string(action)]), to: id)
   }
 
@@ -906,6 +907,7 @@ public actor ConnectionManager {
       device.battery = nil
       device.media = nil
       device.notifications = []
+      device.call = nil
       if case .requestedByPeer = device.pairing.state { device.formerSettings = trusted[id]?.settings }
       trusted[id] = nil
     }

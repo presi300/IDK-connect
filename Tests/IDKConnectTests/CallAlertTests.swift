@@ -185,6 +185,51 @@ struct CallAlertTests {
     await app.stop(phone)
   }
 
+  /// The phone can be back before we notice that it was gone. The end of the call may be lost.
+  @Test func newConnectionDuringACall() async throws {
+    try await start()
+    try await call("talking")
+    try await app.soon("talking") { try app.device.call != nil }
+    let id = await phone.identity.id, connections = await phone.connectionCount
+    try await phone.connect(toPort: try #require(await app.discovery.port), targetID: app.mac.id)
+    try await app.soon("replaced") { await phone.connectionCount == connections + 1 }
+    try await app.soon("the row is gone") { try app.device.call == nil }
+    #expect(app.model.snapshot.devices.first { $0.id == id }?.connection == .connected)
+    try await app.soon("observed") { observer.events == ["started", "lost"] }
+    // It goes on after all.
+    try await call("talking")
+    try await app.soon("observed again") { observer.events == ["started", "lost", "started"] }
+    await app.stop(phone)
+  }
+
+  @Test func unpairingForgetsTheCall() async throws {
+    try await start()
+    try await call("talking")
+    try await app.soon("talking") { try app.device.call != nil }
+    let id = await phone.identity.id
+    model.unpair(try app.device)
+    try await app.soon("unpaired") { !model.pairedDevices.contains { $0.id == id } }
+    #expect(model.snapshot.devices.first { $0.id == id }?.call == nil)
+    await app.stop(phone)
+  }
+
+  /// The order in which others hear of it must not depend on how busy the log is.
+  @Test func disconnectingRightAfterTheStart() async throws {
+    for _ in 0..<50 {
+      let observer = RecordingObserver(), log = ConnectionLog()
+      let handler = CallHandler(deviceID: "a", alerts: nil, observer: observer, log: log)
+      let busy = Task.detached { for _ in 0..<200 { await log.add("busy") } }
+      let receiving = Task.detached { await handler.receive(Packet(type: "kdeconnect.telephony", body: ["event": .string("ringing")])) }
+      await receiving.value
+      await handler.disconnected()
+      await handler.receive(Packet(type: "kdeconnect.telephony", body: ["event": .string("ringing")]))
+      await busy.value
+      try await app.soon("told") { observer.events.contains("lost") }
+      try await Task.sleep(for: .milliseconds(2))
+      #expect(observer.events == ["started", "lost"])
+    }
+  }
+
   // MARK: Muting
 
   /// Connects the model to a muter as the app does.

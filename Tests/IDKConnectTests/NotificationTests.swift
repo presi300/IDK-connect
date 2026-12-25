@@ -97,7 +97,7 @@ struct BannerTests {
     #expect(response(Banner.replyAction, "Hello") == .reply("Hello"))
     #expect(response("something else") == nil)
     let full = BannerResponse(action: Banner.replyAction, text: "x", content: content, identifier: identifier)
-    #expect(full == BannerResponse(device: device, notification: "n", title: "Ann", replyID: "r", choice: .reply("x")))
+    #expect(full == BannerResponse(device: device, notification: "n", title: "Ann", text: "Hi", replyID: "r", choice: .reply("x")))
     #expect(BannerResponse(action: UNNotificationDefaultActionIdentifier, text: nil, content: content, identifier: "pairing-x") == nil)
   }
 }
@@ -130,7 +130,7 @@ struct NotificationTests {
   private func first() throws -> PhoneNotification { try #require(try app.device.notifications.first) }
 
   private func banner(_ choice: BannerResponse.Choice, _ id: String = "a", replyID: String? = "r1") async throws -> BannerResponse {
-    BannerResponse(device: await phone.identity.id, notification: id, title: "Ann", replyID: replyID, choice: choice)
+    BannerResponse(device: await phone.identity.id, notification: id, title: "Ann", text: "Hi", replyID: replyID, choice: choice)
   }
 
   private func disconnect() async throws {
@@ -323,6 +323,24 @@ struct NotificationTests {
     await model.press("Delete", of: old, on: device)
     #expect(model.result == "That notification has changed.")
     await nothingIsPressed()
+    await app.stop(phone)
+  }
+
+  /// Apps on the phone use the same ID again for something else.
+  @Test func pressNeedsTheSameContent() async throws {
+    try await start()
+    try await notify(actions: ["Delete"])
+    let (old, device) = (try first(), try app.device), oldBanner = try await banner(.action("Delete"))
+    try await phone.send(Packet(type: "kdeconnect.notification", body: [
+      "id": .string("a"), "appName": .string("Chat"), "title": .string("Contract"), "text": .string("Hi"), "silent": .bool(true), "actions": .array([.string("Delete")])]))
+    try await app.soon("changed") { try first().title == "Contract" }
+    await model.press("Delete", of: old, on: device)
+    #expect(model.result == "That notification has changed.")
+    await model.respond(to: oldBanner)
+    #expect(app.banners.notices == ["Not sent to Test Phone"])
+    await nothingIsPressed()
+    await model.press("Delete", of: try first(), on: device)
+    _ = try await phone.received("kdeconnect.notification.action")
     await app.stop(phone)
   }
 
