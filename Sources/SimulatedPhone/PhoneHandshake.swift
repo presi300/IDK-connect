@@ -10,7 +10,7 @@ import Synchronization
 
 enum PhoneEvent: Sendable {
   case opened(any Channel)
-  case ready(Int, any Channel, peerID: String, certificateDER: [UInt8])
+  case ready(Int, any Channel, peerID: String, capabilities: Capabilities, certificateDER: [UInt8])
   case packet(Int, Packet)
   case closed(Int)
 }
@@ -77,6 +77,16 @@ struct PhoneSession: Sendable {
       try channel.pipeline.syncOperations.addHandlers(
         NIOSSLClientHandler(context: context, serverHostname: nil, customVerificationCallback: remember), secure)
     }
+  }
+}
+
+extension Packet {
+  fileprivate var capabilities: Capabilities {
+    func names(_ key: String) -> Set<String> {
+      guard case .array(let values)? = body[key] else { return [] }
+      return Set(values.compactMap { if case .string(let name) = $0 { name } else { nil } })
+    }
+    return Capabilities(incoming: names("incomingCapabilities"), outgoing: names("outgoingCapabilities"))
   }
 }
 
@@ -155,7 +165,7 @@ final class SecureStage: ChannelInboundHandler {
         } else {
           guard packet.type == "kdeconnect.identity", let id = packet.string("deviceId") else { throw PhoneError.badIdentity }
           peerKnown = true
-          session.events.yield(.ready(session.number, context.channel, peerID: id, certificateDER: seen.der.withLock { $0 }))
+          session.events.yield(.ready(session.number, context.channel, peerID: id, capabilities: packet.capabilities, certificateDER: seen.der.withLock { $0 }))
         }
       }
     } catch {

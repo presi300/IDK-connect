@@ -15,7 +15,7 @@ struct ReliabilityTests {
   }
 
   private func started(pairedWith phones: [SimulatedPhone] = [], realTime: Bool = false, perAddressLimit: Int = 4,
-                       handlers: (@Sendable (String) -> [any FeatureHandler])? = nil) async throws -> Harness {
+                       handlers: (@Sendable (FeatureContext) -> [any FeatureHandler])? = nil) async throws -> Harness {
     var devices: [TrustedDevice] = []
     for phone in phones { devices.append(trusted(await phone.identity)) }
     let harness = try await Harness(paired: devices, realTime: realTime, perAddressLimit: perAddressLimit, handlers: handlers)
@@ -218,7 +218,7 @@ struct ReliabilityTests {
     let phone = try SimulatedPhone()
     let id = await phone.identity.id
     let slow = GateHandler(blocking: .disconnected)
-    let harness = try await started(pairedWith: [phone], handlers: { $0.isEmpty ? [] : [slow] })
+    let harness = try await started(pairedWith: [phone], handlers: { $0.id.isEmpty ? [] : [slow] })
     try await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
     try await eventually("handler started") { await slow.events == ["connected"] }
     let unpairing = Task { await harness.manager.unpair(id) }
@@ -263,7 +263,7 @@ struct ReliabilityTests {
     let phone = try SimulatedPhone()
     let id = await phone.identity.id
     let first = GateHandler(blocking: .connected), second = GateHandler()
-    let harness = try await started(pairedWith: [phone], handlers: { $0.isEmpty ? [] : [first, second] })
+    let harness = try await started(pairedWith: [phone], handlers: { $0.id.isEmpty ? [] : [first, second] })
     try await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
     try await eventually("first started") { await first.events == ["connected"] }
     let send = try #require(await first.send)
@@ -281,7 +281,7 @@ struct ReliabilityTests {
     let phone = try SimulatedPhone()
     let id = await phone.identity.id
     let first = GateHandler(blocking: .received), second = GateHandler()
-    let harness = try await started(pairedWith: [phone], handlers: { $0.isEmpty ? [] : [first, second] })
+    let harness = try await started(pairedWith: [phone], handlers: { $0.id.isEmpty ? [] : [first, second] })
     try await phone.connect(toPort: harness.port(), targetID: harness.mac.id)
     try await phone.send(Packet(type: "kdeconnect.ping"))
     try await eventually("first received") { await first.events.last == "received" }
@@ -317,7 +317,7 @@ struct ReliabilityTests {
   @Test func queueOfUnreadPacketsIsBounded() async throws {
     let mac = try DeviceIdentity.generate(name: "Mac", type: .laptop, now: .now)
     let phone = try SimulatedPhone()
-    let handshaker = Handshaker(identity: mac, capabilities: .init(), trusted: { _ in nil })
+    let handshaker = Handshaker(identity: mac, capabilities: { _ in .init() }, trusted: { _ in nil })
     let link = try await handshaker.connect(host: "127.0.0.1", port: phone.start(), deviceID: phone.identity.id, protocolVersion: 8)
     try await phone.waitUntilConnected()
     let packet = Packet(type: "kdeconnect.ping", body: ["message": .string(String(repeating: "x", count: 60_000))])
@@ -330,7 +330,7 @@ struct ReliabilityTests {
   @Test func readingKeepsTheQueueOpen() async throws {
     let mac = try DeviceIdentity.generate(name: "Mac", type: .laptop, now: .now)
     let phone = try SimulatedPhone()
-    let handshaker = Handshaker(identity: mac, capabilities: .init(), trusted: { _ in nil })
+    let handshaker = Handshaker(identity: mac, capabilities: { _ in .init() }, trusted: { _ in nil })
     let link = try await handshaker.connect(host: "127.0.0.1", port: phone.start(), deviceID: phone.identity.id, protocolVersion: 8)
     try await phone.waitUntilConnected()
     let packet = Packet(type: "kdeconnect.ping", body: ["message": .string(String(repeating: "x", count: 60_000))])

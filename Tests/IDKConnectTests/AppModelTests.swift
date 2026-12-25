@@ -18,7 +18,7 @@ struct AppModelTests {
     // Never started, so nothing here touches the network.
     manager = ConnectionManager(
       identity: try .generate(name: "Mac", type: .laptop, now: .now), trust: MemoryTrustStore(), discovery: LANDiscovery(),
-      listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _, _ in [] })
+      listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _ in [] })
   }
 
   private func model(recoveredFrom: URL? = nil) -> AppModel {

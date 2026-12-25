@@ -2,6 +2,12 @@ import Foundation
 
 public struct DeviceSettings: Sendable, Codable, Equatable {
   public var lowBatteryAlert = true
+  /// Lets the device move the pointer and type. Off until the user turns it on.
+  public var remoteInput = false
+  /// Lets the device control playback and volume on this Mac. Off until the user turns it on.
+  public var macMedia = false
+  /// Whether the user has been asked about `remoteInput`.
+  public var hasSeenRemoteOffer = false
 
   public init() {}
 
@@ -9,6 +15,9 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     lowBatteryAlert = try container.decodeIfPresent(Bool.self, forKey: .lowBatteryAlert) ?? lowBatteryAlert
+    remoteInput = try container.decodeIfPresent(Bool.self, forKey: .remoteInput) ?? remoteInput
+    macMedia = try container.decodeIfPresent(Bool.self, forKey: .macMedia) ?? macMedia
+    hasSeenRemoteOffer = try container.decodeIfPresent(Bool.self, forKey: .hasSeenRemoteOffer) ?? hasSeenRemoteOffer
   }
 }
 

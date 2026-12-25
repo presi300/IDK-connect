@@ -16,6 +16,8 @@ public actor SimulatedPhone {
   /// Whether the other side is waiting for this phone to accept.
   public var isAsked: Bool { requestedByPeer }
   public private(set) var peerID: String?
+  /// What the other side said it can do when it last connected.
+  public private(set) var peerCapabilities = Capabilities()
   public private(set) var peerCertificateDER: [UInt8]?
   /// How many times this phone has finished connecting.
   public private(set) var connectionCount = 0
@@ -205,11 +207,12 @@ public actor SimulatedPhone {
     switch event {
     case .opened(let channel):
       openChannels.append(channel)
-    case .ready(let number, let channel, let id, let certificate):
+    case .ready(let number, let channel, let id, let capabilities, let certificate):
       guard !closedNumbers.contains(number) else { return }
       let old = link?.channel
       link = (number, channel)
       peerID = id
+      peerCapabilities = capabilities
       peerCertificateDER = certificate
       connectionCount += 1
       old?.close(promise: nil)

@@ -148,9 +148,7 @@ import Observation
   func unpair(_ device: DeviceSnapshot) { Task { await manager.unpair(device.id) } }
 
   func setLowBatteryAlert(_ isOn: Bool, for device: DeviceSnapshot) {
-    var settings = device.settings
-    settings.lowBatteryAlert = isOn
-    Task { await manager.updateSettings(settings, for: device.id) }
+    Task { await manager.changeSettings(for: device.id) { $0.lowBatteryAlert = isOn } }
   }
 
   func ping(_ device: DeviceSnapshot) {

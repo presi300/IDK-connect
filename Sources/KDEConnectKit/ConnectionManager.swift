@@ -133,8 +133,7 @@ public actor ConnectionManager {
   private let usualPhonePort: Int
   private let perAddressLimit: Int
   private let log: ConnectionLog
-  private let makeHandlers: @Sendable (_ id: String, _ name: String) -> [any FeatureHandler]
-  private let capabilities: Capabilities
+  private let makeHandlers: @Sendable (FeatureContext) -> [any FeatureHandler]
   private let stepTimeout: Duration
 
   private var devices: [String: Device] = [:]
@@ -165,11 +164,11 @@ public actor ConnectionManager {
   private var observers: [UUID: AsyncStream<ManagerSnapshot>.Continuation] = [:]
   private var published: ManagerSnapshot?
 
-  /// `handlers` makes the features for one connected device. It is also called once with an empty ID and name, to
-  /// learn which packets the features use.
+  /// `handlers` makes the features for one device. It is also called just to learn which packets they use, so making
+  /// them must have no effect. A device that isn't paired gets the default settings.
   public init(identity: DeviceIdentity, trust: any TrustStore, discovery: any Discovery, listener: LinkListener,
               clock: any Clock<Duration>, now: @escaping @Sendable () -> Date, log: ConnectionLog,
-              handlers: @escaping @Sendable (_ id: String, _ name: String) -> [any FeatureHandler], stepTimeout: Duration = .seconds(5),
+              handlers: @escaping @Sendable (FeatureContext) -> [any FeatureHandler], stepTimeout: Duration = .seconds(5),
               perAddressLimit: Int = 4, usualPhonePort: Int = 1716) {
     self.identity = identity
     self.trust = trust
@@ -185,12 +184,6 @@ public actor ConnectionManager {
     uptime = stopwatch(clock)
     incoming = ConnectionLimiter(total: Self.handshakeLimit, perAddress: perAddressLimit)
     outgoing = ConnectionLimiter(total: Self.handshakeLimit, perAddress: perAddressLimit)
-    var capabilities = Capabilities()
-    for handler in handlers("", "") {
-      capabilities.incoming.formUnion(type(of: handler).receives)
-      capabilities.outgoing.formUnion(type(of: handler).sends)
-    }
-    self.capabilities = capabilities
   }
 
   deinit { for task in streamTasks { task.cancel() } }
@@ -420,7 +413,7 @@ public actor ConnectionManager {
 
     let proved = Mutex(false)
     do {
-      let handshaker = Handshaker(identity: identity, capabilities: capabilities, trusted: { [weak self] in await self?.trusted[$0] }, proved: { [weak self] id in
+      let handshaker = Handshaker(identity: identity, capabilities: { [weak self] in await self?.capabilities(for: $0) ?? .init() }, trusted: { [weak self] in await self?.trusted[$0] }, proved: { [weak self] id in
         proved.withLock { $0 = true }
         await self?.beginReplacing(id)
       }, stepTimeout: stepTimeout)
@@ -458,7 +451,7 @@ public actor ConnectionManager {
     defer { incoming.release(address) }
     let claimed = Mutex<String?>(nil), proved = Mutex<String?>(nil)
     do {
-      let handshaker = Handshaker(identity: identity, capabilities: capabilities, trusted: { [weak self] id in
+      let handshaker = Handshaker(identity: identity, capabilities: { [weak self] in await self?.capabilities(for: $0) ?? .init() }, trusted: { [weak self] id in
         claimed.withLock { $0 = id }
         return await self?.trusted[id]
       }, welcomesStrangers: { [weak self] in await self?.welcomesStrangers ?? false }, proved: { [weak self] id in
@@ -542,6 +535,8 @@ public actor ConnectionManager {
       }
     }
 
+    // Its settings may have changed while the connection was being set up.
+    if isPaired { await refreshFeatures() }
     await log.add("connected, \(dialedPort == nil ? "it called us" : "we called it")\(old == nil ? "" : ", replacing the old connection")", device: id)
     await save(id)
   }
@@ -699,10 +694,23 @@ public actor ConnectionManager {
 
   private func isRunning(_ features: Features, _ id: String) -> Bool { devices[id]?.features?.id == features.id }
 
+  private func context(for id: String) -> FeatureContext {
+    FeatureContext(id: id, name: devices[id]?.name ?? trusted[id]?.name ?? "", settings: trusted[id]?.settings ?? .init())
+  }
+
+  private func capabilities(for id: String) -> Capabilities {
+    var capabilities = Capabilities()
+    for handler in makeHandlers(context(for: id)) {
+      capabilities.incoming.formUnion(type(of: handler).receives)
+      capabilities.outgoing.formUnion(type(of: handler).sends)
+    }
+    return capabilities
+  }
+
   /// Starts the features, or tells those already running about a new connection.
   private func startFeatures(_ id: String) async {
     guard devices[id]?.liveLink != nil else { return }
-    let features = devices[id]?.features ?? Features(handlers: makeHandlers(id, devices[id]?.name ?? ""))
+    let features = devices[id]?.features ?? Features(handlers: makeHandlers(context(for: id)))
     devices[id]?.features = features
     for (index, handler) in features.handlers.enumerated() {
       guard isRunning(features, id) else { return }
@@ -745,6 +753,7 @@ public actor ConnectionManager {
   public func replace(_ oldID: String, with newID: String) async {
     guard oldID != newID, let old = trusted[oldID], trusted[newID] != nil, devices[oldID]?.link == nil else { return }
     trusted[newID]?.settings = old.settings
+    await refreshFeatures()
     await save(newID)
     // It may have connected while that was being saved.
     guard devices[oldID]?.link == nil else { return }
@@ -801,7 +810,10 @@ public actor ConnectionManager {
       for handler in features?.startedHandlers ?? [] { await handler.disconnected() }
       await log.add("unpaired", device: id)
     }
-    if effect.didPair, devices[id]?.features == nil { await startFeatures(id) }
+    if effect.didPair {
+      await refreshFeatures()
+      if devices[id]?.features == nil { await startFeatures(id) }
+    }
     if let failure = effect.failure { await log.add("pairing ended: \(failure)", device: id) }
     if isCurrent(link, id), trusted[id] == nil, let count = devices[id]?.badRequests, count >= Self.badRequestLimit {
       return await disconnect([id], because: "too many impossible pairing requests")
@@ -883,10 +895,23 @@ public actor ConnectionManager {
     await discovery.announce(to: [])
   }
 
-  public func updateSettings(_ settings: DeviceSettings, for id: String) async {
+  public func changeSettings(for id: String, _ change: @Sendable (inout DeviceSettings) -> Void) async {
+    guard var settings = trusted[id]?.settings else { return }
+    change(&settings)
     trusted[id]?.settings = settings
     publish()
+    await refreshFeatures()
     await save(id)
+  }
+
+  /// Call this when what the features depend on has changed. A device learns what we can do only while connecting, so
+  /// those that were told something else are connected again.
+  public func refreshFeatures() async {
+    let outdated = devices.values.filter { device in
+      guard trusted[device.id] != nil, let link = device.link else { return false }
+      return link.toldCapabilities != capabilities(for: device.id)
+    }
+    await disconnect(outdated.map(\.id), because: "its features changed")
   }
 
   /// While on, looks for devices that aren't paired yet.

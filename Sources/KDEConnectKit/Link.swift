@@ -8,13 +8,16 @@ public final class Link: Sendable {
   public let peer: PeerInfo
   public let localAddress: String
   public let remoteAddress: String
+  /// What we told the device that we can do.
+  let toldCapabilities: Capabilities
   /// Everything the device sends. Finishes when the connection closes.
   public let packets: PacketQueue
 
   let channel: any Channel
 
-  init(peer: PeerInfo, channel: any Channel, packets: PacketQueue) {
+  init(peer: PeerInfo, toldCapabilities: Capabilities, channel: any Channel, packets: PacketQueue) {
     self.peer = peer
+    self.toldCapabilities = toldCapabilities
     self.channel = channel
     self.packets = packets
     localAddress = channel.localAddress?.ipAddress ?? ""

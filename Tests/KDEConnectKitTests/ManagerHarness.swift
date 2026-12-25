@@ -116,7 +116,15 @@ actor RecordingHandler: FeatureHandler {
   private(set) var disconnections = 0
   private(set) var send: (@Sendable (Packet) async throws -> Void)?
 
-  func connected(send: @escaping @Sendable (Packet) async throws -> Void) { connections += 1; self.send = send }
+  private let onConnected: @Sendable (RecordingHandler) -> Void
+
+  init(onConnected: @escaping @Sendable (RecordingHandler) -> Void = { _ in }) { self.onConnected = onConnected }
+
+  func connected(send: @escaping @Sendable (Packet) async throws -> Void) {
+    connections += 1
+    self.send = send
+    onConnected(self)
+  }
   func receive(_ packet: Packet) { received.append(packet) }
   func disconnected() { disconnections += 1; send = nil }
 }
@@ -134,7 +142,7 @@ final class Harness: Sendable {
 
   /// With `realTime`, waits really take as long as they say. Otherwise time stands still until a test moves `clock`.
   init(paired: [TrustedDevice] = [], realTime: Bool = false, trust: (any TrustStore)? = nil, perAddressLimit: Int = 4,
-       now customNow: (@Sendable () -> Date)? = nil, handlers customHandlers: (@Sendable (String) -> [any FeatureHandler])? = nil) async throws {
+       now customNow: (@Sendable () -> Date)? = nil, handlers customHandlers: (@Sendable (FeatureContext) -> [any FeatureHandler])? = nil) async throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
     self.trust = MemoryTrustStore(paired)
     let clock = clock
@@ -145,7 +153,7 @@ final class Harness: Sendable {
     manager = ConnectionManager(
       identity: mac, trust: trust ?? self.trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"),
       clock: usedClock, now: now, log: log,
-      handlers: { id, _ in customHandlers?(id) ?? [made.make(id)] },
+      handlers: { context in customHandlers?(context) ?? [made.make(context.id)] },
       // Port 1 is closed, so no test ever reaches a real KDE Connect on this Mac.
       perAddressLimit: perAddressLimit, usualPhonePort: 1)
     made.harness = self
@@ -163,9 +171,7 @@ final class Harness: Sendable {
       set { reference.withLock { $0.harness = newValue } }
     }
     func make(_ id: String) -> RecordingHandler {
-      let handler = RecordingHandler()
-      harness?.handlers.withLock { $0[id] = handler }
-      return handler
+      RecordingHandler { [weak harness] handler in harness?.handlers.withLock { $0[id] = handler } }
     }
   }
 

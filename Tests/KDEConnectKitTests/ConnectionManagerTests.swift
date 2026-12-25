@@ -630,7 +630,7 @@ struct ConnectionManagerTests {
     let harness = try await started(pairedWith: [phone])
     var settings = DeviceSettings()
     settings.lowBatteryAlert = false
-    await harness.manager.updateSettings(settings, for: id)
+    await harness.manager.changeSettings(for: id) { $0.lowBatteryAlert = false }
     try await harness.waitFor("shown", id) { !$0.settings.lowBatteryAlert }
     #expect(await harness.trust.device(id: id)?.settings == settings)
     // Connecting saves the device again, which must not undo it.

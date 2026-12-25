@@ -17,7 +17,7 @@ struct HandshakeTests {
   init() throws { mac = try .generate(name: "Mac", type: .laptop, now: .now) }
 
   private func handshaker(trusting device: TrustedDevice? = nil, timeout: Duration = .seconds(5)) -> Handshaker {
-    Handshaker(identity: mac, capabilities: capabilities, trusted: { $0 == device?.id ? device : nil }, stepTimeout: timeout)
+    Handshaker(identity: mac, capabilities: { [capabilities] _ in capabilities }, trusted: { $0 == device?.id ? device : nil }, stepTimeout: timeout)
   }
 
   private func trusted(_ identity: DeviceIdentity, certificate: [UInt8]? = nil, version: Int = 8) -> TrustedDevice {

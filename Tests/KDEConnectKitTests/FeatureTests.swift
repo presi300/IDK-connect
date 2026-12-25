@@ -108,8 +108,8 @@ struct FeatureTests {
     let id = await phone.identity.id
     let pinger = PingHandler(deviceName: "Test Phone", notifier: notifier)
     let manager = Mutex<ConnectionManager?>(nil)
-    let harness = try await Harness(paired: [trusted(await phone.identity)], handlers: { [self] id in
-      [batteryHandler { level in await manager.withLock { $0 }?.updateBattery(level, for: id) }, pinger]
+    let harness = try await Harness(paired: [trusted(await phone.identity)], handlers: { [self] context in
+      [batteryHandler { level in await manager.withLock { $0 }?.updateBattery(level, for: context.id) }, pinger]
     })
     manager.withLock { $0 = harness.manager }
     await harness.manager.start()

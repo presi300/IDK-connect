@@ -9,14 +9,15 @@ import Synchronization
 /// sides send their full identity, which must match what was said in plain text and the certificate.
 public struct Handshaker: Sendable {
   private let identity: DeviceIdentity
-  private let capabilities: Capabilities
+  private let capabilities: @Sendable (String) async -> Capabilities
   private let trusted: @Sendable (String) async -> TrustedDevice?
   private let proved: @Sendable (String) async -> Void
   private let welcomesStrangers: @Sendable () async -> Bool
   private let stepTimeout: Duration
 
-  /// `welcomesStrangers` tells whether devices we don't trust may connect to us. `proved` is called when a trusted device has shown its certificate, before it hears our full identity.
-  public init(identity: DeviceIdentity, capabilities: Capabilities, trusted: @escaping @Sendable (String) async -> TrustedDevice?,
+  /// `capabilities` gives what the device with this ID may know we can do. `welcomesStrangers` tells whether devices we don't trust may connect to us. `proved` is called when a trusted device has shown its certificate, before it hears our full identity.
+  public init(identity: DeviceIdentity, capabilities: @escaping @Sendable (String) async -> Capabilities,
+              trusted: @escaping @Sendable (String) async -> TrustedDevice?,
               welcomesStrangers: @escaping @Sendable () async -> Bool = { true },
               proved: @escaping @Sendable (String) async -> Void = { _ in }, stepTimeout: Duration = .seconds(5)) {
     self.identity = identity
@@ -191,10 +192,11 @@ public struct Handshaker: Sendable {
       else { throw HandshakeError.identityChanged }
       if session.trusted != nil { await proved(deviceID) }
 
+      let capabilities = await capabilities(deviceID)
       channel.writeAndFlush(ByteBuffer(bytes: try identity.identityPacket(capabilities: capabilities).encoded()), promise: nil)
       let peer = try PeerInfo(identity: try await step(session.identity.futureResult), certificateDER: certificate)
       guard peer.id == deviceID, peer.protocolVersion == version else { throw HandshakeError.identityChanged }
-      return Link(peer: peer, channel: channel, packets: session.packets)
+      return Link(peer: peer, toldCapabilities: capabilities, channel: channel, packets: session.packets)
     } catch {
       channel.close(promise: nil)
       throw error

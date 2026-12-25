@@ -47,7 +47,7 @@ enum IDKConnectApp {
     let features = Features(trust: trust, notifier: notifier)
     let manager = ConnectionManager(
       identity: identity, trust: trust, discovery: LANDiscovery(log: log), listener: LinkListener(), clock: ContinuousClock(),
-      now: { Date() }, log: log, handlers: { id, name in features.make(id: id, name: name) })
+      now: { Date() }, log: log, handlers: features.make)
     features.manager.withLock { $0 = manager }
     self.manager = manager
 
@@ -138,7 +138,8 @@ private final class Features: Sendable {
     self.notifier = notifier
   }
 
-  func make(id: String, name: String) -> [any FeatureHandler] {
+  func make(_ context: FeatureContext) -> [any FeatureHandler] {
+    let id = context.id, name = context.name
     let alert = batteryAlerts.withLock { alerts in
       let alert = alerts[id] ?? LowBatteryAlert()
       alerts[id] = alert

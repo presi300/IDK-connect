@@ -20,7 +20,7 @@ struct PanelPictures {
   private func model(_ devices: [DeviceSnapshot], welcomed: Bool = true, damaged: Bool = false) throws -> AppModel {
     let manager = ConnectionManager(
       identity: try .generate(name: "Mac", type: .laptop, now: .now), trust: MemoryTrustStore(), discovery: LANDiscovery(),
-      listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _, _ in [] })
+      listener: LinkListener(), clock: ContinuousClock(), now: { Date() }, log: ConnectionLog(), handlers: { _ in [] })
     let model = AppModel(manager: manager, notifier: SilentNotifier(), defaults: MemoryDefaults(),
                          recoveredFrom: damaged ? URL(filePath: "/x") : nil, macName: "Studio")
     if welcomed { model.finishWelcome() }
