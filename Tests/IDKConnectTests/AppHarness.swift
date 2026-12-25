@@ -119,7 +119,7 @@ extension Transfer {
 final class RecordingRunner: CommandRunner {
   private let list = Mutex<[MacCommand.Action]>([])
   var ran: [MacCommand.Action] { list.withLock { $0 } }
-  func run(_ action: MacCommand.Action) async -> Bool {
+  func run(_ action: MacCommand.Action, output: @escaping @Sendable (CommandOutput) async -> Void) async -> Bool {
     list.withLock { $0.append(action) }
     return true
   }

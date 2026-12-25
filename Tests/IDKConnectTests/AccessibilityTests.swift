@@ -66,7 +66,9 @@ struct AccessibilityTests {
     all.append(("device settings", try await Hosted(DeviceSettingsView(model: troubled, device: troubled.pairedDevices[0]), size: NSSize(width: 480, height: 1200))))
     troubled.loadShortcuts = { [Shortcut(id: "1", name: "Lights")] }
     troubled.addCommand(named: "Lock", .lockScreen)
+    troubled.addCommand(named: "Uptime", .custom(line: "uptime"))
     all.append(("commands", try await Hosted(CommandsSettingsView(model: troubled), size: NSSize(width: 480, height: 600))))
+    all.append(("custom command", try await Hosted(CustomCommandView(model: troubled, draft: CustomCommandDraft()))))
     var count = 0
     for (screen, hosted) in all {
       let controls = hosted.elements.filter { Self.controls.contains($0.role) }

@@ -1,6 +1,7 @@
 import Foundation
 import KDEConnectKit
 import SimulatedPhone
+import Synchronization
 import Testing
 @testable import IDKConnect
 
@@ -68,5 +69,56 @@ struct CommandTests {
     task.cancel()
     #expect(await !task.value)
     #expect(ContinuousClock.now - start < .seconds(10))
+  }
+
+  private func run(_ line: String) async -> (isGood: Bool, output: [String], errors: [String]) {
+    let all = Mutex<[CommandOutput]>([])
+    let isGood = await MacCommandRunner().run(.custom(line: line)) { some in all.withLock { $0.append(some) } }
+    let some = all.withLock { $0 }
+    return (isGood, some.filter { !$0.isError }.flatMap(\.lines), some.filter(\.isError).flatMap(\.lines))
+  }
+
+  @Test func customCommands() async {
+    var result = await run("echo one; echo 'zwei ü'; echo wrong >&2; printf last; exit 3")
+    #expect(!result.isGood && result.output == ["one", "zwei ü", "last"] && result.errors == ["wrong"])
+    result = await run("cd /usr && pwd")
+    #expect(result.isGood && result.output == ["/usr"])
+    result = await run("pwd")
+    #expect(result.output == [URL.homeDirectory.path])
+  }
+
+  /// The phone needs no more, and must not be flooded.
+  @Test func longOutputIsCut() async {
+    let result = await run("seq 1 100000; printf 'x%.0s' {1..5000}")
+    #expect(result.isGood && result.output.count == OutputReader.mostLines + 1 && result.output.last == "…")
+    #expect(await run("printf 'x%.0s' {1..5000}").output.first?.count == OutputReader.longestLine)
+  }
+
+  /// What it leaves behind keeps the pipe open.
+  @Test func endsWhenItLeavesSomethingRunning() async {
+    let start = ContinuousClock.now
+    let result = await run("sleep 20 & echo done")
+    #expect(result.isGood && result.output == ["done"] && ContinuousClock.now - start < .seconds(10))
+  }
+
+  @Test func stoppingEndsAllOfIt() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: "idk-stop-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let task = Task { await run("(sleep 1.5; touch '\(file.path)') & sleep 20; true") }
+    try await Task.sleep(for: .milliseconds(500))
+    task.cancel()
+    #expect(await !task.value.isGood)
+    try await Task.sleep(for: .milliseconds(1500))
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+  }
+
+  @Test func customCommandsAreWrittenHere() throws {
+    let model = try AppHarness().model
+    #expect(!model.saveCustomCommand(nil, named: " ", line: "echo") && !model.saveCustomCommand(nil, named: "Echo", line: "\n"))
+    #expect(model.saveCustomCommand(nil, named: "Echo", line: " echo 1 ") && model.saveCustomCommand(nil, named: "Also", line: "echo 1"))
+    #expect(model.commands.map(\.action) == [.custom(line: "echo 1"), .custom(line: "echo 1")])
+    let id = model.commands[0].id
+    #expect(model.saveCustomCommand(id, named: "Two", line: "echo 2"))
+    #expect(model.commands[0] == MacCommand(id: id, name: "Two", action: .custom(line: "echo 2")))
   }
 }

@@ -11,8 +11,9 @@ private final class FakeRunner: CommandRunner {
   init(waits: Bool = false, works: Bool = true) { (self.waits, self.works) = (waits, works) }
   var ran: [MacCommand.Action] { state.withLock { $0.ran } }
   var stopped: Int { state.withLock { $0.stopped } }
-  func run(_ action: MacCommand.Action) async -> Bool {
+  func run(_ action: MacCommand.Action, output: @escaping @Sendable (CommandOutput) async -> Void) async -> Bool {
     state.withLock { $0.ran.append(action) }
+    if case .custom(let line) = action { await output(CommandOutput(lines: [line, "2"], isError: false)) }
     guard waits else { return works }
     try? await Task.sleep(for: .seconds(60))
     state.withLock { $0.stopped += 1 }
@@ -80,6 +81,15 @@ final class RunCommandTests: Sendable {
     #expect(replies.last?.bool("success") == false && replies.contains { $0.bool("commandOutput") == true && $0.strings("stderr")?.count == 1 })
   }
 
+  @Test func tellsWhatACustomCommandWrites() async throws {
+    let handler = await start(CommandList([MacCommand(id: "c", name: "Uptime", action: .custom(line: "secret"))]), FakeRunner())
+    // The phone keeps the list, so what the command does stays here.
+    #expect(try names(in: replies[0])["c"] == ["name": "Uptime", "command": "Custom command"])
+    await handler.receive(request(["key": .string("c")]))
+    try await eventually("finished") { replies.last?.bool("commandFinished") == true }
+    #expect(replies.map { $0.strings("stdout") ?? [] }.filter { !$0.isEmpty } == [["secret", "2"]])
+  }
+
   @Test func stops() async throws {
     let runner = FakeRunner(waits: true)
     let handler = await start(CommandList([shortcut]), runner)
@@ -110,7 +120,7 @@ final class RunCommandTests: Sendable {
   @Test func offByDefaultAndSaved() throws {
     #expect(!DeviceSettings().runsCommands)
     #expect(try !JSONDecoder().decode(DeviceSettings.self, from: Data("{}".utf8)).runsCommands)
-    let all = [lock, shortcut]
+    let all = [lock, shortcut, MacCommand(id: "c", name: "C", action: .custom(line: "echo 1"))]
     #expect(try JSONDecoder().decode([MacCommand].self, from: JSONEncoder().encode(all)) == all)
   }
 }

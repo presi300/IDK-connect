@@ -176,6 +176,8 @@ struct PanelPictures {
     controlled.loadShortcuts = { [Shortcut(id: "1", name: "Lights")] }
     controlled.addCommand(named: "Lock the screen", .lockScreen)
     controlled.addCommand(named: "Evening lights", .shortcut(id: "2"))
+    controlled.addCommand(named: "Uptime", .custom(line: "uptime"))
+    let draft = try #require(CustomCommandDraft(controlled.commands[2]))
     for (name, dark) in [("light", false), ("dark", true)] {
       let panels = HStack(alignment: .top, spacing: 24) {
         ForEach(0..<6, id: \.self) { column in
@@ -191,6 +193,7 @@ struct PanelPictures {
         GeneralSettingsView(model: connected).frame(width: 480, height: 440)
         DeviceSettingsView(model: controlled, device: controlled.pairedDevices[0]).frame(width: 480, height: 560)
         CommandsSettingsView(model: controlled).frame(width: 480, height: 560)
+        CustomCommandView(model: controlled, draft: draft)
       }
       try draw(settings.background(Color(nsColor: .windowBackgroundColor)), dark: dark, to: folder.appending(path: "settings-\(name).png"))
     }

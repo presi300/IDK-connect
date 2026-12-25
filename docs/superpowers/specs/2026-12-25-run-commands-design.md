@@ -10,4 +10,6 @@ Approved by the owner on 2026-12-25, without putting the Mac to sleep.
 
 **Approaches:** KDE's desktop app runs any command line. That was left out, because mistakes there can do real damage and a shortcut can run a script. Only built-in actions would have been simpler, but of little use.
 
-**Not included:** sleep (left out by the owner), waking the Mac, showing what a command prints.
+**Changed after the first trial, at the owner's request:** command lines can be added too, behind a warning that they can make the Mac unusable. They are written only on the Mac, run in the user's shell without administrator rights, and the phone shows what they print. The phone gets their names, but not the command lines.
+
+**Not included:** sleep (left out by the owner), waking the Mac.

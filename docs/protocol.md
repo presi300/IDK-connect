@@ -314,8 +314,8 @@ The phone runs commands that the computer offers. **[source]** except where mark
 | `commandFinished: true`, `success` | It has ended |
 
 - The phone sorts the list by name, and keeps it for its widgets while it isn't connected. An ID it sends may be gone by then.
-- KDE's desktop app runs any command line. IDK Connect offers only built-in actions and the user's shortcuts, and answers an unknown ID with the current list. **[choice]**
-- `command` holds what kind of command it is, and the `command` of a run is its name. **[choice]**
+- KDE's desktop app sends the command line as `command`. IDK Connect says only what kind of command it is, because the phone keeps the list, and answers an unknown ID with the current list. **[choice]**
+- The `command` of a run is its name. At most 200 lines of 1000 characters are sent for each run. **[choice]**
 
 ### Computer as trackpad and keyboard
 

@@ -754,7 +754,7 @@ import Observation
   static let generalPage = "general", commandsPage = "commands"
 
   func addCommand(named name: String, _ action: MacCommand.Action) {
-    guard !commands.contains(where: { $0.action == action }) else { return }
+    if case .custom = action {} else if commands.contains(where: { $0.action == action }) { return }
     commands.append(MacCommand(id: UUID().uuidString, name: name, action: action))
   }
 
@@ -762,6 +762,19 @@ import Observation
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty, let index = commands.firstIndex(where: { $0.id == id }), commands[index].name != name else { return }
     commands[index].name = name
+  }
+
+  /// Adds a custom command, or changes the one with this ID. Returns whether it could.
+  func saveCustomCommand(_ id: String?, named name: String, line: String) -> Bool {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines), line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, !line.isEmpty else { return false }
+    guard let id else {
+      addCommand(named: name, .custom(line: line))
+      return true
+    }
+    guard let index = commands.firstIndex(where: { $0.id == id }) else { return false }
+    commands[index] = MacCommand(id: id, name: name, action: .custom(line: line))
+    return true
   }
 
   func removeCommand(_ id: String) { commands.removeAll { $0.id == id } }

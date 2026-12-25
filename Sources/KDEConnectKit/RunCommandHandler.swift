@@ -62,14 +62,17 @@ public actor RunCommandHandler: FeatureHandler {
     let id = lastID
     running[id] = Task {
       await report(id, ["commandStarted": .bool(true), "command": .string(command.name)])
-      let works = await runner.run(command.action)
-      if !works, !Task.isCancelled {
-        await report(id, ["commandOutput": .bool(true), "stdout": .array([]), "stderr": .array([.string("It didn't work on the Mac.")])])
-      }
+      let works = await runner.run(command.action) { [weak self] in await self?.report(id, $0) }
+      if !works, !Task.isCancelled { await report(id, CommandOutput(lines: ["It didn't work on the Mac."], isError: true)) }
       await report(id, ["commandFinished": .bool(true), "success": .bool(works)])
       running[id] = nil
     }
     await log?.add("ran a command for the phone")
+  }
+
+  private func report(_ id: Int64, _ output: CommandOutput) async {
+    let lines = JSONValue.array(output.lines.map { .string($0) }), none = JSONValue.array([])
+    await report(id, ["commandOutput": .bool(true), "stdout": output.isError ? none : lines, "stderr": output.isError ? lines : none])
   }
 
   private func report(_ id: Int64, _ body: [String: JSONValue]) async {

@@ -6,11 +6,13 @@ public struct MacCommand: Codable, Sendable, Equatable, Identifiable {
     case lockScreen, displayOff, screenSaver
     /// By the identifier that macOS gave it, since its name can change.
     case shortcut(id: String)
+    /// What the user would type in Terminal. Only ever written on this Mac.
+    case custom(line: String)
   }
 
   public let id: String
   public var name: String
-  public let action: Action
+  public var action: Action
 
   public init(id: String, name: String, action: Action) {
     self.id = id
@@ -26,13 +28,24 @@ extension MacCommand.Action {
     case .displayOff: "Turn off the display"
     case .screenSaver: "Start the screen saver"
     case .shortcut: "Shortcut"
+    case .custom: "Custom command"
     }
   }
 }
 
+public struct CommandOutput: Sendable, Equatable {
+  public var lines: [String]
+  public var isError: Bool
+
+  public init(lines: [String], isError: Bool) {
+    self.lines = lines
+    self.isError = isError
+  }
+}
+
 public protocol CommandRunner: Sendable {
-  /// Returns whether it worked, once it is done. Cancelling the task stops it.
-  func run(_ action: MacCommand.Action) async -> Bool
+  /// Returns whether it worked, once it is done. Cancelling the task stops it. `output` gets the lines it writes.
+  func run(_ action: MacCommand.Action, output: @escaping @Sendable (CommandOutput) async -> Void) async -> Bool
 }
 
 /// The commands that phones can run. One list for all of them.

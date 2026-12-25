@@ -167,4 +167,6 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - C1 locking the screen uses a function that Apple doesn't document, so a new macOS may break it
 - C2 a shortcut that was deleted stays on the list, and says that it didn't work
 - C3 a shortcut that is running goes on when the app quits, and can't be stopped from the phone after it reconnects with new settings
+- C5 command lines are saved as plain text in the app's preferences
+- C6 a phone that is unlocked in someone else's hands can run everything on the list
 - C4 at most 10 commands run at once for each phone; more are ignored
