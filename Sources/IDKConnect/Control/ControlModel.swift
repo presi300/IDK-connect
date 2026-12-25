@@ -1,0 +1,177 @@
+import Foundation
+import KDEConnectKit
+
+/// Controls one phone with this Mac's trackpad and keyboard. Decides what a press or a movement means.
+@MainActor @Observable final class ControlModel {
+  private enum Press {
+    /// Ordinarily, dragging moves the phone's pointer.
+    case moving
+    /// A tap, unless it moves or lasts.
+    case undecided(distance: Double)
+    case holding
+  }
+  /// How far a tap may move, in points.
+  private static let slightly = 4.0
+  private static let stepsKey = "hasSeenControlSteps"
+
+  let deviceID: String
+  private(set) var deviceName: String
+  private(set) var isConnected: Bool
+  /// Whether the pointer is hidden and everything goes to the phone.
+  private(set) var isLocked = false
+  /// Whether keys go to the phone while the window is in front.
+  private(set) var hasKeys = false
+  var isInFront = true
+  private(set) var notice: String?
+  private(set) var typingHint: String?
+  var showsSteps: Bool { didSet { if !showsSteps { defaults.set(true, forKey: Self.stepsKey) } } }
+
+  @ObservationIgnored var holdTime: Duration = .milliseconds(500)
+  /// Where the trackpad area is on the screen.
+  @ObservationIgnored var findArea: () -> CGRect? = { nil }
+  @ObservationIgnored private let capture: PointerCapture
+  @ObservationIgnored private let manager: ConnectionManager
+  @ObservationIgnored private let defaults: UserDefaults
+  @ObservationIgnored private var sender: PhoneInputSender?
+  /// Tells an old sender's last words from those of the current one.
+  @ObservationIgnored private var senderNumber = 0
+  @ObservationIgnored private var press: Press?
+  @ObservationIgnored private var holdTimer: Task<Void, Never>?
+  /// How many presses came quickly after each other without moving.
+  @ObservationIgnored private var run = 0
+
+  init(device: DeviceSnapshot, manager: ConnectionManager, pointer: any PointerHolder, defaults: UserDefaults) {
+    deviceID = device.id
+    deviceName = device.name
+    isConnected = device.connection == .connected
+    typingHint = Self.hint(device)
+    capture = PointerCapture(holder: pointer)
+    self.manager = manager
+    self.defaults = defaults
+    showsSteps = !defaults.bool(forKey: Self.stepsKey)
+  }
+
+  private static func hint(_ device: DeviceSnapshot) -> String? { device.acceptsTyping == false ? "To type, open a text field on the phone." : nil }
+
+  /// nil once it is unpaired.
+  func update(_ device: DeviceSnapshot?) {
+    let isConnected = device?.connection == .connected
+    // Only what changed, or the window would be drawn again for every packet from the phone.
+    if let device, device.name != deviceName { deviceName = device.name }
+    let hint = device.flatMap(Self.hint)
+    if hint != typingHint { typingHint = hint }
+    guard isConnected != self.isConnected else { return }
+    self.isConnected = isConnected
+    notice = nil
+    if !isConnected { end() }
+  }
+
+  // MARK: Locking
+
+  func lock() {
+    guard isConnected, !isLocked else { return }
+    endPress()
+    notice = nil
+    (isLocked, hasKeys) = (true, true)
+    capture.start(in: findArea())
+  }
+
+  /// Gives the pointer back at once, whatever the phone does.
+  func unlock() {
+    capture.stop()
+    if isLocked { isLocked = false }
+    endPress()
+  }
+
+  /// Gives back the keyboard as well.
+  func stop() {
+    unlock()
+    if hasKeys { hasKeys = false }
+  }
+
+  /// Also forgets what hasn't been sent yet.
+  func end() {
+    stop()
+    sender?.finish()
+    sender = nil
+  }
+
+  // MARK: Pointer
+
+  /// `clicks` is 1 for a single click and 2 for the second press of a double click.
+  func press(clicks: Int) {
+    guard isConnected else { return }
+    endPress()
+    if !hasKeys { hasKeys = true }
+    run = clicks <= 1 ? 1 : run + 1
+    guard isLocked || run.isMultiple(of: 2) else { return press = .moving }
+    press = .undecided(distance: 0)
+    holdTimer = Task { [weak self, holdTime] in
+      do { try await Task.sleep(for: holdTime) } catch { return }
+      self?.hold()
+    }
+  }
+
+  func drag(x: Double, y: Double) {
+    switch press {
+    case nil: return
+    case .undecided(let old):
+      let distance = old + hypot(x, y)
+      press = .undecided(distance: distance)
+      guard distance > Self.slightly else { return }
+      hold()
+    case .moving, .holding: break
+    }
+    // The next press begins anew, however soon it comes.
+    if x != 0 || y != 0 { run = 0 }
+    send { $0.move(x: x, y: y) }
+  }
+
+  func lift() {
+    if case .undecided = press { send { $0.tap() } }
+    endPress()
+  }
+
+  /// Without a press. Goes to the phone only while locked.
+  func move(x: Double, y: Double) { if isLocked { send { $0.move(x: x, y: y) } } }
+  func scroll(y: Double) { send { $0.scroll(y: y) } }
+  func press(_ button: PhoneButton) { send { $0.press(button) } }
+
+  private func hold() {
+    guard case .undecided = press else { return }
+    holdTimer?.cancel()
+    press = .holding
+    send { $0.hold() }
+  }
+
+  private func endPress() {
+    holdTimer?.cancel()
+    if case .holding = press { send { $0.release() } }
+    press = nil
+  }
+
+  // MARK: Keyboard
+
+  func type(_ text: String, _ modifiers: KeyModifiers = []) { if hasKeys { send { $0.type(text, modifiers) } } }
+  func key(_ key: PhoneKey, _ modifiers: KeyModifiers = []) { if hasKeys { send { $0.key(key, modifiers) } } }
+
+  // MARK: Sending
+
+  private func send(_ change: (inout PhoneInput) -> Void) {
+    guard isConnected else { return }
+    if sender == nil {
+      senderNumber += 1
+      sender = manager.controlSession(deviceID) { [weak self, number = senderNumber] reason in Task { await self?.stopped(reason, number) } }
+    }
+    sender?.add(change)
+  }
+
+  private func stopped(_ reason: StopReason, _ number: Int) {
+    guard number == senderNumber, sender != nil else { return }
+    sender = nil
+    // The phone was told, or can't be.
+    press = nil
+    stop()
+    notice = reason == .notKeepingUp ? "\(deviceName) isn't keeping up." : "\(deviceName) didn't get everything. Try again."
+  }
+}

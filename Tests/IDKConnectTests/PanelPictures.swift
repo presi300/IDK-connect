@@ -191,6 +191,37 @@ struct PanelPictures {
     }
   }
 
+  /// The window for controlling a phone.
+  @Test func drawControl() throws {
+    let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    struct NoPointer: PointerHolder { func hold(in area: CGRect?) {}; func letGo() {} }
+    let long = String(repeating: "W", count: 40)
+    func control(_ device: DeviceSnapshot, steps: Bool = false, _ change: (ControlModel) -> Void = { _ in }) throws -> ControlModel {
+      let model = try model([device])
+      model.pointer = NoPointer()
+      model.controlPhone(device)
+      let control = try #require(model.phoneControl)
+      control.showsSteps = steps
+      change(control)
+      return control
+    }
+    var silent = phone()
+    silent.acceptsTyping = false
+    let controls = try [
+      control(phone(), steps: true), control(phone()), control(phone()) { $0.press(clicks: 1) }, control(phone()) { $0.lock() },
+      control(silent), control(phone(name: long)) { $0.lock() }, control(phone(name: long)) { $0.update(nil) },
+    ]
+    for (name, dark) in [("light", false), ("dark", true)] {
+      let windows = LazyVGrid(columns: Array(repeating: GridItem(.fixed(360), spacing: 24), count: 4), spacing: 24) {
+        ForEach(controls.indices, id: \.self) { index in
+          ControlView(control: controls[index], area: TrackpadArea()).frame(width: 360, height: 320).background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 10))
+        }
+      }
+      try draw(windows.padding(24).background(dark ? Color.black : Color.gray), dark: dark, to: folder.appending(path: "control-\(name).png"))
+    }
+  }
+
   private func draw(_ content: some View, dark: Bool, to file: URL) throws {
     let view = NSHostingView(rootView: content)
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)

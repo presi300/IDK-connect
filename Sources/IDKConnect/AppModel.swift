@@ -83,6 +83,11 @@ import Observation
   @ObservationIgnored private let loginItem: any LoginItem
   @ObservationIgnored var openPanel: () -> Void = {}
   @ObservationIgnored var closePanel: () -> Void = {}
+  /// Set while the window for controlling a phone is open.
+  private(set) var phoneControl: ControlModel?
+  @ObservationIgnored var pointer: any PointerHolder = MacPointer()
+  @ObservationIgnored var openControl: () -> Void = {}
+  @ObservationIgnored var closeControl: () -> Void = {}
   /// Lets VoiceOver say something that changed without the user's doing.
   @ObservationIgnored var announce: (String) -> Void = { _ in }
   @ObservationIgnored private var activity: (any NSObjectProtocol)?
@@ -708,6 +713,22 @@ import Observation
 
   /// The device that the panel asks about before it rings.
   private(set) var ringQuestion: String?
+  /// Opens the window, or brings it to the front. There is one for all phones.
+  func controlPhone(_ device: DeviceSnapshot) {
+    if phoneControl?.deviceID != device.id {
+      if phoneControl != nil { closeControl(); controlClosed() }
+      phoneControl = ControlModel(device: device, manager: manager, pointer: pointer, defaults: defaults)
+    }
+    closePanel()
+    openControl()
+  }
+
+  /// The user closed the window.
+  func controlClosed() {
+    phoneControl?.end()
+    phoneControl = nil
+  }
+
   func askToRing(_ device: DeviceSnapshot) {
     result = nil
     ringQuestion = device.id
@@ -799,6 +820,11 @@ import Observation
       }
       if let failure = device.pairingFailure, failure != before?.pairingFailure, let text = pairingFailureText(failure) { tell(text) }
       if device.connection != .connected { connectedSince[device.id] = nil } else if connectedSince[device.id] == nil { connectedSince[device.id] = .now }
+    }
+    if let phoneControl {
+      let device = pairedDevices.first { $0.id == phoneControl.deviceID }
+      phoneControl.update(device)
+      if device == nil { closeControl(); controlClosed() }
     }
     for id in paired.subtracting(pairedDevices.map(\.id)) {
       unsentReplies.removeAll { $0.deviceID == id }

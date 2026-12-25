@@ -109,6 +109,10 @@ struct DeviceView: View {
         }
       }
       .buttonStyle(PanelButtonStyle())
+      if device.abilities.contains(.control) {
+        Button { model.controlPhone(device) } label: { Label("Control phone", systemImage: "cursorarrow.motionlines") }
+          .buttonStyle(PanelButtonStyle()).help("Use this Mac's trackpad and keyboard on the phone")
+      }
       result
       if model.ringQuestion == device.id { RingView(model: model, device: device) }
       if model.privateQuestion?.deviceID == device.id { PrivateTextView(model: model) }

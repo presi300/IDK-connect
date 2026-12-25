@@ -24,6 +24,7 @@ enum IDKConnectApp {
   private var statusItem: StatusItem?
   private var systemEvents: SystemEvents?
   private var settingsWindow: NSWindow?
+  private var controlWindow: ControlWindow?
   /// A banner was clicked before there was a panel.
   private var wantsPanel = false
   private var checkPermissions: () async -> Void = {}
@@ -105,6 +106,17 @@ enum IDKConnectApp {
     notifier.respond = { await model.respond(to: $0) }
     model.chooseFiles = { [weak self] in self?.chooseFiles(for: $0, model) }
     model.openSettings = { [weak self] in self?.openSettings(model) }
+    model.openControl = { [weak self, weak model] in
+      guard let self, let control = model?.phoneControl else { return }
+      if controlWindow == nil {
+        controlWindow = ControlWindow(control: control) { [weak self, weak model] in
+          self?.controlWindow = nil
+          model?.controlClosed()
+        }
+      }
+      controlWindow?.show()
+    }
+    model.closeControl = { [weak self] in self?.controlWindow?.window.close() }
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }
       model.checkClipboardAccess()
@@ -188,6 +200,7 @@ enum IDKConnectApp {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    controlWindow?.window.close()
     guard let muter else { return .terminateNow }
     let manager = manager
     (self.muter, self.manager) = (nil, nil)

@@ -28,7 +28,7 @@ The phone lies next to the owner, who wants to use it without picking it up: mov
 - The panel gets a **Control phone** button while the phone is connected, if the phone says that it accepts input. That can mean typing alone. It opens a small window and closes the panel. A window, because the panel closes as soon as something else is clicked. **[call]**
 - It has a large trackpad area, and **Back**, **Home** and **Recent apps** below it. Opened again, it comes to the front. There is one window, for one phone. **[call]**
 - **Ordinarily the area is a trackpad drawn on the screen**, as the owner asked after the trial: press and drag in it to move the phone's pointer, double-click to tap. The Mac's pointer stays free. The area says: "Drag to move. Double-click to tap." and "Click here, then type."
-- **Lock pointer** (Command-L) hides the Mac's pointer and keeps it where it is. Then every movement goes to the phone and one click taps. The area says: "Controlling <phone>. Press Option-Esc to stop."
+- **Lock pointer** (Command-L) hides the Mac's pointer and keeps it in the middle of the area. Then every movement goes to the phone and one click taps. The area says: "Controlling <phone>. Press Option-Esc to stop."
 - Keys go to the phone while the window is in front and the area was clicked or is locked. The area then has a visible frame.
 - Locking also stops by itself when another app or window comes to the front, the window closes, the Mac sleeps or locks, or the phone disconnects. The pointer is back at once, always.
 - Shortcuts with Command stay with the Mac, so Command-Tab, Command-W and Command-Q work as usual. The exceptions are Command-C, V, X and A, which copy, paste, cut and select on the phone. **[call]**
