@@ -32,3 +32,5 @@ Tick what was seen, with the date. Messages are sent only by the owner, to a num
 First trial, 2026-12-26: the owner reported "seems to work" for reading and sending, without saying which checks they did. What the phone tells while it sends wasn't recorded.
 
 Later on 2026-12-26 the owner reported "appears to work at a glance, though I cannot test it fully atm". The first trial was still running then, so 0.10 itself is untested on a real phone.
+
+0.10, 2026-12-26: the owner found that the search field moved under the title bar when nothing was found. Cause: a line of text that insisted on its height. The hints below the list and in the picture view did the same. Fixed, with tests in the real window. The other checks are still open.

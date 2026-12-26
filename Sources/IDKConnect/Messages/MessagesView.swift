@@ -62,7 +62,7 @@ struct ConversationList: View {
       .background(.quaternary, in: .rect(cornerRadius: 7))
       if model.isSearching {
         Text(model.found.isEmpty ? "Nothing found. Searches only messages loaded so far." : "Searches only messages loaded so far.")
-          .font(.caption).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
+          .font(.caption).foregroundStyle(Color.quiet).lineLimit(3)
       }
     }
     .padding(.horizontal, 10).padding(.bottom, 6)
@@ -96,7 +96,8 @@ private struct GuideBar: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(guide.line).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
+      // Not .fixedSize: that would make the content higher than the window.
+      Text(guide.line).foregroundStyle(Color.quiet).lineLimit(6)
       if guide.canTryAgain { Button("Try Again", action: tryAgain) }
     }
     .font(.callout)

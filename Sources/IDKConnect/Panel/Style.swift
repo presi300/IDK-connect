@@ -73,10 +73,12 @@ struct PanelTitle: View {
 /// A sentence with a warning sign, so that color isn't the only sign.
 struct WarningText: View {
   let text: String
+  /// Set it in a window of a fixed size, where a text that insists on its height would push everything up.
+  var maxLines: Int?
 
   var body: some View {
     Label {
-      Text(text).fixedSize(horizontal: false, vertical: true)
+      Text(text).lineLimit(maxLines).fixedSize(horizontal: false, vertical: maxLines == nil)
     } icon: {
       Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.warning)
     }

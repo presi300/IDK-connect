@@ -203,7 +203,7 @@ private struct FileStateLine: View {
       switch state {
       case .loading: ProgressView().controlSize(.mini); Text("Loading…").foregroundStyle(Color.quiet)
       case .saved(let url): Text("Saved to Downloads").foregroundStyle(Color.quiet); Button("Show in Finder") { model.showInFinder(url) }.controlSize(.small)
-      case .failed(let line): WarningText(text: line); if let tryAgain { Button("Try Again", action: tryAgain).controlSize(.small) }
+      case .failed(let line): WarningText(text: line, maxLines: 3); if let tryAgain { Button("Try Again", action: tryAgain).controlSize(.small) }
       case nil: EmptyView()
       }
     }

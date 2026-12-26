@@ -204,6 +204,38 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
     #expect(isTyping(in: "Number"))
   }
 
+  /// A long line in the list's column must not make the content higher than the window, which moves all of it up.
+  @Test func theSearchStaysBelowTheTitleBar() async throws {
+    let model = MessagesModel(deviceID: "a", deviceName: "Phone") { _, _, _ in }
+    model.connected(MessagesLine(page: { _, _ in [] }, file: { _ in [] }, askAgain: {}))
+    model.handle(.messages((1...40).map { text(1, in: $0, at: 1_700_000_000_123 + $0, "Hello") }))
+    let window = MessagesWindow(model: model).window, content = try #require(window.contentView)
+    func search(_ view: NSView) -> NSTextField? { (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(search).first }
+    window.setContentSize(window.contentMinSize)
+    let none = MessagesEvent.contactsSilent, some = MessagesEvent.contacts([:])
+    for (words, event) in [("", some), ("Hello", some), ("nothing like it", some), ("Hello", none), ("nothing like it", none), ("", none), ("", .silent), ("", .stopped), ("nothing like it", .stopped)] {
+      model.searchText = words
+      model.handle(event)
+      for _ in 0..<30 { content.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(10)) }
+      let field = try #require(search(content)), top = field.convert(field.bounds, to: nil).maxY
+      #expect(top <= window.contentLayoutRect.maxY, "\"\(words)\", \(model.guide?.line ?? "no hint"): \(top) of \(window.contentLayoutRect.maxY)")
+    }
+  }
+
+  @Test func aProblemWithAPictureMovesNothing() async throws {
+    let model = MessagesModel(deviceID: "a", deviceName: "A device with quite a long name") { _, _, _ in }
+    let message = text(1, at: 1_700_000_000_123, "", picture: true)
+    model.connected(MessagesLine(page: { _, _ in [message] }, file: { _ in [1] }, askAgain: {}))
+    model.handle(.messages([message]))
+    let window = MessagesWindow(model: model).window, content = try #require(window.contentView)
+    window.setContentSize(window.contentMinSize)
+    await model.view(message.files[0], of: message)
+    #expect(model.fileState(message.files[0], of: message) == .failed("This picture can't be shown here. You can save it."))
+    for _ in 0..<30 { content.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(10)) }
+    func highest(_ view: NSView) -> CGFloat { view.subviews.map(highest).reduce(view is NSSplitView ? view.convert(view.bounds, to: nil).maxY : 0, max) }
+    #expect(highest(content) <= content.frame.height, "\(highest(content)) of \(content.frame.height)")
+  }
+
   @Test func choosingAContactWithTheKeys() {
     var choice = NewMessageChoice()
     #expect(choice.pick(of: 0) == nil && choice.pick(of: 1) == 0 && choice.pick(of: 3) == nil, "never a guess")
@@ -263,7 +295,8 @@ private enum MacPicture {
     talk.setDraft(String(repeating: "This is long. ", count: 14), for: .conversation(7))
     group.select(.conversation(9))
     new.isWritingNew = true
-    search.searchText = "slides"
+    search.searchText = "nothing like it"
+    search.handle(.contactsSilent)
     let sent = try #require(whole.store.conversation(7)?.messages.first { !$0.files.isEmpty })
     await whole.view(sent.files[0], of: sent)
     try await Task.sleep(for: .milliseconds(100))
