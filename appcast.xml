@@ -3,13 +3,15 @@
   <channel>
     <title>IDK Connect</title>
     <item>
-      <title>0.8</title>
-      <pubDate>Sat, 26 Dec 2026 12:10:26 +0000</pubDate>
-      <sparkle:version>8</sparkle:version>
-      <sparkle:shortVersionString>0.8</sparkle:shortVersionString>
+      <title>0.9</title>
+      <pubDate>Sat, 26 Dec 2026 18:38:20 +0000</pubDate>
+      <sparkle:version>9</sparkle:version>
+      <sparkle:shortVersionString>0.9</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="markdown"><![CDATA[- Your device now shows the cover of what is playing on this Mac, or the preview picture of a video in a browser.]]></description>
-      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.8/IDK-Connect-0.8.dmg" type="application/octet-stream" sparkle:edSignature="V9CP3G6IJGUUYzvVtlpssRFc9gi0xbp/INpMEqGzL1a7O1lIQb9f4T5zaKQ1D+gNzyrYNkbdGZpXwJPg371mCw==" length="8268314"/>
+      <description sparkle:format="markdown"><![CDATA[- Your phone's files are now in Finder's sidebar. Open, copy, change, rename and delete them there. Switch it on in Settings, under your device: "Show files in Finder". macOS and the phone each ask you to allow it once.
+- Deleting a file there is final, because the phone has no trash.
+- The panel and the icon show how far copying is.]]></description>
+      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.9/IDK-Connect-0.9.dmg" type="application/octet-stream" sparkle:edSignature="GibmdrMyCow+iVlkwmVlU0oe8VMQQx58ZuOluom27jP6dLpNqIiZFENvXr0IOE2h7OKT08YHkvAfksaIJnFECA==" length="8791817"/>
     </item>
   </channel>
 </rss>
