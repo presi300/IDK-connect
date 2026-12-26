@@ -1,3 +1,5 @@
-- Your phone's files are now in Finder's sidebar. Open, copy, change, rename and delete them there. Switch it on in Settings, under your device: "Show files in Finder". macOS and the phone each ask you to allow it once.
-- Deleting a file there is final, because the phone has no trash.
-- The panel and the icon show how far copying is.
+- Read and write your phone's text messages on the Mac, in a window of their own. Switch it on in Settings, under your device: "Text messages". The phone asks you to allow it once.
+- Names and pictures come from the phone's contacts. You can search, and see and save pictures.
+- A click on a text message's notification opens the conversation.
+- Messages and contacts stay in memory and are never saved on this Mac.
+- Text messages can't include pictures or go to groups yet, and RCS chats don't show up.

@@ -33,6 +33,15 @@ Good to know:
 - A KDE Connect that can't replace a file in one step can only be read from, because an interrupted copy could otherwise destroy the old file.
 - Finder shows no progress. The panel and the icon do.
 
+## Text messages
+
+Switch on **Text messages** in Settings, under your device. The panel then has a **Messages** button. On the device, KDE Connect must be allowed to read and send SMS, and to read contacts for names and pictures.
+
+- Messages and contacts stay in memory. Nothing is saved on the Mac, except a picture or file when you click Save.
+- Each message you send goes out as a normal SMS and may cost. Nothing is sent again by itself.
+- It covers SMS, and can show MMS. You can't send pictures or answer groups. RCS and chat apps aren't included, because KDE Connect can't see them.
+- Messages can't be marked as read on the device or deleted from the Mac.
+
 ## Build
 
 You need Swift 6.2 or later, for example from Apple's Command Line Tools. Xcode isn't needed.

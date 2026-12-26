@@ -416,6 +416,47 @@ The computer asks with `kdeconnect.sftp.request` and `startBrowsing: true`. The 
 - There is no trash: what is removed is gone.
 - **[phone]** If the user switches the plugin off while connected, the phone doesn't say so. The server is gone, and `kdeconnect.sftp.request` gets no answer. It says nothing either when the plugin is switched on again, so the computer has to ask from time to time.
 
+### Text messages: `kdeconnect.sms`
+
+SMS and MMS, but not RCS or other chat apps. What is marked **[phone]** was tried on 2026-12-26. All else is **[source]**.
+
+| Packet to the phone | Fields | Answer |
+|---|---|---|
+| `kdeconnect.sms.request_conversations` | none | `kdeconnect.sms.messages` with the newest message, one packet for each conversation, newest first **[phone]** |
+| `kdeconnect.sms.request_conversation` | `threadID`, `numberToRequest`, `rangeStartTimestamp` | one `kdeconnect.sms.messages` |
+| `kdeconnect.sms.request_attachment` | `part_id`, `unique_identifier` | `kdeconnect.sms.attachment_file` with `filename`, which is that identifier, and a payload |
+| `kdeconnect.sms.request` | `version` 2, `sendSms` true, `addresses`, `messageBody`, `subID`, and `phoneNumber` for older apps | nothing of its own |
+
+`kdeconnect.sms.messages` has `version` 2 and `messages`, each with:
+
+| Field | Meaning |
+|---|---|
+| `_id`, `thread_id` | its number and its conversation. SMS and MMS are numbered apart, so `_id` can occur twice |
+| `date` | milliseconds. For an MMS only whole seconds |
+| `type` | 1 received, 2 sent, 3 draft, 4 and 6 being sent, 5 failed |
+| `read`, `sub_id`, `body` | 0 or 1, the SIM, the text |
+| `addresses` | a list of `{"address": …}`. For a received MMS the sender is first. Can be a name, such as a bank's **[phone]** |
+| `attachments` | `part_id`, `mime_type`, `encoded_thumbnail` (base64), `unique_identifier` |
+
+- **[phone]** The first conversation came after 0.3 seconds and the last after 4. The first 50 messages of one took 2 seconds, the next 50 0.2.
+- `rangeStartTimestamp` asks for older messages, and includes that time, so pages overlap. **[phone]**
+- **[phone]** A new message comes by itself, usually several times, together with the one before it.
+- Without permission to read messages, the phone says nothing. It says nothing without any messages either, so the two can't be told apart.
+- **The phone never says that sending failed.** A failed message only shows up with `type` 5, if at all. IDK Connect waits until the message turns up among the phone's own, for up to a minute, and never sends one twice by itself. **[choice]**
+- An MMS from one person can also list the owner's own number, and then looks like a group. IDK Connect trusts the address of an SMS more. **[choice]**
+- Nothing can be marked as read or deleted from the computer.
+
+### Contacts: `kdeconnect.contacts`
+
+**[phone]**, tried on 2026-12-26.
+
+1. `kdeconnect.contacts.request_all_uids_timestamps`, without fields. The answer `response_uids_timestamps` has `uids`, and for each of them a field with the time of its last change.
+2. `kdeconnect.contacts.request_vcards_by_uid` with `uids`. The answer `response_vcards` has `uids`, and for each of them a field with its vCard.
+
+- The cards are vCard 2.1, partly quoted-printable, with the picture inside as base64.
+- Without permission to read contacts, the phone says nothing. Once allowed, it answers at once.
+- IDK Connect asks for 20 cards at a time, because pictures can be large. **[choice]**
+
 ## Ringing and calls
 
 Tried with a small test on 2026-12-26. Checks with the finished features are in `docs/checks/daily-features.md`.
@@ -461,7 +502,7 @@ The phone reports only changes. After a new connection it doesn't say that a cal
 
 ### Others
 
-There are more, such as SMS, contacts and browsing the phone's files. See Valent's reference.
+There are more. See Valent's reference.
 
 ## Adding to this file
 

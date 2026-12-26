@@ -19,6 +19,14 @@ Tick what was seen, with the date. Messages are sent only by the owner, to a num
 - [ ] Phone in airplane mode with Wi-Fi on: says that it wasn't sent, or isn't confirmed
 - [ ] Wi-Fi off on the Mac right after Return: "Not confirmed", and nothing is sent again after connecting
 
-## States of a message from the Mac
+## Pictures, search and notifications
 
-What the phone told, in order (Task 8 of the plan):
+- [ ] Contacts have pictures or initials
+- [ ] A picture shows small in the conversation, a click shows it whole
+- [ ] Save to Downloads, then "Show in Finder"
+- [ ] Command-F finds a name, a number and a word
+- [ ] A click on a text message's notification opens the conversation
+- [ ] A click on another app's notification opens the panel
+- [ ] Switched off: the window closes, and a click opens the panel. Switched on: all is back
+
+First trial, 2026-12-26: the owner reported "seems to work" for reading and sending, without saying which checks they did. What the phone tells while it sends wasn't recorded.
