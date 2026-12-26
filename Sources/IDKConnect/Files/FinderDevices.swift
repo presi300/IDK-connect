@@ -338,10 +338,13 @@ actor FinderDevices {
   private func keepServing(_ id: String, _ name: String, _ shelf: Shelf) async {
     var pause = Duration.seconds(1), hasAsked = false, wasOn = false
     while !Task.isCancelled {
-      guard await domains.isEnabled(id: id) else {
+      let isEnabled = await domains.isEnabled(id: id)
+      // The device may have left meanwhile. Then this answer is of no use, and would hide what is true now.
+      if Task.isCancelled { return }
+      guard isEnabled else {
+        note(id) { ($0.extensionIsOff, $0.isServed) = (true, false) }
         if !hasAsked { await log?.add("files: the extension is switched off in System Settings", device: name) }
         hasAsked = true
-        note(id) { ($0.extensionIsOff, $0.isServed) = (true, false) }
         // macOS leaves it in Finder, where nothing would work. If it was never on, it may have to be there to be switched on.
         if wasOn, !Task.isCancelled { await domains.setHidden(id: id, true) }
         try? await clock.sleep(for: .seconds(2))
