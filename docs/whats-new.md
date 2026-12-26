@@ -1,1 +1,3 @@
-- Your device now shows the cover of what is playing on this Mac, or the preview picture of a video in a browser.
+- Your phone's files are now in Finder's sidebar. Open, copy, change, rename and delete them there. Switch it on in Settings, under your device: "Show files in Finder". macOS and the phone each ask you to allow it once.
+- Deleting a file there is final, because the phone has no trash.
+- The panel and the icon show how far copying is.

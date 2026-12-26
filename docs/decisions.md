@@ -209,12 +209,28 @@ Known and left for later:
 
 - The test `oneAddressGetsOnlyAFewUnpairedConnections` ran out of time in 2 of 11 runs of all tests (2026-12-26), and in none of 12 by itself. Why isn't known.
 - Tests that run at the same time can disturb each other on a busy Mac. `overlappingAnnouncementsKeepTheSocket` and `hearsAnnouncements` get a port or a message of another test (seen in the latter), and `stoppingEndsAllOfIt`, `waitsForAConnectionBeingSetUp` and `anotherKeyIsRefusedBeforeThePasswordIsSent` failed now and then, probably because everything takes longer. `scripts/test --no-parallel` tells whether something is really wrong.
-- Copies made in Finder are read-only, because the phone's files are for now. Part 2 makes them writable, and then the copies are too. Saying so earlier would let apps save into files that can't be sent back.
 - While Finder prepares a copy, it shows no progress, although macOS has the numbers. The panel and the icon show it instead, for files that take longer than a second. They show it for each file by itself, because Finder asks for the next one only when the last one is there (seen in macOS's log). Another project (nicholas-lonsinger/kernova, issues 634 and 644) had the same on macOS 26. It published the progress for the file by itself too, never saw Finder use it, and took that out again.
 - If the phone leaves during a download, the error can take about 25 seconds instead of 15: a connection that was open already is tried once more.
 - One question that the phone never answers while it answers others has no time limit. Cancelling works.
 - If macOS ends the extension during a download, the unfinished file stays in macOS's temporary folder.
-- Changes are refused with an error after which macOS may try again. Part 2 replaces that.
 - A paired phone that means harm could fill memory or disk with endless names or files.
 - After IDK Connect quits, Finder says that the server can't be reached, not that the device isn't connected.
 - If Finder doesn't let go of a device that was switched off, the list of its files stays on the Mac as well.
+
+## The phone's files in Finder, part 2 (changing them)
+
+- G1: A device that can't replace a file in one step stays read-only - an interrupted copy could destroy the old file.
+- G2: Before a file is replaced or deleted, we look whether it changed on the device. If so, both versions are kept, or the deleted file comes back.
+- G3: Between two storages, files are only copied - moving would need a copy and a deletion that can break off halfway.
+- G4: Contents go to a file beginning with `.idk-connect-` first, which gets its real name when it is complete. A list of these files is kept, and only those on it are ever cleaned up.
+- G5: If the file an edit belongs to is gone, the edit becomes a new file, at the top of the storage if its folder is gone too. If that isn't allowed, it stays on the Mac.
+- G6: Renaming or deleting a folder waits for what is being sent into it.
+- G7: Changing only the case of a name goes through a name in between, such as "a (renaming).jpg".
+- G8: Tags and other things that the device can't keep are answered as "still pending", so macOS keeps them on the Mac.
+- G9: If a folder is deleted on the Mac, files that were added to it on the device meanwhile go too.
+- G10: The phone gives its reason for refusing only as text in its own language. So Settings says what usually helps, and quotes the phone beside it - cost: a wrong hint if the reason is another one.
+
+Known and left for later:
+
+- Deleting a very large folder can't be stopped halfway, and macOS may ask for it again. Repeating it is safe.
+- A file with a name the device doesn't accept is sent once more each time the device connects.

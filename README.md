@@ -17,6 +17,22 @@ Quit the official KDE Connect app first, because both use the same ports.
 
 Once a day, the app asks GitHub whether there is a new version, and installs it only if you agree. GitHub sees your IP address and which version you have, but nothing about your devices. You can turn this off in Settings.
 
+## The device's files in Finder
+
+IDK Connect can show an Android device in Finder's sidebar. You can open, copy, change, rename and delete its files there.
+
+1. In IDK Connect's Settings, choose your device and switch on **Show files in Finder**. The line below the switch says what is still missing.
+2. In System Settings > General > Login Items & Extensions, switch on IDK Connect.
+3. On the device, allow KDE Connect to access all files.
+
+Good to know:
+
+- **Deleting is final.** The device has no trash. Finder asks first.
+- What you change while the device is away is sent when it is back. If a file changed on both sides, both versions are kept, the Mac's with "(from …)" in its name.
+- Between the internal storage and an SD card, files can be copied but not moved.
+- A KDE Connect that can't replace a file in one step can only be read from, because an interrupted copy could otherwise destroy the old file.
+- Finder shows no progress. The panel and the icon do.
+
 ## Build
 
 You need Swift 6.2 or later, for example from Apple's Command Line Tools. Xcode isn't needed.
