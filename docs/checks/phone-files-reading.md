@@ -13,11 +13,11 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | Name in the sidebar | "IDK Connect" and the device's | failed at first: only "IDK Connect". Passed with a second, hidden entry |
 | Open a photo | opens | |
 | Open a PDF from another app's Open dialog | opens | |
-| Copy a video over 500 MB to the Mac | progress, whole file | |
+| Copy a video over 500 MB to the Mac | progress, whole file | copied. Finder showed "preparing" for a few seconds and no bar (2026-12-26). To repeat with a larger file |
 | The folder with the most photos | lists them all, stays usable | |
 | Take a photo while its folder is open | appears within about 10 seconds | |
 | Refuse access on the phone, then allow it and open the panel | the files appear | |
 | Leave the Wi-Fi during a copy, come back | an error soon, no half file, works again | |
-| Delete or rename a file | refused, nothing changes on the phone | |
+| Delete or rename a file | refused, nothing changes on the phone | passed, as the owner reports: nothing can be changed (2026-12-26) |
 | Switch it off in Settings | gone from Finder | |
 | Everything else in IDK Connect | works as before | |
