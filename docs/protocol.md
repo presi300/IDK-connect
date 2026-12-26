@@ -361,7 +361,18 @@ The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mous
 - A `url` that starts with `http` makes the phone offer to go on watching there. IDK Connect doesn't send it. **[choice]**
 - IDK Connect shows the Mac as one player with the Mac's name, whichever app plays. It sends `Play` and `Pause` on only if they would change something, because macOS has one key for both. **[choice]**
 
-**On macOS,** no public interface says what other apps play. The private MediaRemote framework does, but since macOS 15.4 only to Apple's own programs, so IDK Connect asks through `osascript`. Pauses in TIDAL and in a browser were noticed within a fraction of a second (measured on macOS 26, 2026-12-25). If that stops working, the Mac says that it doesn't know, as described above. Other players could be listed but not controlled, see [why the device sees only one player](media-players.md).
+**Covers:**
+
+1. The computer says `supportAlbumArtPayload: true` along with `playerList`, or the phone won't ask. **[source]**
+2. The state has `albumArtUrl`. The phone fetches `http` and `https` by itself, shows `data`, and asks the computer for `file` and `kdeconnect`. Anything else is ignored. **[source]**
+3. It asks with `player` and `albumArtUrl` in a request. **[source]**
+4. The answer is a `kdeconnect.mpris` packet with `player`, `transferringAlbumArt: true`, the same `albumArtUrl`, and the picture as its payload, sent like a file. **[source]**
+
+- The phone keeps covers by their address, also those that failed. So a different picture needs a different address. IDK Connect uses `file:///idk-connect/covers/` and a hash of the picture; there is no such file. **[choice]**
+- An empty `albumArtUrl` means that there is no cover. **[source]**
+- IDK Connect sends only the current cover, at most 600 pixels wide and high. **[choice]**
+
+**On macOS,** no public interface says what other apps play. The private MediaRemote framework does, but since macOS 15.4 only to Apple's own programs, so IDK Connect asks through `osascript`. Pauses in TIDAL and in a browser were noticed within a fraction of a second (measured on macOS 26, 2026-12-25). If that stops working, the Mac says that it doesn't know, as described above. The cover needs one more step: macOS hands it only to a block, which a script can't make, so `osascript` loads a small library, `Helper/CoverReader.m`. Without it, only the covers are missing. Other players could be listed but not controlled, see [why the device sees only one player](media-players.md).
 
 ### Sound outputs
 

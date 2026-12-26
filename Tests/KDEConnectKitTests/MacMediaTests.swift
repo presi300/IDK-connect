@@ -41,6 +41,7 @@ struct MacMediaTests {
   private let sent = SentPackets()
   private let handler: MacMediaHandler
   private let player = FakePlayer()
+  private let covers = Covers()
   private static let now = Date(timeIntervalSince1970: 1000)
 
   private final class SentPackets: Sendable {
@@ -50,8 +51,22 @@ struct MacMediaTests {
     func add(_ packet: Packet) { state.withLock { $0.append(packet) } }
   }
 
+  /// Takes a while with each, as a network does.
+  private final class Covers: Sendable {
+    private let state = Mutex<(begun: [(Data, Packet)], cancelled: Int)>(([], 0))
+    var begun: [(Data, Packet)] { state.withLock { $0.begun } }
+    var cancelled: Int { state.withLock { $0.cancelled } }
+    func send(_ cover: Data, _ packet: Packet) async throws {
+      state.withLock { $0.begun.append((cover, packet)) }
+      do { try await Task.sleep(for: .milliseconds(200)) } catch {
+        state.withLock { $0.cancelled += 1 }
+        throw error
+      }
+    }
+  }
+
   init() {
-    handler = MacMediaHandler(playerName: { "Studio" }, volume: volume, keys: keys, nowPlaying: player, now: { Self.now }, clock: ContinuousClock())
+    handler = MacMediaHandler(playerName: { "Studio" }, volume: volume, keys: keys, nowPlaying: player, sendCover: { [covers] in try await covers.send($0, $1) }, now: { Self.now }, clock: ContinuousClock())
   }
 
   private func connect() async { await handler.connected { [sent] in sent.add($0) } }
@@ -65,7 +80,7 @@ struct MacMediaTests {
   @Test func offersOnePlayer() async {
     await connect()
     await request(["requestPlayerList": .bool(true)], player: nil)
-    let list: [String: JSONValue] = ["playerList": .array([.string("Studio")]), "supportAlbumArtPayload": .bool(false)]
+    let list: [String: JSONValue] = ["playerList": .array([.string("Studio")]), "supportAlbumArtPayload": .bool(true)]
     #expect(sent.all.map(\.body) == [list, list] && sent.all.allSatisfy { $0.type == "kdeconnect.mpris" })
     await handler.disconnected()
   }
@@ -77,7 +92,7 @@ struct MacMediaTests {
     #expect(sent.all.last?.body == [
       "player": .string("Studio"), "isPlaying": .bool(false), "canPlay": .bool(true), "canPause": .bool(false), "canStop": .bool(false),
       "canSeek": .bool(false), "canGoNext": .bool(true), "canGoPrevious": .bool(true), "volume": .int(40),
-      "title": .string(""), "artist": .string(""), "album": .string(""), "length": .int(0), "pos": .int(0),
+      "title": .string(""), "artist": .string(""), "album": .string(""), "length": .int(0), "pos": .int(0), "albumArtUrl": .string(""),
     ])
     await handler.disconnected()
   }
@@ -96,7 +111,7 @@ struct MacMediaTests {
     try await eventually("told") { sent.all.count == 2 }
     #expect(sent.all.last?.body == [
       "player": .string("Studio"), "isPlaying": .bool(true), "canPause": .bool(true), "title": .string("Song"), "artist": .string("Ann"), "album": .string("First"),
-      "length": .int(200_000), "pos": .int(40_000),
+      "length": .int(200_000), "pos": .int(40_000), "albumArtUrl": .string(""),
     ])
     // The same moment of the song, measured later. The device counts on by itself.
     player.change {
@@ -132,6 +147,42 @@ struct MacMediaTests {
     #expect(keys.pressed.count == 1)
     await request(["action": .string("Play")])
     #expect(keys.pressed.count == 2)
+    await handler.disconnected()
+  }
+
+  private func show(_ cover: Data?) async throws -> String {
+    var song = song()
+    song.cover = cover
+    player.change { [song] in $0 = song }
+    try await Task.sleep(for: settle)
+    return try #require(sent.all.last?.string("albumArtUrl"))
+  }
+
+  @Test func deliversTheCurrentCover() async throws {
+    await connect()
+    let first = Data([0xFF, 0xD8, 1]), second = Data([0xFF, 0xD8, 2])
+    let old = try await show(first), new = try await show(second)
+    #expect(old != new && [old, new].allSatisfy { $0.hasPrefix("file:///") })
+    for url in [old, "", "file:///etc/passwd", new, new] { await request(["albumArtUrl": .string(url)]) }
+    try await eventually("delivering") { covers.begun.count == 1 }
+    let (cover, packet) = try #require(covers.begun.first)
+    #expect(cover == second && packet.type == "kdeconnect.mpris")
+    #expect(packet.body == ["player": .string("Studio"), "transferringAlbumArt": .bool(true), "albumArtUrl": .string(new)])
+    try await Task.sleep(for: settle)
+    // It may have lost it.
+    await request(["albumArtUrl": .string(new)])
+    try await eventually("again") { covers.begun.count == 2 }
+    await handler.disconnected()
+    try await eventually("stopped") { covers.cancelled == 1 }
+  }
+
+  @Test func noCover() async throws {
+    await connect()
+    let none = try await show(nil)
+    #expect(none == "")
+    await request(["albumArtUrl": .string("")])
+    try await Task.sleep(for: settle)
+    #expect(covers.begun.isEmpty)
     await handler.disconnected()
   }
 
@@ -181,7 +232,7 @@ struct MacMediaTests {
 
   @Test func disconnectingWhileConnectingStops() async {
     let (names, name) = AsyncStream<String>.makeStream()
-    let handler = MacMediaHandler(playerName: { for await name in names { return name }; return "" }, volume: volume, keys: keys, nowPlaying: player, clock: ContinuousClock())
+    let handler = MacMediaHandler(playerName: { for await name in names { return name }; return "" }, volume: volume, keys: keys, nowPlaying: player, sendCover: { _, _ in }, clock: ContinuousClock())
     let connecting = Task { [sent] in await handler.connected { sent.add($0) } }
     // Until it waits for the name, disconnecting would come first.
     while volume.watchers == 0 { await Task.yield() }

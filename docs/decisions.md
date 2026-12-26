@@ -184,3 +184,7 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - M8 all players were listed for a day, but macOS sends every command to the current one, so "play TIDAL" started the browser. The owner chose to show only the current player. See `docs/media-players.md`
 - W1 file and type names in the code still say "phone", for example `PhoneMediaHandler`. Only what the user sees was changed
 - W2 `stalledNetwork` failed once in a full test run on 2026-12-26 ("the user hears of it"), then never in 5 full runs and 40 runs alone. Not explained
+- A1 covers come through a small library that `osascript` loads, instead of replacing the script that was already tried. If macOS stops it, only covers are missing
+- A2 the Mac asks for the cover for 5 seconds after each new song, since apps have it a moment later than the title. If an app is slower than that, the old cover or none is shown until the next song
+- A3 for a moment after a new song, an app may still hand over the old cover. The device then shows that first
+- A4 a cover says as much as a title about private things. It goes to the same devices, isn't saved on the Mac and is never logged

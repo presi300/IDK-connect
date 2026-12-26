@@ -89,6 +89,21 @@ struct TransferTests {
 
   // MARK: Sending
 
+  /// It has nothing to do with the user's files, so it isn't listed.
+  @Test func sendsDataThatIsNoFile() async throws {
+    let cover = Data((0..<600_000).map { UInt8(truncatingIfNeeded: $0) })
+    async let sending: Void = transfers.send(cover, with: Packet(type: "kdeconnect.mpris", body: ["player": .string("Mac")]), to: id)
+    let packet = try await phone.received("kdeconnect.mpris")
+    #expect(packet.payloadSize == 600_000 && packet.string("player") == "Mac")
+    let fetched = try await phone.fetch(packet)
+    try await sending
+    #expect(Data(fetched) == cover && history.value.allSatisfy(\.isEmpty))
+    await phone.disconnect()
+    try await eventually("disconnected") { await harness.manager.transferPeer(id) == nil }
+    await #expect(throws: TransferError.notConnected) { try await transfers.send(cover, with: packet, to: id) }
+    await stop()
+  }
+
   @Test func sendsABatch() async throws {
     let files = [try file("a.txt", 100_000), try file("b.txt", 0), try file("ü 🎄.txt", 3_000_000)]
     try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000.25)], ofItemAtPath: files[0].path)

@@ -17,7 +17,10 @@ final class MacNowPlaying: NowPlayingSource {
   private let state = Mutex(State())
   private let arguments: [String]
 
-  init(script: String = MacNowPlaying.script) { arguments = ["-l", "JavaScript", "-e", script] }
+  /// Part of the app.
+  static var coverReader: String { Bundle.main.bundleURL.appending(path: "Contents/Frameworks/CoverReader.dylib").path }
+
+  init(script: String = MacNowPlaying.script(coverReader: MacNowPlaying.coverReader)) { arguments = ["-l", "JavaScript", "-e", script] }
 
   deinit { state.withLock { $0.asking?.cancel() } }
 
@@ -94,7 +97,7 @@ final class MacNowPlaying: NowPlayingSource {
   private struct Line: Decodable {
     let app: String
     let isPlaying: Bool
-    let title, artist, album: String?
+    let title, artist, album, cover: String?
     let length, position, measured, rate: Double?
   }
 
@@ -105,17 +108,43 @@ final class MacNowPlaying: NowPlayingSource {
     (player.length, player.position) = (line.length ?? 0, line.position ?? 0)
     if let measured = line.measured { player.measured = Date(timeIntervalSince1970: measured / 1000) }
     if let rate = line.rate, rate > 0 { player.rate = rate }
+    player.cover = line.cover.flatMap(picture)
     return player
   }
 
+  /// It comes from any app or website, so only what devices surely can show.
+  private static func picture(_ text: String) -> Data? {
+    guard text.utf8.count < 3_000_000, let data = Data(base64Encoded: text), data.starts(with: [0xFF, 0xD8, 0xFF]) || data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return nil }
+    return data
+  }
+
   /// Looks twice a second, and writes a line whenever something has changed. It ends by itself once the app is gone.
-  static let script = """
+  ///
+  /// The cover comes with the help of `Helper/CoverReader.m`. Without it, everything else still works.
+  static func script(coverReader: String) -> String { """
     ObjC.import('Foundation');
     ObjC.bindFunction('getppid', ['int', []]);
     $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
+    try {
+      ObjC.bindFunction('dlopen', ['void *', ['char *', 'int']]);
+      $.dlopen(\(quoted(coverReader)), 1);
+    } catch (error) {}
+    const reader = $.NSClassFromString('IDKCoverReader');
     const request = $.NSClassFromString('MRNowPlayingRequest');
     const output = $.NSFileHandle.fileHandleWithStandardOutput;
     const parent = $.getppid();
+    // Apps often have the new cover only a moment after the new title, and at first a small one. So this asks for 5 seconds.
+    let song = '', asked = 0, cover = null;
+    function findCover(newSong) {
+      if (newSong !== song) [song, asked, cover] = [newSong, 0, null];
+      if (asked >= 10) return cover;
+      asked += 1;
+      try {
+        const found = ObjC.unwrap(reader.read(600));
+        if (typeof found === 'string') cover = found;
+      } catch (error) {}
+      return cover;
+    }
     function look() {
       try {
         const app = ObjC.unwrap(request.localNowPlayingPlayerPath.client.bundleIdentifier);
@@ -126,8 +155,10 @@ final class MacNowPlaying: NowPlayingSource {
           return typeof value === type ? value : null;
         };
         const measured = ObjC.unwrap(info.objectForKey('kMRMediaRemoteNowPlayingInfoTimestamp'));
+        const texts = { title: get('Title', 'string'), artist: get('Artist', 'string'), album: get('Album', 'string') };
         return {
-          app: app, isPlaying: !!request.localIsPlaying, title: get('Title', 'string'), artist: get('Artist', 'string'), album: get('Album', 'string'),
+          app: app, isPlaying: !!request.localIsPlaying, title: texts.title, artist: texts.artist, album: texts.album,
+          cover: findCover(JSON.stringify([app, texts, get('ArtworkIdentifier', 'string')])),
           length: get('Duration', 'number'), position: get('ElapsedTime', 'number'), rate: get('PlaybackRate', 'number'),
           measured: measured instanceof Date ? measured.getTime() : null
         };
@@ -143,4 +174,8 @@ final class MacNowPlaying: NowPlayingSource {
       delay(0.5);
     }
     """
+  }
+
+  /// As JavaScript writes it.
+  private static func quoted(_ text: String) -> String { String(decoding: (try? JSONEncoder().encode(text)) ?? Data("''".utf8), as: UTF8.self) }
 }

@@ -133,7 +133,8 @@ final class Features: Sendable {
     if context.settings.macMedia { features.append(SoundOutputHandler(outputs: volume, clock: ContinuousClock())) }
     if context.settings.macMedia, permission.isGranted {
       features.append(MacMediaHandler(
-        playerName: { [weak self] in await self?.manager.withLock { $0 }?.name ?? "Mac" }, volume: volume, keys: keys, nowPlaying: nowPlaying, clock: ContinuousClock()))
+        playerName: { [weak self] in await self?.manager.withLock { $0 }?.name ?? "Mac" }, volume: volume, keys: keys, nowPlaying: nowPlaying,
+        sendCover: { [weak self] in try await self?.sharing.withLock { $0 }?.0.send($0, with: $1, to: id) }, clock: ContinuousClock()))
     }
     return features
   }

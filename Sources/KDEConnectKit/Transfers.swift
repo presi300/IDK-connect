@@ -1,5 +1,6 @@
 import Foundation
 import NIOCore
+import Synchronization
 
 /// Where a paired, connected device is, and how to recognize it.
 public struct TransferPeer: Sendable {
@@ -131,6 +132,21 @@ public actor Transfers {
     guard let connection = connection() else { return }
     if await !connection.isPaired(deviceID) { return stop(deviceID) }
     if await !connection.acceptsFiles(from: deviceID) { stop(deviceID, .fromDevice) }
+  }
+
+  /// Sends something small that isn't a file of the user, such as a cover. It isn't listed. Returns once the device has it.
+  public func send(_ data: Data, with packet: Packet, to id: String) async throws {
+    guard let connection = connection(), let peer = await connection.transferPeer(id) else { throw TransferError.notConnected }
+    var packet = packet
+    packet.payloadSize = Int64(data.count)
+    let rest = Mutex(ByteBuffer(bytes: data))
+    try await sender.send(
+      size: Int64(data.count), to: peer.certificateDER, at: peer.host, read: { most in rest.withLock { $0.readSlice(length: min(most, $0.readableBytes)) } },
+      announce: { [packet] port in
+        var packet = packet
+        packet.payloadPort = port
+        try await connection.send(packet, to: id)
+      }, progress: { _ in })
   }
 
   // MARK: Sending

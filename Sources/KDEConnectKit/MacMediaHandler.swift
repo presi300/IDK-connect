@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 
 /// The volume of this Mac's current output.
@@ -28,23 +29,27 @@ public actor MacMediaHandler: FeatureHandler {
   private let volume: any VolumeControl
   private let keys: any MediaKeys
   private let nowPlaying: any NowPlayingSource
+  private let sendCover: @Sendable (Data, Packet) async throws -> Void
   private let now: @Sendable () -> Date
   private let clock: any Clock<Duration>
   /// The name this device was told. It stays the same while connected, even if the Mac is renamed.
   private var name: String?
   private var send: (@Sendable (Packet) async throws -> Void)?
   private var reporting: [Task<Void, Never>] = []
+  /// The cover on its way to the device.
+  private var delivery: (url: String, task: Task<Void, Never>)?
   /// nil if macOS doesn't say what plays.
   private var player: MacPlayer?
   /// What the device was told last.
   private var toldVolume: Int64?
 
   public init(playerName: @escaping @Sendable () async -> String, volume: any VolumeControl, keys: any MediaKeys, nowPlaying: any NowPlayingSource,
-              now: @escaping @Sendable () -> Date = { Date() }, clock: any Clock<Duration>) {
+              sendCover: @escaping @Sendable (Data, Packet) async throws -> Void, now: @escaping @Sendable () -> Date = { Date() }, clock: any Clock<Duration>) {
     self.playerName = playerName
     self.volume = volume
     self.keys = keys
     self.nowPlaying = nowPlaying
+    self.sendCover = sendCover
     self.now = now
     self.clock = clock
   }
@@ -79,6 +84,7 @@ public actor MacMediaHandler: FeatureHandler {
   public func receive(_ packet: Packet) async {
     if packet.bool("requestPlayerList") == true { await sendPlayer() }
     guard let name, packet.string("player") == name else { return }
+    if let url = packet.string("albumArtUrl") { deliverCover(url, name) }
     switch packet.string("action") {
     case "PlayPause": await keys.press(.playPause)
     // There is only one key for both, so these need to know what it would do.
@@ -95,6 +101,8 @@ public actor MacMediaHandler: FeatureHandler {
   public func disconnected() {
     for task in reporting { task.cancel() }
     reporting = []
+    delivery?.task.cancel()
+    delivery = nil
     player = nil
     send = nil
     name = nil
@@ -103,7 +111,7 @@ public actor MacMediaHandler: FeatureHandler {
 
   private func sendPlayer() async {
     guard let name else { return }
-    try? await send?(Packet(type: "kdeconnect.mpris", body: ["playerList": .array([.string(name)]), "supportAlbumArtPayload": .bool(false)]))
+    try? await send?(Packet(type: "kdeconnect.mpris", body: ["playerList": .array([.string(name)]), "supportAlbumArtPayload": .bool(true)]))
   }
 
   private func sendState(_ name: String) async {
@@ -116,6 +124,24 @@ public actor MacMediaHandler: FeatureHandler {
     body.merge(playing()) { $1 }
     try? await send?(Packet(type: "kdeconnect.mpris", body: body))
   }
+
+  /// Devices keep covers by this, so each picture has its own. The path means nothing, but all of them know "file".
+  private static func url(of cover: Data) -> String {
+    "file:///idk-connect/covers/" + SHA256.hash(data: cover).prefix(16).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// Only the current one. A device that asks for an older one will ask again.
+  private func deliverCover(_ url: String, _ name: String) {
+    guard let cover = player?.cover, Self.url(of: cover) == url, delivery?.url != url else { return }
+    delivery?.task.cancel()
+    let packet = Packet(type: "kdeconnect.mpris", body: ["player": .string(name), "transferringAlbumArt": .bool(true), "albumArtUrl": .string(url)])
+    delivery = (url, Task { [weak self, sendCover] in
+      try? await sendCover(cover, packet)
+      if !Task.isCancelled { await self?.delivered(url) }
+    })
+  }
+
+  private func delivered(_ url: String) { if delivery?.url == url { delivery = nil } }
 
   private func update(_ new: MacPlayer?) async {
     let old = player
@@ -136,6 +162,7 @@ public actor MacMediaHandler: FeatureHandler {
     return [
       "isPlaying": .bool(player?.isPlaying ?? false), "canPause": .bool(player != nil), "title": text(player?.title), "artist": text(player?.artist), "album": text(player?.album),
       "length": milliseconds(player?.length ?? 0), "pos": milliseconds(player?.position(at: now()) ?? 0),
+      "albumArtUrl": .string(player?.cover.map(Self.url) ?? ""),
     ]
   }
 

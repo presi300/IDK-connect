@@ -1,3 +1,1 @@
-- Your device now shows what is playing on this Mac, with title and artist, and whether it is paused. It works for any app that shows up in Control Center, including videos in a browser, and uses the same switch as controlling the Mac's media. If several apps have something to play, you see the one Control Center shows, because macOS lets other apps control only that one.
-- New: pause media during calls. What plays on the Mac pauses when your phone rings and goes on after the call. Turn it on in Settings, under your device.
-- IDK Connect now says "device" instead of "phone", because KDE Connect also runs on tablets and computers.
+- Your device now shows the cover of what is playing on this Mac, or the preview picture of a video in a browser.

@@ -16,6 +16,29 @@ struct NowPlayingSourceTests {
     for bad in ["null", "", "{}", "[1]", "nonsense"] { #expect(MacNowPlaying.parse(Data(bad.utf8)) == nil) }
   }
 
+  @Test func coversMustBePictures() {
+    func cover(_ data: Data) -> Data? { MacNowPlaying.parse(Data(#"{"app":"a","isPlaying":true,"cover":"\#(data.base64EncodedString())"}"#.utf8))?.cover }
+    for good in [Data([0xFF, 0xD8, 0xFF, 1]), Data([0x89, 0x50, 0x4E, 0x47, 1])] { #expect(cover(good) == good) }
+    for bad in [Data(), Data("<svg>".utf8), Data([0xFF, 0xD8, 0xFF]) + Data(count: 3_000_000)] { #expect(cover(bad) == nil) }
+    #expect(MacNowPlaying.parse(Data(#"{"app":"a","isPlaying":true,"cover":"?"}"#.utf8)) == MacPlayer(app: "a", isPlaying: true))
+  }
+
+  /// The library that scripts/test builds.
+  private static let coverReader = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: ".build/CoverReader.dylib").path
+
+  /// Whether there is a cover now depends on what plays, so only that the library is found and called.
+  @Test func coverReaderLoads() async throws {
+    let script = MacNowPlaying.script(coverReader: Self.coverReader).components(separatedBy: "const request")[0]
+      + "const found = reader.read(600); JSON.stringify([typeof found, ObjC.unwrap($.NSStringFromClass(reader))])"
+    let process = Process(), output = Pipe()
+    process.executableURL = URL(filePath: "/usr/bin/osascript")
+    process.arguments = ["-l", "JavaScript", "-e", script]
+    process.standardOutput = output
+    try process.run()
+    let text = await Task.detached { String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }.value
+    #expect(text.contains("IDKCoverReader"))
+  }
+
   /// Tells its process ID as the app's name, then goes on running.
   private static let running = """
     ObjC.import('Foundation');

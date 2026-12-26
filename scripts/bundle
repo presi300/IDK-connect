@@ -51,6 +51,11 @@ if otool -L "$binary" | grep -q "@rpath/$library"; then
   codesign --force --sign "$identity" "$app/Contents/Frameworks/$library"
 fi
 
+reader="$app/Contents/Frameworks/CoverReader.dylib"
+scripts/build-cover-reader "$reader"
+if [[ "$configuration" == release ]]; then strip -S "$reader" 2>/dev/null; fi
+codesign --force --sign "$identity" "$reader"
+
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 for folder in .build/checkouts/*/ .build/checkouts/swift-nio/Sources/CNIOLLHTTP/; do
   for file in "$folder"LICENSE* "$folder"NOTICE*; do

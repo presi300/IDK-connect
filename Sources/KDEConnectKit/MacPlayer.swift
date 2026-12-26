@@ -12,6 +12,8 @@ public struct MacPlayer: Sendable, Equatable {
   public var position = 0.0
   public var measured = Date(timeIntervalSince1970: 0)
   public var rate = 1.0
+  /// A JPEG or PNG picture.
+  public var cover: Data?
 
   public init(app: String, isPlaying: Bool) {
     self.app = app
