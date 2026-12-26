@@ -129,15 +129,26 @@ struct SSHChannelTests {
   /// Phones may have RSA keys, which the test phone can't have. macOS's own server lets nobody in when it runs without admin rights, but shows its key first.
   @Test func rsaKeysAreCheckedToo() async throws {
     let (certificate, key) = try await rsa("host"), other = try await rsa("other").certificateDER
-    let port = try await freePort(), config = work.url.appending(path: "sshd_config"), log = work.url.appending(path: "log")
-    try Data("Port \(port)\nListenAddress 127.0.0.1\nHostKey \(key.path)\nPidFile none\nUsePAM no\nPasswordAuthentication yes\nSubsystem sftp /usr/libexec/sftp-server\n".utf8).write(to: config)
-    let server = try ProcessChannel("/usr/sbin/sshd", ["-D", "-f", config.path, "-E", log.path])
-    try await eventually("listens") { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").contains("Server listening") }
+    let (server, port) = try await sshd(key: key)
     let phone = try FilePhone()
     await #expect(throws: FilesProblem.loginFailed) { try await opened(phone, port: port, certificate: certificate) }
     await #expect(throws: FilesProblem.wrongKey) { try await opened(phone, port: port, certificate: other) }
     await server.close()
     try await eventually("ended") { !server.isRunning }
+  }
+  private func sshd(key: URL) async throws -> (ProcessChannel, port: Int) {
+    var said = ""
+    for attempt in 1...5 {
+      let port = try await freePort(), config = work.url.appending(path: "sshd_config-\(attempt)"), log = work.url.appending(path: "log-\(attempt)")
+      try Data("Port \(port)\nListenAddress 127.0.0.1\nHostKey \(key.path)\nPidFile none\nUsePAM no\nPasswordAuthentication yes\nSubsystem sftp /usr/libexec/sftp-server\n".utf8).write(to: config)
+      let server = try ProcessChannel("/usr/sbin/sshd", ["-D", "-f", config.path, "-E", log.path])
+      func text() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
+      try await eventually("starts or ends", within: .seconds(20)) { text().contains("Server listening") || !server.isRunning }
+      if server.isRunning { return (server, port) }
+      // Another test may have taken the port in between.
+      said += "\(text())\n"
+    }
+    throw WaitTimedOut(description: "sshd didn't start: \(said)")
   }
   private func freePort() async throws -> Int {
     let server = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton).bind(host: "127.0.0.1", port: 0).get()
