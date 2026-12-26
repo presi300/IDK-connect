@@ -30,3 +30,5 @@ Tick what was seen, with the date. Messages are sent only by the owner, to a num
 - [ ] Switched off: the window closes, and a click opens the panel. Switched on: all is back
 
 First trial, 2026-12-26: the owner reported "seems to work" for reading and sending, without saying which checks they did. What the phone tells while it sends wasn't recorded.
+
+Second trial (0.10), 2026-12-26: the owner reported "appears to work at a glance, though I cannot test it fully atm". No single check was confirmed, so all stay open.
