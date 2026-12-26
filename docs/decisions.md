@@ -208,7 +208,7 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 Known and left for later:
 
 - Copies made in Finder are read-only, because the phone's files are for now. Part 2 makes them writable, and then the copies are too. Saying so earlier would let apps save into files that can't be sent back.
-- While Finder prepares a copy, it shows no progress, although macOS has the numbers. The panel shows it instead, for files that take longer than a second.
+- While Finder prepares a copy, it shows no progress, although macOS has the numbers. The panel shows it instead, for files that take longer than a second. Another project (nicholas-lonsinger/kernova, issues 634 and 644) had the same on macOS 26. It published the progress for the file by itself too, never saw Finder use it, and took that out again.
 - If the phone leaves during a download, the error can take about 25 seconds instead of 15: a connection that was open already is tried once more.
 - One question that the phone never answers while it answers others has no time limit. Cancelling works.
 - If macOS ends the extension during a download, the unfinished file stays in macOS's temporary folder.
