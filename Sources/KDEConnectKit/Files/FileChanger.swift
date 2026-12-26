@@ -34,6 +34,20 @@ public enum ChangeProblem: Error, Equatable, Sendable {
   case notEmpty
 }
 
+/// Which folders are being changed now, so that a list that began before or during that isn't taken for the truth.
+final class FolderSteps: Sendable {
+  private let state = Mutex<(done: [String: Int], running: [String: Int])>(([:], [:]))
+  func begin(_ folder: String) { state.withLock { $0.running[folder, default: 0] += 1 } }
+  func end(_ folder: String) {
+    state.withLock { state in
+      state.running[folder] = state.running[folder].flatMap { $0 > 1 ? $0 - 1 : nil }
+      state.done[folder, default: 0] += 1
+    }
+  }
+  func count(_ folder: String) -> Int { state.withLock { $0.done[folder, default: 0] } }
+  func isRunning(_ folder: String) -> Bool { state.withLock { $0.running[folder] != nil } }
+}
+
 /// Everything that changes files on the device goes through here.
 ///
 /// A connection can end after the device did something and before it said so, and macOS repeats what failed. So all of it can be done twice:
@@ -47,9 +61,23 @@ actor FileChanger {
   private let only: [UInt8]?
   /// Unfinished files that are being sent now.
   private var inUse: Set<[UInt8]> = []
+  private let steps: FolderSteps
+  /// Paths of folders in which something goes on, and of those that are renamed, moved or deleted, which needs them `alone`.
+  private struct Hold {
+    let shared: [[UInt8]], alone: [[UInt8]]
+    func isInTheWay(of other: Hold) -> Bool { Self.touches(alone, other) || Self.touches(other.alone, self) }
+    private static func touches(_ alone: [[UInt8]], _ other: Hold) -> Bool {
+      alone.contains { folder in (other.shared + other.alone).contains { ($0 + [0x2F]).starts(with: folder + [0x2F]) } }
+    }
+  }
+  private var holds: [UUID: Hold] = [:]
+  /// Goes up when a folder has changed its place, so that paths found before that aren't used.
+  private var round = 0
+  var isIdle: Bool { holds.isEmpty }
 
   /// `only`: the name of the one folder, right inside a storage, in which anything may be changed. nil: everywhere.
-  init(files: DeviceFiles, catalog: FileCatalog, macName: String, only: String?) {
+  init(files: DeviceFiles, catalog: FileCatalog, macName: String, only: String?, steps: FolderSteps = FolderSteps()) {
+    self.steps = steps
     self.files = files
     self.catalog = catalog
     self.macName = String(macName.map { "/:\0".contains($0) ? "-" : $0 }.prefix(60))
@@ -59,12 +87,11 @@ actor FileChanger {
   // MARK: Sending
 
   func create(_ name: String, in folder: String, from file: FileHandle, modified: UInt32, progress: @escaping @Sendable (Int64) -> Void) async throws -> CatalogItem {
-    let name = try Self.checked(name), place = try await place(of: folder)
-    let version = FileVersion(size: try file.size(), modified: modified)
-    return try await change { [self] client in
+    let name = try Self.checked(name), version = FileVersion(size: try file.size(), modified: modified)
+    return try await holding({ (try await place(of: folder), nil) }, { [$0.path] }) { place in try await change { [self] client in
       try await checkFolder(client, folder, place)
       if let there = try await status(client, place.path + name) {
-        if there.kind == .file, there.version == version { return try await put(there, name, folder) }
+        if try await isSent(client, there, place.path + name, version) { return try await put(there, name, folder) }
         throw ChangeProblem.taken(try await holder(client, of: name, in: folder, place.path))
       }
       return try await withTemporary(client, in: place.path, file, version, progress) { temporary in
@@ -73,12 +100,39 @@ actor FileChanger {
         }
         return item
       }
+    } }
+  }
+
+  /// The file with this ID isn't there any more, but the user has changed it on the Mac. So it is made again, beside another with its name if there is one.
+  /// If its folder is gone too, it goes to the top of the storage.
+  func bringBack(_ id: String, _ name: String, in folder: String, from file: FileHandle, modified: UInt32, progress: @escaping @Sendable (Int64) -> Void) async throws -> CatalogItem {
+    let name = try Self.checked(name), version = FileVersion(size: try file.size(), modified: modified)
+    var top = FileCatalog.root
+    if try await catalog.path(of: top) == nil {
+      if let storage = try await catalog.storage(of: folder) { top = storage } else if let first = try await catalog.children(of: top, after: nil, limit: 1).first { top = first.id }
     }
+    for folder in [folder, top] {
+      do {
+        return try await holding({ (try await place(of: folder), nil) }, { [$0.path] }) { place in try await change { [self] client in
+          try await checkFolder(client, folder, place)
+          let names = [name] + (1...Self.mostNames).map { conflictName(name, $0) }
+          for name in names {
+            guard let there = try await status(client, place.path + name) else { break }
+            if try await isSent(client, there, place.path + name, version) { return try await put(there, name, folder, as: id) }
+          }
+          return try await withTemporary(client, in: place.path, file, version, progress) { temporary in
+            for name in names { if let item = try await give(client, temporary, name, folder, place.path, version, as: id) { return item } }
+            throw ChangeProblem.notSent
+          }
+        } }
+      } catch ChangeProblem.parentGone {}
+    }
+    throw ChangeProblem.notAllowed
   }
 
   func createFolder(_ name: String, in folder: String) async throws -> CatalogItem {
-    let name = try Self.checked(name), place = try await place(of: folder)
-    return try await change { [self] client in
+    let name = try Self.checked(name)
+    return try await holding({ (try await place(of: folder), nil) }, { [$0.path] }) { place in try await change { [self] client in
       try await checkFolder(client, folder, place)
       var there = try await status(client, place.path + name)
       if there == nil {
@@ -89,15 +143,18 @@ actor FileChanger {
       let item = try await holder(client, of: name, in: folder, place.path)
       guard there.kind == .folder else { throw ChangeProblem.taken(item) }
       return item
-    }
+    } }
   }
 
   /// `base` is the version that the change was made to. `other` is the Mac's version beside the device's, if both have changed. Then `item` is the device's.
   func replace(_ id: String, base: FileVersion, from file: FileHandle, modified: UInt32, progress: @escaping @Sendable (Int64) -> Void) async throws -> (item: CatalogItem, other: CatalogItem?) {
-    let (item, name, place) = try await known(id)
-    guard item.kind == .file else { throw ChangeProblem.notAllowed }
-    let version = FileVersion(size: try file.size(), modified: modified), path = place.path + name
-    return try await change { [self] client in
+    let version = FileVersion(size: try file.size(), modified: modified)
+    return try await holding({
+      let known = try await known(id)
+      return (known, nil)
+    }, { [$0.place.path] }) { known in try await change { [self] client in
+      let (item, name, place) = known, path = place.path + name
+      guard item.kind == .file else { throw ChangeProblem.notAllowed }
       func now() async throws -> RemoteFile {
         guard let now = try await status(client, path), now.kind == .file else { throw ChangeProblem.gone(id) }
         return now
@@ -105,36 +162,39 @@ actor FileChanger {
       try await checkFolder(client, item.parent, place)
       let there = try await now()
       // It was sent before, and only the answer got lost.
-      if there.version == version, version != base { return (try await put(there, name, item.parent), nil) }
+      if version != base || there.version != base, try await isSent(client, there, path, version) { return (try await put(there, name, item.parent), nil) }
       let isConflict = there.version != base
       if isConflict, let sent = try await sentBefore(client, version, beside: name, in: item.parent, place.path) { return (try await put(there, name, item.parent), sent) }
       return try await withTemporary(client, in: place.path, file, version, progress) { temporary in
         // That took a while.
         let there = try await now()
         if there.version == base {
-          do { try await client.replace(path, with: temporary) } catch SFTPError.failed { throw ChangeProblem.notSent }
-          let new = try await now()
-          guard new.size == version.size else { throw ChangeProblem.notSent }
-          return (try await put(new, name, item.parent), nil)
+          return try await step(in: item.parent) {
+            try await catalog.noteTarget(path, of: temporary, version)
+            // If that isn't possible, sending all of it again won't help.
+            do { try await client.replace(path, with: temporary) } catch SFTPError.failed { if try await status(client, temporary) != nil { throw ChangeProblem.notAllowed } }
+            let new = try await now()
+            guard new.size == version.size else { throw ChangeProblem.notSent }
+            return (try await put(new, name, item.parent), nil)
+          }
         }
         for number in 1...Self.mostNames {
           if let other = try await give(client, temporary, conflictName(name, number), item.parent, place.path, version) { return (try await put(there, name, item.parent), other) }
         }
         throw ChangeProblem.notSent
       }
-    }
+    } }
   }
 
   /// Unfinished files of earlier connections. Returns how many there were.
   @discardableResult func removeLeftovers() async throws -> Int {
     var count = 0
     for path in try await catalog.temporaries() where !inUse.contains(path) {
-      let wasThere = try await files.use { client in
-        do { try await client.remove(path) } catch SFTPError.noSuchFile { return false }
-        return true
-      }
-      if wasThere { count += 1 }
-      try await catalog.forgetTemporary(path)
+      do {
+        try await files.use { try await $0.remove(path) }
+        count += 1
+        try await catalog.forgetTemporary(path)
+      } catch SFTPError.noSuchFile { try await catalog.temporaryIsGone(path) } catch is SFTPError {} // Maybe next time. The others can go anyway.
     }
     return count
   }
@@ -143,7 +203,13 @@ actor FileChanger {
 
   /// nil: as before.
   func move(_ id: String, to folder: String?, as name: String?) async throws -> CatalogItem {
-    let (item, oldName, old) = try await known(id), folder = folder ?? item.parent, new = try await place(of: folder)
+    try await holding({
+      let known = try await known(id), folder = folder ?? known.item.parent, new = try await place(of: folder)
+      return ((known, folder, new), known.item.kind == .folder ? known.place.path + known.name : nil)
+    }, { [$0.0.place.path, $0.2.path] }) { found in try await move(id, found.0, to: found.1, found.2, as: name) }
+  }
+  private func move(_ id: String, _ known: Known, to folder: String, _ new: Place, as name: String?) async throws -> CatalogItem {
+    let (item, oldName, old) = known
     let newName = try name.flatMap { $0 == item.name ? nil : $0 }.map(Self.checked) ?? oldName
     guard old.storage == new.storage else { throw ChangeProblem.otherStorage }
     let from = old.path + oldName, to = new.path + newName, between = old.path + Self.betweenName(oldName)
@@ -186,13 +252,19 @@ actor FileChanger {
 
   /// `base` is the version that the user wanted to delete. Without `withContents`, a full folder stays.
   func remove(_ id: String, base: FileVersion?, withContents: Bool) async throws {
-    let item: CatalogItem, name: [UInt8], place: Place
-    do { (item, name, place) = try await known(id) } catch ChangeProblem.gone { return }
-    let path = place.path + name
+    do {
+      try await holding({
+        let known = try await known(id)
+        return (known, known.item.kind == .folder ? known.place.path + known.name : nil)
+      }, { [$0.place.path] }) { try await remove(id, $0, base: base, withContents: withContents) }
+    } catch ChangeProblem.gone {}
+  }
+  private func remove(_ id: String, _ known: Known, base: FileVersion?, withContents: Bool) async throws {
+    let (item, name, place) = known, path = place.path + name
     try await change { [self] client in
       do { try await checkFolder(client, item.parent, place) } catch ChangeProblem.parentGone { return }
       guard let there = try await status(client, path) else { return }
-      guard there.kind == item.kind, base == nil || there.kind == .folder || there.version == base else {
+      guard there.kind == item.kind, there.kind == .folder || there.version == base else {
         if there.kind == item.kind { _ = try await put(there, name, item.parent) }
         throw ChangeProblem.changedMeanwhile
       }
@@ -225,11 +297,39 @@ actor FileChanger {
 
   // MARK: Steps
 
+  /// Waits until nothing is in the way. `find` gives what `work` needs, and the path of the folder that is to change its place or go.
+  /// An unfinished file would stay behind if its folder were renamed meanwhile.
+  private func holding<T, R>(_ find: () async throws -> (T, alone: [UInt8]?), _ paths: (T) -> [FolderPath], work: (T) async throws -> R) async throws -> R {
+    let key = UUID()
+    while true {
+      let before = round, (found, alone) = try await find()
+      let hold = Hold(shared: paths(found).map(\.bytes), alone: alone.map { [$0] } ?? [])
+      if round == before, !holds.values.contains(where: hold.isInTheWay) {
+        holds[key] = hold
+        defer {
+          holds[key] = nil
+          if alone != nil { round += 1 }
+        }
+        return try await work(found)
+      }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+  }
+  /// From here until the catalog has it too, lists of the folder aren't reliable.
+  private func step<T>(in folder: String, _ work: () async throws -> T) async throws -> T {
+    steps.begin(folder)
+    defer { steps.end(folder) }
+    return try await work()
+  }
+
   /// `work` may be called twice.
   private func change<T: Sendable>(_ work: @Sendable (SFTPClient) async throws -> T) async throws -> T {
     try await files.use { client in
       guard await client.canReplace else { throw ChangeProblem.notAllowed }
-      do { return try await work(client) } catch SFTPError.noPermission { throw ChangeProblem.notAllowed }
+      do { return try await work(client) } catch SFTPError.noPermission { throw ChangeProblem.notAllowed } catch SFTPError.noSuchFile {
+        // Something went away between two steps. Never "gone": macOS would delete its own file.
+        throw ChangeProblem.notSent
+      }
     }
   }
 
@@ -241,9 +341,9 @@ actor FileChanger {
   private func withTemporary<T: Sendable>(_ client: SFTPClient, in folder: FolderPath, _ file: FileHandle, _ version: FileVersion, _ progress: @escaping @Sendable (Int64) -> Void,
                                           _ work: ([UInt8]) async throws -> T) async throws -> T {
     let path = folder + Array((FileCatalog.temporary + UUID().uuidString).utf8)
-    try await catalog.noteTemporary(path)
     inUse.insert(path)
     defer { inUse.remove(path) }
+    try await catalog.noteTemporary(path)
     do {
       try file.seek(toOffset: 0)
       let opened = Raised()
@@ -263,7 +363,7 @@ actor FileChanger {
     } catch {
       // Also if this was cancelled. Without a connection, it goes at the next one.
       await Task { [catalog] in
-        do { try await client.remove(path) } catch SFTPError.noSuchFile {} catch { return }
+        do { try await client.remove(path) } catch SFTPError.noSuchFile { try? await catalog.temporaryIsGone(path); return } catch { return }
         try? await catalog.forgetTemporary(path)
       }.value
       throw error
@@ -271,8 +371,12 @@ actor FileChanger {
   }
 
   /// Gives the finished file its name. nil if there is another with that name.
-  private func give(_ client: SFTPClient, _ temporary: [UInt8], _ name: [UInt8], _ folder: String, _ place: FolderPath, _ version: FileVersion) async throws -> CatalogItem? {
+  private func give(_ client: SFTPClient, _ temporary: [UInt8], _ name: [UInt8], _ folder: String, _ place: FolderPath, _ version: FileVersion, as id: String? = nil) async throws -> CatalogItem? {
     if try await status(client, place + name) != nil { return nil }
+    return try await step(in: folder) { try await rename(client, temporary, name, folder, place, version, as: id) }
+  }
+  private func rename(_ client: SFTPClient, _ temporary: [UInt8], _ name: [UInt8], _ folder: String, _ place: FolderPath, _ version: FileVersion, as id: String?) async throws -> CatalogItem? {
+    try await catalog.noteTarget(place + name, of: temporary, version)
     do { try await client.rename(temporary, to: place + name) } catch SFTPError.failed {
       if try await status(client, temporary) != nil {
         if try await status(client, place + name) != nil { return nil }
@@ -281,11 +385,24 @@ actor FileChanger {
     }
     guard let there = try await status(client, place + name) else { throw ChangeProblem.nameNotPossible }
     guard there.kind == .file, there.size == version.size else { throw ChangeProblem.notSent }
-    return try await put(there, name, folder)
+    return try await put(there, name, folder, as: id)
   }
 
-  private func put(_ file: RemoteFile, _ name: [UInt8], _ folder: String) async throws -> CatalogItem {
-    do { return try await catalog.put(.init(name: name, kind: file.kind, size: file.size, modified: file.modified), in: folder) } catch SFTPError.noSuchFile { throw ChangeProblem.parentGone(folder) }
+  /// Whether an earlier try got there, and only the answer was lost. Some devices don't keep the time, so the unfinished file tells too.
+  private func isSent(_ client: SFTPClient, _ there: RemoteFile, _ path: [UInt8], _ version: FileVersion) async throws -> Bool {
+    guard there.kind == .file, there.size == version.size else { return false }
+    if there.modified == version.modified { return true }
+    for (temporary, isGone) in try await catalog.meant(for: path, version) {
+      if !isGone, try await status(client, temporary) != nil { continue }
+      try await catalog.temporaryIsGone(temporary)
+      return true
+    }
+    return false
+  }
+
+  private func put(_ file: RemoteFile, _ name: [UInt8], _ folder: String, as id: String? = nil) async throws -> CatalogItem {
+    let file = RemoteFile(name: name, kind: file.kind, size: file.size, modified: file.modified)
+    do { return if let id { try await catalog.put(file, in: folder, as: id) } else { try await catalog.put(file, in: folder) } } catch SFTPError.noSuchFile { throw ChangeProblem.parentGone(folder) }
   }
 
   /// Who has a name. The device may not tell upper from lower case, or two spellings of an accent.
@@ -309,12 +426,12 @@ actor FileChanger {
     for number in 1...Self.mostNames {
       let other = conflictName(name, number)
       guard let there = try await status(client, place + other) else { return nil }
-      if there.kind == .file, there.version == version { return try await put(there, other, folder) }
+      if try await isSent(client, there, place + other, version) { return try await put(there, other, folder) }
     }
     return nil
   }
   /// "a (from Mac).txt", "a (from Mac) 2.txt" and so on.
-  private func conflictName(_ name: [UInt8], _ number: Int) -> [UInt8] {
+  private nonisolated func conflictName(_ name: [UInt8], _ number: Int) -> [UInt8] {
     let number = number == 1 ? "" : " \(number)"
     return Self.name(name, with: " (from \(macName))\(number)", or: " (from Mac)\(number)")
   }
@@ -336,9 +453,10 @@ actor FileChanger {
   }
   private struct Place: Sendable {
     let path: FolderPath, storage: String
-    /// The storage itself can be a link, as on many devices. Nothing in it may be.
-    let isStorage: Bool
+    /// The folders below the storage that lead to it, and itself. The storage can be a link, as on many devices. These may not be.
+    let folders: [[UInt8]]
   }
+  private typealias Known = (item: CatalogItem, name: [UInt8], place: Place)
 
   /// A folder in which something may be changed.
   private func place(of folder: String) async throws -> Place {
@@ -348,11 +466,11 @@ actor FileChanger {
     guard let storage = try await catalog.storage(of: folder), let start = try await catalog.path(of: storage) else { throw ChangeProblem.parentGone(folder) }
     let inside = path.dropFirst(start.count).split(separator: 0x2F)
     if let only { guard inside.first.map(Array.init) == only else { throw ChangeProblem.notAllowed } }
-    return Place(path: FolderPath(bytes: path), storage: storage, isStorage: inside.isEmpty)
+    return Place(path: FolderPath(bytes: path), storage: storage, folders: inside.map { path[..<$0.endIndex] }.map(Array.init))
   }
 
   /// Something that may be changed, its name as the device has it, and the folder it is in. Storages can't be.
-  private func known(_ id: String) async throws -> (item: CatalogItem, name: [UInt8], place: Place) {
+  private func known(_ id: String) async throws -> Known {
     guard id != FileCatalog.root else { throw ChangeProblem.notAllowed }
     guard let item = try await catalog.item(id), let path = try await catalog.path(of: id) else { throw ChangeProblem.gone(id) }
     guard try await catalog.storage(of: id) != id, let name = path.split(separator: 0x2F).last else { throw ChangeProblem.notAllowed }
@@ -360,8 +478,7 @@ actor FileChanger {
   }
 
   private func checkFolder(_ client: SFTPClient, _ folder: String, _ place: Place) async throws {
-    if place.isStorage { return }
-    guard try await status(client, place.path.bytes)?.kind == .folder else { throw ChangeProblem.parentGone(folder) }
+    for path in place.folders { guard try await status(client, path)?.kind == .folder else { throw ChangeProblem.parentGone(folder) } }
   }
 
   private static func checked(_ name: String) throws -> [UInt8] {

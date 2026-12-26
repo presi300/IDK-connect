@@ -16,6 +16,7 @@ public actor DeviceFiles {
   private var users = 0
   private var closing: Task<Void, Never>?
   var isOpening: Bool { opening != nil }
+  var isOpen: Bool { current != nil }
 
   public init(offer: @escaping @Sendable () async throws -> FileServerOffer, open: @escaping @Sendable (FileServerOffer) async throws -> any ByteChannel, clock: any Clock<Duration>) {
     self.offer = offer

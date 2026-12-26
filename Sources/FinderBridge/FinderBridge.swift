@@ -98,13 +98,20 @@ public final class Once: Sendable {
   public static let supportsSecureCoding = true
   /// The version that new contents were made from.
   public let base: String?, name: String?, parent: String?, modified: Int64
+  /// How it is called and where it is on the Mac, changed or not.
+  public let itemName: String?, itemParent: String?
 
-  public init(base: String?, name: String?, parent: String?, modified: Int64) { (self.base, self.name, self.parent, self.modified) = (base, name, parent, modified) }
+  public init(base: String?, name: String?, parent: String?, modified: Int64, itemName: String?, itemParent: String?) {
+    (self.base, self.name, self.parent, self.modified, self.itemName, self.itemParent) = (base, name, parent, modified, itemName, itemParent)
+  }
   public init?(coder: NSCoder) {
     func text(_ key: String) -> String? { coder.decodeObject(of: NSString.self, forKey: key) as String? }
     (base, name, parent, modified) = (text("base"), text("name"), text("parent"), coder.decodeInt64(forKey: "modified"))
+    (itemName, itemParent) = (text("itemName"), text("itemParent"))
   }
   public func encode(with coder: NSCoder) {
+    coder.encode(itemName as NSString?, forKey: "itemName")
+    coder.encode(itemParent as NSString?, forKey: "itemParent")
     coder.encode(base as NSString?, forKey: "base")
     coder.encode(name as NSString?, forKey: "name")
     coder.encode(parent as NSString?, forKey: "parent")

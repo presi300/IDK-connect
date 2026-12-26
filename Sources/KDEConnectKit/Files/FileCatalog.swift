@@ -97,7 +97,7 @@ public actor FileCatalog {
     return database
   }
   private static func addWhatChangingNeeds(to database: Database) throws {
-    try database.run("CREATE TABLE temporaries (path BLOB PRIMARY KEY)")
+    try database.run("CREATE TABLE temporaries (path BLOB PRIMARY KEY, target BLOB, size INTEGER, modified INTEGER, gone INTEGER NOT NULL DEFAULT 0)")
     try database.run("ALTER TABLE state ADD COLUMN writable INTEGER NOT NULL DEFAULT 0")
     // The name of the only folder where something may be changed. Empty: everywhere.
     try database.run("ALTER TABLE state ADD COLUMN only BLOB NOT NULL DEFAULT x''")
@@ -306,6 +306,20 @@ public actor FileCatalog {
   }
   public func child(named name: [UInt8], of folder: String) throws -> CatalogItem? { try child(name, self.folder(folder)).map { try item($0, view()) } }
 
+  /// Like `put`, but the file gets this ID, wherever it was before and even if it was gone.
+  func put(_ file: RemoteFile, in folder: String, as id: String) throws -> CatalogItem {
+    try database.transaction {
+      let parent = try self.folder(folder), size = Int64(clamping: file.size)
+      guard Self.isShown(file), file.kind == .file, let number = try number(id), number != 0 else { throw SFTPError.nonsense }
+      if let other = try child(file.name, parent), other.id != number { _ = try remove(other.id) }
+      try database.run("DELETE FROM removed WHERE id = ?", .int(number))
+      try database.run("INSERT OR REPLACE INTO items (id, parent, name, kind, size, modified, changed) VALUES (?, ?, ?, 0, ?, ?, ?)",
+                       .int(number), .int(parent), .bytes(file.name), .int(size), .int(Int64(file.modified)), .int(try next()))
+      guard let item = try item(id) else { throw SFTPError.noSuchFile }
+      return item
+    }
+  }
+
   /// Adds or updates one entry in a folder.
   public func put(_ file: RemoteFile, in folder: String) throws -> CatalogItem {
     try database.transaction {
@@ -372,9 +386,24 @@ public actor FileCatalog {
   }
 
   /// Unfinished files that we have made on the device, so that they can be removed later.
-  public func noteTemporary(_ path: [UInt8]) throws { try database.run("INSERT OR IGNORE INTO temporaries VALUES (?)", .bytes(path)) }
-  public func temporaries() throws -> [[UInt8]] { try database.rows("SELECT path FROM temporaries") { $0.bytes(0) } }
+  public func noteTemporary(_ path: [UInt8]) throws { try database.run("INSERT OR IGNORE INTO temporaries (path) VALUES (?)", .bytes(path)) }
+  public func temporaries() throws -> [[UInt8]] { try database.rows("SELECT path FROM temporaries WHERE gone = 0") { $0.bytes(0) } }
   public func forgetTemporary(_ path: [UInt8]) throws { try database.run("DELETE FROM temporaries WHERE path = ?", .bytes(path)) }
+
+  /// It is complete, and about to be renamed to `target`. If we never hear whether that worked, this tells later.
+  func noteTarget(_ target: [UInt8], of path: [UInt8], _ version: FileVersion) throws {
+    try database.run("UPDATE temporaries SET target = ?, size = ?, modified = ? WHERE path = ?", .bytes(target), .int(Int64(clamping: version.size)), .int(Int64(version.modified)), .bytes(path))
+  }
+  /// It isn't there any more. If it was about to be renamed, that worked.
+  func temporaryIsGone(_ path: [UInt8]) throws {
+    try database.run("DELETE FROM temporaries WHERE path = ? AND target IS NULL", .bytes(path))
+    try database.run("UPDATE temporaries SET gone = 1 WHERE path = ?", .bytes(path))
+    try database.run("DELETE FROM temporaries WHERE gone = 1 AND rowid NOT IN (SELECT rowid FROM temporaries WHERE gone = 1 ORDER BY rowid DESC LIMIT 200)")
+  }
+  /// Files that were about to get this name.
+  func meant(for target: [UInt8], _ version: FileVersion) throws -> [(path: [UInt8], isGone: Bool)] {
+    try database.rows("SELECT path, gone FROM temporaries WHERE target = ? AND size = ? AND modified = ?", .bytes(target), .int(Int64(clamping: version.size)), .int(Int64(version.modified))) { ($0.bytes(0), $0.int(1) == 1) }
+  }
 
   static func isShown(_ file: RemoteFile) -> Bool {
     file.kind != .other && (1...longestName).contains(file.name.count) && !file.name.contains(0) && !file.name.contains(0x2F) && file.name != [0x2E] && file.name != [0x2E, 0x2E]

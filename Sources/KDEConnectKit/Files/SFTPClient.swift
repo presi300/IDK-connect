@@ -7,7 +7,8 @@ public actor SFTPClient {
     case abandoned
   }
   private static let piece: UInt32 = 32_768, leastAhead = 8, mostAhead = 64, foldersAhead = 4, mostFiles = 100_000
-  private static let patience = Duration.seconds(15)
+  /// SSH itself notices much sooner when the device is gone. Slow storage can take long to take everything in.
+  private static let patience = Duration.seconds(15), patienceForStoring = Duration.seconds(300)
 
   private let channel: any ByteChannel
   private let all: Places, downloads: Places
@@ -16,6 +17,8 @@ public actor SFTPClient {
   private let elapsed: @Sendable () -> Duration
   private var nextID: UInt32 = 0
   private var slots: [UInt32: Slot] = [:]
+  /// Those after which the device stores what we sent.
+  private var storing: Set<UInt32> = []
   private var version: CheckedContinuation<UInt32, any Error>?
   private var earlyVersion: UInt32?
   private var extensions: Set<String> = []
@@ -174,7 +177,7 @@ public actor SFTPClient {
         progress(Int64(clamping: first.end))
       }
       // So that it is stored even if the phone runs out of power now. If that fails, it is as without it.
-      if extensions.contains(SFTPRequest.syncing) { _ = try await ask(.sync(handle)) }
+      if extensions.contains(SFTPRequest.syncing) { _ = try await askToStore(.sync(handle)) }
       return sent
     } } }
   }
@@ -201,7 +204,7 @@ public actor SFTPClient {
     guard case .handle(_, let handle) = answer else { throw Self.problem(answer) }
     do {
       let result = try await work(handle)
-      let closed = try await ask(.close(handle))
+      let closed = closingMustWork ? try await askToStore(.close(handle)) : try await ask(.close(handle))
       if closingMustWork { try Self.check(closed) }
       return result
     } catch {
@@ -226,6 +229,13 @@ public actor SFTPClient {
   // MARK: Questions and answers
 
   private func ask(_ request: SFTPRequest) async throws -> SFTPAnswer { try await answer(to: try await send(request)) }
+
+  private func askToStore(_ request: SFTPRequest) async throws -> SFTPAnswer {
+    let id = try await send(request)
+    storing.insert(id)
+    defer { storing.remove(id) }
+    return try await answer(to: id)
+  }
 
   private func send(_ request: SFTPRequest) async throws -> UInt32 {
     try Task.checkCancellation()
@@ -321,9 +331,9 @@ public actor SFTPClient {
     guard watch == nil, end == nil else { return }
     watch = Task {
       while !Task.isCancelled {
-        let left = Self.patience - (elapsed() - lastSign)
+        let left = (storing.isEmpty ? Self.patience : Self.patienceForStoring) - (elapsed() - lastSign)
         if left <= .zero { return await fail(FilesProblem.timedOut) }
-        guard (try? await sleep(left)) != nil else { return }
+        guard (try? await sleep(min(left, Self.patience))) != nil else { return }
         if slots.isEmpty, earlyVersion != nil {
           watch = nil
           return

@@ -65,7 +65,7 @@ private final class FakeShelves: Sendable {
   let notes = Mutex<[String]>([]), signals = Mutex<[String: FinderDevices.Signals]>([:])
   func make(_ id: String) -> FinderDevices.Shelf {
     note("make \(id)")
-    return .init(source: NoFiles(), connected: { [self] in note("connected \(id)") }, tryAgain: { [self] in note("try \(id)") }, ask: { [self] in note("ask \(id)") }, serverStopped: { [self] in note("stopped \(id)") }, close: { [self] in note("close \(id)") }, discard: { [self] in note("discard \(id)") })
+    return .init(source: NoFiles(), connected: { [self] in note("connected \(id)") }, tryAgain: { [self] in note("try \(id)") }, ask: { [self] in note("ask \(id)") }, serverStopped: { [self] in note("stopped \(id)") }, tidy: { [self] in note("tidy \(id) \(count("close \(id)"))") }, close: { [self] in note("close \(id)") }, discard: { [self] in note("discard \(id)") })
   }
   private func note(_ text: String) { notes.withLock { $0.append(text) } }
   func count(_ entry: String) -> Int { notes.withLock { $0.filter { $0 == entry }.count } }
@@ -122,6 +122,8 @@ struct FinderDevicesTests {
     await devices.update([])
     try await soon("gone") { await domains.shown.isEmpty && shelves.count("discard a") == 1 }
     #expect(await !domains.isServing("a"))
+    // While it is still connected.
+    #expect(shelves.count("tidy a 0") == 1)
   }
 
   @Test func theSameAgainChangesNothing() async throws {
@@ -386,7 +388,7 @@ struct FinderDevicesTests {
     await devices.update([])
     await devices.update([phone()])
     try await soon("made again") { shelves.count("make a") == 2 }
-    #expect(shelves.notes.withLock { $0.filter { !$0.hasPrefix("conn") && !$0.hasPrefix("close") } } == ["make a", "discard a", "make a"])
+    #expect(shelves.notes.withLock { $0.filter { !$0.hasPrefix("conn") && !$0.hasPrefix("close") } } == ["make a", "tidy a 0", "discard a", "make a"])
     try await soon("shown") { await domains.shown.count == 1 }
   }
 }

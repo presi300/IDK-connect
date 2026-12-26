@@ -94,9 +94,10 @@ import FinderBridge
       return Progress()
     }
     let new = BridgeItem(id: "", parent: Item.id(template.parentItemIdentifier), name: template.filename, isFolder: isFolder, size: 0, modified: Self.seconds(template.contentModificationDate ?? nil))
+    let left = fields.intersection(Self.notOnDevice)
     return send(isFolder ? nil : contents) { app, token, file, once in
       app.create(new, mayExist: options.contains(.mayAlreadyExist), token: token, from: file) { item, error in
-        once.run { completion.value(error == nil ? item.map(Item.init) : nil, [], false, error.map { Self.error($0, item) }) }
+        once.run { completion.value(error == nil ? item.map(Item.init) : nil, error == nil && item != nil ? left : [], false, error.map { Self.error($0, item) }) }
       }
     } orFail: { completion.value(nil, [], false, $0) }
   }
@@ -113,11 +114,18 @@ import FinderBridge
       bridge.ask({ app in app.item(id) { item, error in completion.value(item.map(Item.init), item == nil ? [] : changedFields, false, error.map { Self.error($0, nil) }) } }, orFail: { completion.value(nil, [], false, $0) })
       return Progress()
     }
+    // Without them, macOS would believe that they had arrived.
+    if changedFields.contains(.contents), contents == nil {
+      completionHandler(nil, [], false, CocoaError(.fileNoSuchFile))
+      return Progress()
+    }
+    let left = changedFields.intersection(Self.notOnDevice)
     let change = BridgeChange(base: String(data: baseVersion.contentVersion, encoding: .utf8), name: changedFields.contains(.filename) ? item.filename : nil,
-                              parent: changedFields.contains(.parentItemIdentifier) ? Item.id(item.parentItemIdentifier) : nil, modified: Self.seconds(item.contentModificationDate ?? nil))
+                              parent: changedFields.contains(.parentItemIdentifier) ? Item.id(item.parentItemIdentifier) : nil, modified: Self.seconds(item.contentModificationDate ?? nil),
+                              itemName: item.filename, itemParent: Item.id(item.parentItemIdentifier))
     return send(changedFields.contains(.contents) ? contents : nil) { app, token, file, once in
       app.change(id, change, token: token, from: file) { item, mustFetch, error in
-        once.run { completion.value(error == nil ? item.map(Item.init) : nil, [], mustFetch, error.map { Self.error($0, item) }) }
+        once.run { completion.value(error == nil ? item.map(Item.init) : nil, error == nil ? left : [], mustFetch, error.map { Self.error($0, item) }) }
       }
     } orFail: { completion.value(nil, [], false, $0) }
   }
@@ -160,6 +168,8 @@ import FinderBridge
     return progress
   }
 
+  /// The device has no place for these. If we say that they are still to be done, macOS keeps them.
+  private static let notOnDevice: NSFileProviderItemFields = [.tagData, .extendedAttributes, .favoriteRank, .lastUsedDate, .typeAndCreator]
   /// What belongs to this Mac only, and unfinished files of ours.
   private static func staysHere(_ name: String) -> Bool { name == ".DS_Store" || name.hasPrefix("._") || name.hasPrefix(".idk-connect-") }
   private static func seconds(_ date: Date?) -> Int64 { date.map { Int64(max(0, min($0.timeIntervalSince1970, 4_294_967_295))) } ?? 0 }

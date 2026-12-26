@@ -96,7 +96,7 @@ final class FinderAnswers: NSObject, FinderQuestions, Sendable {
     }
   }
   func change(_ id: String, _ change: BridgeChange, token: String, from file: FileHandle?, reply: @escaping @Sendable (BridgeItem?, Bool, NSError?) -> Void) {
-    let change = ItemChange(base: change.base.flatMap(FileVersion.init), name: change.name, parent: change.parent, modified: UInt32(clamping: change.modified))
+    let change = ItemChange(base: change.base.flatMap(FileVersion.init), name: change.name, parent: change.parent, modified: UInt32(clamping: change.modified), itemName: change.itemName, itemParent: change.itemParent)
     run(token) { [source] in
       do {
         let (item, mustFetch) = try await source.change(id, change, from: file)
@@ -109,7 +109,15 @@ final class FinderAnswers: NSObject, FinderQuestions, Sendable {
       do {
         try await source.remove(id, base: base.flatMap(FileVersion.init), withContents: withContents)
         reply(nil, nil)
-      } catch { reply(await Self.inTheWay(error, id, source), Self.finderError(error)) }
+      } catch {
+        // With it, macOS brings it back in Finder. After other errors, it would try to delete it again some day.
+        let error = switch error as? ChangeProblem {
+        case .nameNotPossible, .otherStorage, .notAllowed: ChangeProblem.changedMeanwhile
+        case .notEmpty where withContents: ChangeProblem.changedMeanwhile
+        default: error
+        }
+        reply(await Self.inTheWay(error, id, source), Self.finderError(error))
+      }
     }
   }
   func cancel(_ token: String) { running.withLock { $0[token] }?.cancel() }

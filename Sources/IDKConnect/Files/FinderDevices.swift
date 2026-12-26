@@ -53,6 +53,8 @@ actor FinderDevices {
     /// Finds out whether it shares its files now.
     let ask: @Sendable () async -> Void
     let serverStopped: @Sendable () async -> Void
+    /// Removes unfinished files from the device, if it is still connected.
+    let tidy: @Sendable () async -> Void
     let close: @Sendable () async -> Void
     /// Also deletes what was remembered about its files.
     let discard: @Sendable () async -> Void
@@ -160,6 +162,8 @@ actor FinderDevices {
   private func remove(_ id: String, _ old: Shown) {
     old.work?.cancel()
     removals[id] = Task { [domains, onNotice, earlier = removals[id]] in
+      // Without the list, nobody would know of them later.
+      await old.shelf.value.withLock { $0 }?.tidy()
       // Ends what is going on, so that nothing below waits for the device.
       await old.shelf.value.withLock { $0 }?.close()
       await earlier?.value
@@ -340,7 +344,7 @@ actor FinderDevices {
         return try SSHChannel.open(host: host, offer: offer, certificateDER: device.certificateDER, tools: tools)
       }, clock: ContinuousClock())
       let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), macName: macName, only: trialFolder, onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed, onCopy: signals.copying, onEvent: signals.event)
-      return Shelf(source: service, connected: { await service.connected() }, tryAgain: { await service.tryAgain() }, ask: { await service.ask() }, serverStopped: { await files.serverStopped() }, close: { await files.close() }, discard: {
+      return Shelf(source: service, connected: { await service.connected() }, tryAgain: { await service.tryAgain() }, ask: { await service.ask() }, serverStopped: { await files.serverStopped() }, tidy: { await service.tidy() }, close: { await files.close() }, discard: {
         await files.close()
         FileCatalog.remove(catalogFile)
       })

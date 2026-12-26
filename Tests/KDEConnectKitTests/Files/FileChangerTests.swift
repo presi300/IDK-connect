@@ -547,4 +547,133 @@ struct FileChangerTests {
     #expect(setup.device.names == ["IDK Test", "a"])
     await setup.files.close()
   }
+
+  // MARK: Found in the review
+
+  /// The end of an upload is held back until `release`.
+  private func holdUploads(_ setup: Setup) -> Mutex2 {
+    let holding = Mutex2()
+    setup.behave { BreakingServer($0) { request, answer in request[0] == 4 && holding.value.withLock { $0 } ? [] : answer } }
+    return holding
+  }
+  private final class Mutex2: Sendable { let value = Mutex(true) }
+
+  @Test(arguments: [true, false], [true, false]) func aFolderWaitsForUploadsIntoIt(isReplacing: Bool, isDeleting: Bool) async throws {
+    let setup = try await Setup()
+    try setup.makeFolder("d/e")
+    try setup.make("d/e/a", old)
+    let d = try #require(try await setup.look()["d"]), e = try #require(try await setup.look(d)["e"]), a = try #require(try await setup.look(e)["a"])
+    await setup.files.close()
+    let holding = holdUploads(setup)
+    let sending = Task { if isReplacing { _ = try await setup.replace(a, base: oldVersion, new) } else { _ = try await setup.create("b", in: e, new) } }
+    try await eventually("sending") { setup.servers.last?.isHolding == true }
+    holding.value.withLock { $0 = false }
+    let changing = Task { if isDeleting { try await setup.changer.remove(d, base: nil, withContents: true) } else { _ = try await setup.changer.move(d, to: nil, as: "d2") } }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(setup.device.names == ["d"])
+    setup.servers.last?.release()
+    try await sending.value
+    try await changing.value
+    #expect(setup.device.names == (isDeleting ? [] : ["d2"]))
+    if !isDeleting {
+      #expect(try setup.device.read(isReplacing ? "d2/e/a" : "d2/e/b") == new)
+      #expect(try FileManager.default.contentsOfDirectory(atPath: setup.device.url.appending(path: "d2/e").path).count == (isReplacing ? 1 : 2))
+    }
+    #expect(try await setup.catalog.temporaries().isEmpty)
+    await setup.files.close()
+  }
+
+  /// Some devices ignore the time that we set, so it can't tell what was sent already.
+  @Test(arguments: [true, false]) func sendingAgainFindsItDoneWithoutTimes(isReplacing: Bool) async throws {
+    var request = 1
+    while true {
+      let setup = try await Setup(), broken = BreakingServer.Break(request: request, deviceGotIt: true)
+      if isReplacing { try setup.make("a", old) }
+      let id = isReplacing ? try await setup.catalog.put(.init(name: [0x61], kind: .file, size: 3, modified: 1_600_000_000), in: FileCatalog.root).id : nil
+      setup.behave { BreakingServer($0, breaking: broken) }
+      // Without a time, none is set.
+      func send() async throws { if let id { _ = try await setup.replace(id, base: oldVersion, new, modified: 0) } else { _ = try await setup.create("a", new, modified: 0) } }
+      try? await send()
+      let isOver = !setup.servers[0].hasBroken
+      // macOS repeats what failed. The app looks for leftovers before that.
+      try await setup.changer.removeLeftovers()
+      if !isOver { try await send() }
+      try await setup.changer.removeLeftovers()
+      #expect(setup.device.names == ["a"], "request \(request)")
+      #expect(try setup.device.read("a") == new)
+      await setup.files.close()
+      if isOver { break }
+      request += 1
+    }
+    #expect(request > 8)
+  }
+
+  @Test func aLinkFurtherUpIsntFollowed() async throws {
+    let setup = try await Setup(only: "IDK Test")
+    try setup.makeFolder("IDK Test/d")
+    try setup.makeFolder("DCIM/d")
+    let top = try await setup.look(), d = try #require(try await setup.look(top["IDK Test"]!)["d"])
+    try FileManager.default.removeItem(at: setup.device.url.appending(path: "IDK Test"))
+    try FileManager.default.createSymbolicLink(at: setup.device.url.appending(path: "IDK Test"), withDestinationURL: setup.device.url.appending(path: "DCIM"))
+    await #expect(throws: ChangeProblem.parentGone(d)) { try await setup.create("b", in: d, old) }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: setup.device.url.appending(path: "DCIM/d").path).isEmpty)
+    await setup.files.close()
+  }
+
+  @Test func aFileIsntDeletedWithoutKnowingWhichVersion() async throws {
+    let setup = try await Setup()
+    try setup.make("a", old)
+    let id = try #require(try await setup.look()["a"])
+    await #expect(throws: ChangeProblem.changedMeanwhile) { try await setup.changer.remove(id, base: nil, withContents: false) }
+    #expect(setup.device.names == ["a"])
+    await setup.files.close()
+  }
+
+  @Test func oneLeftoverThatStaysDoesntKeepTheOthers() async throws {
+    let setup = try await Setup()
+    // It can't be removed like a file.
+    try setup.makeFolder(".idk-connect-1")
+    try setup.make(".idk-connect-2", old)
+    for number in 1...2 { try await setup.catalog.noteTemporary(setup.device.path(".idk-connect-\(number)")) }
+    #expect(try await setup.changer.removeLeftovers() == 1)
+    #expect(setup.device.names == [".idk-connect-1"])
+    await setup.files.close()
+  }
+
+  /// Otherwise macOS would send all of it again and again.
+  @Test func aRefusedReplacementIsRefusedForGood() async throws {
+    let setup = try await Setup()
+    try setup.make("a", old)
+    let id = try #require(try await setup.look()["a"])
+    await setup.files.close()
+    // The server gets a name that doesn't exist.
+    let device = setup.device
+    setup.behave { BreakingServer($0) { request, answer in
+      if request[0] == 200, String(decoding: request, as: UTF8.self).contains("posix-rename") {
+        // Undone, as if it had been refused.
+        try? FileManager.default.moveItem(at: device.url.appending(path: "a"), to: device.url.appending(path: String(decoding: request, as: UTF8.self).components(separatedBy: "/").first { $0.hasPrefix(".idk-connect-") }!.prefix(49).description))
+        try? device.write("a", Data([1, 2, 3]))
+        return [101] + request[1..<5] + [0, 0, 0, 4]
+      }
+      return answer
+    } }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.replace(id, base: oldVersion, new) }
+    #expect(try setup.device.names == ["a"] && setup.device.read("a") == old)
+    await setup.files.close()
+  }
+
+  @Test func whatVanishesOnTheWayIsSentAgain() async throws {
+    let setup = try await Setup()
+    try setup.make("a", old)
+    let id = try #require(try await setup.look()["a"])
+    await setup.files.close()
+    let device = setup.device
+    setup.behave { BreakingServer($0) { request, answer in
+      if request[0] == 4 { for name in device.names where name.hasPrefix(".idk-connect-") { try? FileManager.default.removeItem(at: device.url.appending(path: name)) } }
+      return answer
+    } }
+    await #expect(throws: ChangeProblem.notSent) { try await setup.replace(id, base: oldVersion, new) }
+    #expect(try setup.device.read("a") == old)
+    await setup.files.close()
+  }
 }

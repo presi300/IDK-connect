@@ -60,7 +60,7 @@ private final class FakeFiles: FinderSource {
   func change(_ id: String, _ change: ItemChange, from file: FileHandle?) async throws -> (item: CatalogItem, mustFetch: Bool) {
     try check()
     if let refusal = refusal.withLock({ $0 }) { throw refusal }
-    asked.withLock { $0.append("change \(id) \(change.base?.text ?? "-") \(change.name ?? "-") \(change.parent ?? "-") \(change.modified)") }
+    asked.withLock { $0.append("change \(id) \(change.base?.text ?? "-") \(change.name ?? "-") \(change.parent ?? "-") \(change.modified) \(change.itemName ?? "-") \(change.itemParent ?? "-")") }
     if let file { try read(file) }
     return (Self.photo, true)
   }
@@ -201,13 +201,13 @@ struct FinderBridgeTests {
   @Test func changesToItemsComeThroughWhole() async throws {
     let file = try file("contents")
     let all: (BridgeItem?, Bool) = try await line.ask { app, reply in
-      app.change("7", BridgeChange(base: "5 6", name: "b", parent: "8", modified: 1 << 40), token: "t", from: file) { item, mustFetch, _ in reply((item, mustFetch)) }
+      app.change("7", BridgeChange(base: "5 6", name: "b", parent: "8", modified: 1 << 40, itemName: "b", itemParent: "8"), token: "t", from: file) { item, mustFetch, _ in reply((item, mustFetch)) }
     }
     #expect(same(all.0, FakeFiles.photo) && all.1)
-    let _: Bool = try await line.ask { app, reply in app.change("7", BridgeChange(base: "folder", name: nil, parent: nil, modified: 0), token: "t", from: nil) { _, _, _ in reply(true) } }
+    let _: Bool = try await line.ask { app, reply in app.change("7", BridgeChange(base: "folder", name: nil, parent: nil, modified: 0, itemName: "n", itemParent: "root"), token: "t", from: nil) { _, _, _ in reply(true) } }
     let _: Bool = try await line.ask { app, reply in app.remove("7", base: "5 6", withContents: false) { _, _ in reply(true) } }
     let _: Bool = try await line.ask { app, reply in app.remove("8", base: nil, withContents: true) { _, _ in reply(true) } }
-    #expect(line.files.asked.withLock { $0 } == ["change 7 5 6 b 8 \(UInt32.max)", "conte", "change 7 - - - 0", "remove 7 5 6 false", "remove 8 - true"])
+    #expect(line.files.asked.withLock { $0 } == ["change 7 5 6 b 8 \(UInt32.max) b 8", "conte", "change 7 - - - 0 n root", "remove 7 5 6 false", "remove 8 - true"])
   }
 
   @Test func sendingCanBeCancelled() async throws {
@@ -227,10 +227,14 @@ struct FinderBridgeTests {
     let new = BridgeItem(id: "", parent: "7", name: "a", isFolder: false, size: 0, modified: 12)
     line.files.refusal.withLock { $0 = problem }
     let created: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.create(new, mayExist: false, token: "t", from: nil) { reply(($0, $1)) } }
-    let changed: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.change("7", BridgeChange(base: nil, name: "a", parent: nil, modified: 0), token: "t", from: nil) { reply(($0, $2)) } }
+    let changed: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.change("7", BridgeChange(base: nil, name: "a", parent: nil, modified: 0, itemName: "a", itemParent: "root"), token: "t", from: nil) { reply(($0, $2)) } }
     let removed: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.remove("7", base: nil, withContents: false) { reply(($0, $1)) } }
-    #expect(removed.0?.id == id)
-    for (_, error) in [created, changed, removed] {
+    // A refused deletion must bring the item back in Finder. With `.cannotSynchronize`, macOS would try it again later.
+    let isRejected = [.changedMeanwhile, .nameNotPossible, .otherStorage, .notAllowed].contains(problem)
+    #expect(removed.1?.code == (isRejected ? NSFileProviderError.deletionRejected : code).rawValue && removed.0?.id == (isRejected ? "7" : id))
+    let full: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.remove("7", base: nil, withContents: true) { reply(($0, $1)) } }
+    if problem == .notEmpty { #expect(full.1?.code == NSFileProviderError.deletionRejected.rawValue && full.0?.id == "7") }
+    for (_, error) in [created, changed] {
       #expect(error?.domain == NSFileProviderErrorDomain && error?.code == code.rawValue)
       // Apple's errors need the item that is in the way, or the ID of the one that is missing.
       if case .gone(let id) = problem { #expect(error?.userInfo[FinderBridge.missing] as? String == id) }

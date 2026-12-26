@@ -528,6 +528,72 @@ struct FileServiceTests {
     #expect(setup.copies.count == 5) // Nothing is copied for that.
     await setup.files.close()
   }
+
+  /// The Wi-Fi was off, and the file was renamed, moved or deleted on the device meanwhile. macOS would delete the Mac's version if we said so.
+  @Test(arguments: [true, false], [true, false]) func anEditOfAFileThatIsGoneIsKept(isListedAgain: Bool, folderIsGone: Bool) async throws {
+    try setup.makeFolder("d")
+    try setup.device.write("d/a.txt", Data([1]))
+    let folder = try #require(try await setup.ids()["d"]), id = try #require(try await setup.ids(folder)["a.txt"]), item = try await setup.service.item(id)
+    if folderIsGone { try setup.remove("d") } else { try FileManager.default.moveItem(at: setup.device.url.appending(path: "d/a.txt"), to: setup.device.url.appending(path: "d/b.txt")) }
+    if isListedAgain { _ = folderIsGone ? try await setup.ids() : try await setup.ids(folder) }
+    let change = ItemChange(base: base(item), modified: 1_700_000_000, itemName: "a.txt", itemParent: folder)
+    let result = try await setup.service.change(id, change, from: setup.source(Data([7, 8])))
+    // For Finder, it is still the same file.
+    #expect(result.item.id == id && result.item.name == "a.txt" && result.item.size == 2 && !result.mustFetch)
+    #expect(result.item.parent == (folderIsGone ? FileCatalog.root : folder))
+    #expect(try setup.device.read(folderIsGone ? "a.txt" : "d/a.txt") == Data([7, 8]))
+    #expect(try await setup.catalog.changes(since: 0)?.changes.removed.contains(id) != true)
+    if !folderIsGone { #expect(try setup.device.read("d/b.txt") == Data([1])) }
+    // Also in the next list.
+    #expect(try await setup.ids(result.item.parent)["a.txt"] == id)
+    await setup.files.close()
+  }
+
+  @Test func anEditIsKeptBesideAnotherFileOfThatName() async throws {
+    try setup.device.write("a.txt", Data([1]))
+    let id = try #require(try await setup.ids()["a.txt"]), item = try await setup.service.item(id)
+    try setup.remove("a.txt")
+    _ = try await setup.ids()
+    try setup.device.write("a.txt", Data([5, 5, 5]))
+    let result = try await setup.service.change(id, .init(base: base(item), modified: 1_700_000_000, itemName: "a.txt", itemParent: FileCatalog.root), from: setup.source(Data([7, 8])))
+    #expect(result.item.id == id && result.item.name == "a (from Mac).txt")
+    #expect(try setup.device.read("a.txt") == Data([5, 5, 5]) && setup.device.read("a (from Mac).txt") == Data([7, 8]))
+    await setup.files.close()
+  }
+
+  /// If it can't go anywhere, it stays on the Mac.
+  @Test func anEditThatCantGoAnywhereIsntSaidToBeGone() async throws {
+    let setup = try Setup(only: "IDK Test")
+    try setup.makeFolder("IDK Test")
+    try setup.device.write("IDK Test/a", Data([1]))
+    let folder = try #require(try await setup.ids()["IDK Test"]), id = try #require(try await setup.ids(folder)["a"])
+    try setup.remove("IDK Test")
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.service.change(id, .init(modified: 1, itemName: "a", itemParent: folder), from: setup.source(Data([7]))) }
+    #expect(setup.device.names.isEmpty)
+    await setup.files.close()
+  }
+
+  /// macOS would delete its file if we said that there is nothing.
+  @Test func aFileWithoutContentsIsntRefusedSilently() async throws {
+    _ = try await setup.ids()
+    await #expect(throws: ChangeProblem.notSent) { try await setup.service.create(new("a"), from: nil) }
+    await setup.files.close()
+  }
+
+  @Test func stoppingLeavesNothingBehind() async throws {
+    _ = try await setup.ids()
+    let sending = Task { try await setup.service.create(new("a"), from: setup.source(Data(count: 200_000_000))) }
+    try await eventually("sending") { setup.device.names.contains { $0.hasPrefix(".idk-connect-") } }
+    sending.cancel()
+    await setup.service.tidy()
+    #expect(setup.device.names.isEmpty)
+    let offers = setup.offers
+    await setup.files.close()
+    // It doesn't ask the device for that.
+    try await setup.catalog.noteTemporary(setup.device.path(".idk-connect-9"))
+    await setup.service.tidy()
+    #expect(setup.offers == offers)
+  }
 }
 
 private final class Switch: Sendable {

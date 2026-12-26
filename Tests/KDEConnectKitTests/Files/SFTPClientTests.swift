@@ -444,4 +444,27 @@ struct SFTPClientTests {
     channel.answerHandle(channel.requests(3)[0])
     try await eventually("closed") { channel.requests(4).count == 1 }
   }
+
+  /// Slow storage can take long to take everything in. The whole file would be sent again otherwise.
+  @Test func storingMayTakeLong() async throws {
+    let clock = ManualClock(), channel = FakeChannel(), client = SFTPClient(channel: channel, clock: clock), name = Array("fsync@openssh.com".utf8)
+    channel.answer(2, [0, 0, 0, 3] + UInt32(name.count).bytes + name + [0, 0, 0, 1, 0x31])
+    try await client.start()
+    let task = Task { try await client.write([0x2F], from: pieces([1]), progress: { _ in }) }
+    try await eventually("opened") { channel.requests(3).count == 1 }
+    channel.answerHandle(channel.requests(3)[0])
+    try await eventually("sent") { channel.requests(6).count == 1 }
+    channel.answerStatus(channel.requests(6)[0], 0)
+    for type: UInt8 in [200, 4] {
+      try await eventually("asked") { channel.requests(type).count == 1 }
+      for _ in 0..<20 {
+        clock.advance(by: .seconds(10))
+        try await Task.sleep(for: .milliseconds(3))
+      }
+      #expect(await client.isOpen)
+      channel.answerStatus(channel.requests(type)[0], 0)
+    }
+    #expect(try await task.value == 1)
+    await client.close()
+  }
 }
