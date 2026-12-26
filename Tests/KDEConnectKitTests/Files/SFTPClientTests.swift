@@ -147,6 +147,26 @@ struct SFTPClientTests {
     #expect(try await task.value.files.map(\.name) == spellings)
   }
 
+  /// How many pieces it asks for ahead, after so many answers that each take this long.
+  @Test(arguments: [(200, Duration.milliseconds(1), 64), (60, .seconds(1), 8)])
+  func asksFurtherAheadWhileAnswersComeQuickly(_ answers: Int, _ delay: Duration, _ expected: Int) async throws {
+    let clock = ManualClock(), channel = FakeChannel(), client = try await channel.started(clock)
+    let task = Task { try await client.read([0x2F]) { _ in } }
+    try await eventually("opened") { channel.requests(3).count == 1 }
+    channel.answerHandle(channel.requests(3)[0])
+    try await eventually("asked ahead") { channel.requests(5).count == 8 }
+    for index in 0..<answers {
+      try await eventually("asked for more") { channel.requests(5).count > index }
+      clock.advance(by: delay)
+      channel.answerData(channel.requests(5)[index], [UInt8](repeating: 1, count: 32_768))
+      try await eventually("goes on") { channel.requests(5).count > index + 8 }
+    }
+    try await eventually("ahead") { channel.requests(5).count == answers + expected }
+    task.cancel()
+    _ = await task.result
+    await client.close()
+  }
+
   @Test func onlyVersion3() async throws {
     let channel = FakeChannel(), client = SFTPClient(channel: channel, clock: ManualClock())
     channel.answer(2, [0, 0, 0, 2])

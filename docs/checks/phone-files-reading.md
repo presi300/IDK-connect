@@ -13,7 +13,7 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | Name in the sidebar | "IDK Connect" and the device's | failed at first: only "IDK Connect". Passed with a second, hidden entry |
 | Open a photo | opens | |
 | Open a PDF from another app's Open dialog | opens | |
-| Copy a video over 500 MB to the Mac | progress, whole file | copied. Finder showed "preparing" for a few seconds and no bar (2026-12-26). To repeat with a larger file |
+| Copy a video over 500 MB to the Mac | progress, whole file | whole file, as the owner reports, but at 2.3 MB/s and without a bar: macOS had the right progress, Finder didn't show it (2026-12-26). Speed to be measured again |
 | The folder with the most photos | lists them all, stays usable | |
 | Take a photo while its folder is open | appears within about 10 seconds | |
 | Refuse access on the phone, then allow it and open the panel | the files appear | |

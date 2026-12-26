@@ -193,7 +193,7 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 
 - F1: macOS's own ssh makes the encrypted connection, and we speak SFTP ourselves - no library for either, and phones may have RSA keys, which Apple's SSH library can't check - cost if wrong: a later macOS could change ssh's words, from which the reasons are read.
 - F2: `swift-nio-ssh` plays the phone in tests only - macOS's sshd lets nobody in without admin rights - cost: one more package to download for building.
-- F3: At most 3 of the 4 places are for downloads, each with 8 questions ahead - a folder never waits for files, and 64 KB on the way would be slow on Wi-Fi - cost: 256 KB of memory per download.
+- F3: At most 3 of the 4 places are for downloads, each with 8 to 64 questions ahead, as many as the phone answers quickly - with 8 a copy ran at 2.3 MB/s, because answers take about 0.1 seconds on Wi-Fi - cost: up to 2 MB of memory per download.
 - F4: A connection counts as dead after 15 seconds without any sign of life, not per question - a slow one that works isn't cut.
 - F5: Each storage has an entry of its own, hidden while it is the only one - all IDs stay when an SD card comes.
 - F6: After a problem, folders are looked at again only when the user opens a folder or the panel, or the phone reconnects - a phone that says no isn't asked every 10 seconds.
@@ -207,6 +207,8 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 
 Known and left for later:
 
+- Copies made in Finder are read-only, because the phone's files are for now. Part 2 makes them writable, and then the copies are too. Saying so earlier would let apps save into files that can't be sent back.
+- While Finder prepares a copy, it shows no progress, although macOS has the numbers.
 - If the phone leaves during a download, the error can take about 25 seconds instead of 15: a connection that was open already is tried once more.
 - One question that the phone never answers while it answers others has no time limit. Cancelling works.
 - If macOS ends the extension during a download, the unfinished file stays in macOS's temporary folder.

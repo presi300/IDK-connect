@@ -6,7 +6,7 @@ public actor SFTPClient {
     /// Nobody wants the answer any more.
     case abandoned
   }
-  private static let piece: UInt32 = 32_768, ahead = 8, foldersAhead = 4, mostFiles = 100_000
+  private static let piece: UInt32 = 32_768, leastAhead = 8, mostAhead = 64, foldersAhead = 4, mostFiles = 100_000
   private static let patience = Duration.seconds(15)
 
   private let channel: any ByteChannel
@@ -110,15 +110,20 @@ public actor SFTPClient {
   }
 
   private func contents(of handle: [UInt8], to write: @Sendable ([UInt8]) async throws -> Void) async throws -> UInt64 {
-    var asked: [UInt32] = [], next: UInt64 = 0, total: UInt64 = 0
-    defer { for id in asked { abandon(id) } }
+    // Wi-Fi answers late, so much has to be on its way for a good speed. But if the phone itself is slow, that would
+    // only hold up everything else, such as looking into folders. How long answers take tells which it is.
+    var asked: [(id: UInt32, at: Duration)] = [], next: UInt64 = 0, total: UInt64 = 0, ahead = Self.leastAhead
+    defer { for (id, _) in asked { abandon(id) } }
     while true {
-      while asked.count < Self.ahead {
-        asked.append(try await send(.read(handle, offset: next, length: Self.piece)))
+      while asked.count < ahead {
+        asked.append((try await send(.read(handle, offset: next, length: Self.piece)), elapsed()))
         next += UInt64(Self.piece)
       }
       let first = asked.removeFirst()
-      guard var data = try Self.data(try await answer(to: first), atMost: Self.piece) else { return total }
+      guard var data = try Self.data(try await answer(to: first.id), atMost: Self.piece) else { return total }
+      let wait = elapsed() - first.at
+      if data.count == Int(Self.piece), wait < .milliseconds(300) { ahead = min(ahead + 1, Self.mostAhead) }
+      if wait > .milliseconds(600) { ahead = max(ahead - 1, Self.leastAhead) }
       // It may send less than it was asked for. The rest is missing then, not over.
       while data.count < Int(Self.piece) {
         let rest = Self.piece - UInt32(data.count)
