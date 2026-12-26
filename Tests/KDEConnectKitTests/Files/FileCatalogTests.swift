@@ -228,6 +228,128 @@ struct FileCatalogTests {
     #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
   }
 
+  // MARK: Our own changes
+
+  private func all(_ catalog: FileCatalog, since anchor: Int64) async throws -> Changes {
+    var changes = Changes(), anchor = anchor, isMore = true
+    while isMore {
+      let part = try #require(try await catalog.changes(since: anchor))
+      changes.changed += part.changes.changed
+      changes.removed += part.changes.removed
+      (anchor, isMore) = (part.now, part.isMore)
+    }
+    return changes
+  }
+
+  @Test func ownChangesAreInTheChanges() async throws {
+    let catalog = try await catalog()
+    try await catalog.update(FileCatalog.root, with: [remote("DCIM", .folder), remote("a")])
+    let ids = try await names(catalog), anchor = try await catalog.now()
+    let new = try await catalog.put(remote("new", size: 7), in: ids["DCIM"]!)
+    #expect(new.parent == ids["DCIM"] && new.size == 7)
+    #expect(try await catalog.child(named: Array("new".utf8), of: ids["DCIM"]!) == new)
+    let again = try await catalog.put(remote("new", size: 8), in: ids["DCIM"]!)
+    #expect(again.id == new.id && again.size == 8)
+    #expect(try await catalog.forget(ids["a"]!) == [ids["a"]!])
+    let changes = try await all(catalog, since: anchor)
+    #expect(changes.changed == [again] && changes.removed == [ids["a"]!])
+    await #expect(throws: SFTPError.noSuchFile) { try await catalog.put(remote("x"), in: ids["a"]!) }
+  }
+
+  @Test func movingKeepsTheID() async throws {
+    let catalog = try await catalog()
+    try await catalog.update(FileCatalog.root, with: [remote("DCIM", .folder), remote("Old", .folder)])
+    let ids = try await names(catalog)
+    try await catalog.update(ids["Old"]!, with: [remote("photo")])
+    let photo = try #require(try await names(catalog, ids["Old"]!)["photo"]), anchor = try await catalog.now()
+    let moved = try await catalog.move(ids["Old"]!, to: ids["DCIM"]!, as: Array("New".utf8))
+    #expect(moved.id == ids["Old"] && moved.parent == ids["DCIM"] && moved.name == "New")
+    #expect(try await catalog.path(of: photo) == Array((inner.path + "/DCIM/New/photo").utf8))
+    #expect(try await all(catalog, since: anchor) == Changes(changed: [moved]))
+    // The device had nothing with that name, so what we knew is out of date.
+    try await catalog.update(FileCatalog.root, with: [remote("DCIM", .folder), remote("b"), remote("c")])
+    let files = try await names(catalog)
+    _ = try await catalog.move(files["b"]!, to: FileCatalog.root, as: Array("c".utf8))
+    #expect(try await names(catalog) == ["DCIM": ids["DCIM"]!, "c": files["b"]!])
+    await #expect(throws: SFTPError.noSuchFile) { try await catalog.move(files["c"]!, to: FileCatalog.root, as: [0x61]) }
+  }
+
+  @Test func temporaryNames() async throws {
+    let catalog = try await catalog(), path = Array("/storage/emulated/0/.idk-connect-1".utf8)
+    try await catalog.update(FileCatalog.root, with: [remote(".idk-connect-1"), remote("a")])
+    #expect(try await names(catalog).keys.sorted() == ["a"])
+    try await catalog.noteTemporary(path)
+    try await catalog.noteTemporary(path)
+    let again = try FileCatalog(file: file)
+    #expect(try await again.temporaries() == [path])
+    try await again.forgetTemporary(path)
+    #expect(try await again.temporaries().isEmpty)
+  }
+
+  @Test func rights() async throws {
+    let catalog = try await catalog()
+    try await catalog.update(FileCatalog.root, with: [remote("IDK Test", .folder), remote("DCIM", .folder), remote("a")])
+    let ids = try await names(catalog), test = ids["IDK Test"]!, dcim = ids["DCIM"]!
+    try await catalog.update(test, with: [remote("inside", .folder)])
+    try await catalog.update(dcim, with: [remote("photo"), remote("IDK Test", .folder)])
+    let inside = try await names(catalog, test)["inside"]!
+    try await catalog.update(inside, with: [remote("deep")])
+    func rights(_ id: String) async throws -> Rights? { try await catalog.item(id)?.rights }
+    let everything = try await catalog.all(after: nil, limit: 100)
+    #expect(everything.allSatisfy { $0.rights == .read })
+    #expect(try await rights(FileCatalog.root) == .read)
+
+    var anchor = try await catalog.now()
+    #expect(try await catalog.setWritable(true, only: "IDK Test"))
+    #expect(try await !catalog.setWritable(true, only: "IDK Test"))
+    #expect(try await all(catalog, since: anchor).changed.count == everything.count)
+    let limited = Dictionary(uniqueKeysWithValues: try await catalog.all(after: nil, limit: 100).asyncMap { (String(decoding: try await catalog.testPath($0.id), as: UTF8.self), $0.rights) })
+    #expect(limited == ["IDK Test": .add, "IDK Test/inside": .all, "IDK Test/inside/deep": .all, "DCIM": .read, "DCIM/photo": .read, "DCIM/IDK Test": .read, "a": .read])
+    #expect(try await rights(FileCatalog.root) == .read)
+
+    anchor = try await catalog.now()
+    #expect(try await catalog.setWritable(true, only: nil))
+    let changed = try await all(catalog, since: anchor).changed
+    #expect(changed.count == everything.count && changed.allSatisfy { $0.rights == .all })
+    #expect(try await rights(FileCatalog.root) == .add)
+    // With several storages, nothing can be put beside them.
+    try await catalog.setStorages([inner, card])
+    #expect(try await rights(FileCatalog.root) == .read)
+    let storage = try await names(catalog)["SD card"]!
+    #expect(try await rights(storage) == .add)
+    #expect(try await catalog.storage(of: storage) == storage)
+    let internalStorage = try await names(catalog)["Internal storage"]
+    #expect(try await catalog.storage(of: inside) == internalStorage)
+  }
+
+  @Test func allItemsChangeWithTheRights() async throws {
+    let catalog = try await catalog()
+    try await catalog.update(FileCatalog.root, with: (0..<12_000).map { remote("\($0)") })
+    let anchor = try await catalog.now()
+    _ = try await catalog.setWritable(true, only: nil)
+    let changed = try await all(catalog, since: anchor).changed
+    #expect(changed.count == 12_000 && Set(changed.map(\.id)).count == 12_000)
+  }
+
+  /// With new IDs, everything that was downloaded would be lost.
+  @Test func anOlderListIsKept() async throws {
+    let old = try await catalog()
+    try await old.update(FileCatalog.root, with: [remote("a"), remote("b", .folder)])
+    let ids = try await names(old)
+    do {
+      let database = try Database(file)
+      try database.run("DROP TABLE temporaries")
+      try database.run("ALTER TABLE state DROP COLUMN writable")
+      try database.run("ALTER TABLE state DROP COLUMN only")
+      try database.run("PRAGMA user_version = 1")
+    }
+    let catalog = try FileCatalog(file: file)
+    #expect(try await names(catalog) == ids)
+    #expect(try await catalog.children(of: FileCatalog.root, after: nil, limit: 10).allSatisfy { $0.rights == .read })
+    #expect(try await catalog.temporaries().isEmpty)
+    #expect(try await catalog.setWritable(true, only: nil))
+  }
+
   @Test func isQuickWithManyFiles() async throws {
     let catalog = try await catalog(), files = (0..<20_000).map { remote("IMG_\($0).jpg") }
     let time = try await ContinuousClock().measure { try await catalog.update(FileCatalog.root, with: files) }
@@ -236,5 +358,17 @@ struct FileCatalogTests {
     let again = try await ContinuousClock().measure { changes = try await catalog.update(FileCatalog.root, with: files) }
     #expect(changes.isEmpty)
     #expect(again < .seconds(2))
+  }
+}
+
+private extension FileCatalog {
+  /// Below the only storage.
+  func testPath(_ id: String) throws -> [UInt8] { Array((try path(of: id) ?? []).dropFirst("/storage/emulated/0/".utf8.count)) }
+}
+private extension Array {
+  func asyncMap<T>(_ change: (Element) async throws -> T) async throws -> [T] {
+    var result: [T] = []
+    for element in self { result.append(try await change(element)) }
+    return result
   }
 }
