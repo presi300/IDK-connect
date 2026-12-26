@@ -15,4 +15,6 @@ public enum PhoneAbility: String, Sendable, CaseIterable {
   case silenceRinger = "kdeconnect.telephony.request_mute"
   /// Being used from here. It may mean typing alone, and not that it is switched on.
   case control = "kdeconnect.mousepad.request"
+  /// Showing its files. Whether its user allows it turns out only on asking.
+  case files = "kdeconnect.sftp.request"
 }

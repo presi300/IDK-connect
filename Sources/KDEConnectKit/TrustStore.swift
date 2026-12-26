@@ -24,6 +24,8 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
   public var pauseDuringCalls = false
   /// Lets the device run what is on the list of commands. Off until the user turns it on.
   public var runsCommands = false
+  /// Shows the device's files in Finder. Off until the user turns it on.
+  public var showsFiles = false
 
   public init() {}
 
@@ -43,6 +45,7 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
     muteDuringCalls = try container.decodeIfPresent(Bool.self, forKey: .muteDuringCalls) ?? muteDuringCalls
     pauseDuringCalls = try container.decodeIfPresent(Bool.self, forKey: .pauseDuringCalls) ?? pauseDuringCalls
     runsCommands = try container.decodeIfPresent(Bool.self, forKey: .runsCommands) ?? runsCommands
+    showsFiles = try container.decodeIfPresent(Bool.self, forKey: .showsFiles) ?? showsFiles
   }
 }
 
