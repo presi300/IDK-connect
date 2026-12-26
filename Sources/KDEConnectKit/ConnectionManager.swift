@@ -853,6 +853,18 @@ public actor ConnectionManager {
   /// Asks the device to stop ringing for this call. It says nothing back.
   public func silenceRinger(_ id: String) async throws { try await sendConfirmed(Packet(type: PhoneAbility.silenceRinger.rawValue), to: id) }
 
+  // MARK: Text messages
+
+  /// Whether the user wants them here. False as soon as it is unpaired.
+  public func wantsMessages(from id: String) -> Bool { trusted[id]?.settings.readsMessages ?? false }
+
+  /// Has the device send an SMS. Throws `notConnected` only if nothing has left this Mac.
+  public func sendMessage(_ text: String, to address: String, sim: Int64?, on id: String) async throws {
+    var body: [String: JSONValue] = ["version": .int(2), "sendSms": .bool(true), "phoneNumber": .string(address), "addresses": .array([.object(["address": .string(address)])]), "messageBody": .string(text)]
+    if let sim { body["subID"] = .int(sim) }
+    try await sendConfirmed(Packet(type: "kdeconnect.sms.request", body: body), to: id)
+  }
+
   public func updateCall(_ call: PhoneCall?, for id: String, from handler: CallHandler) {
     guard devices[id]?.liveLink != nil, devices[id]?.features?.handlers.contains(where: { $0 === handler }) == true else { return }
     devices[id]?.call = call

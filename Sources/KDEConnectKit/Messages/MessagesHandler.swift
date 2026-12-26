@@ -3,6 +3,8 @@ import Foundation
 public enum MessagesError: Error, Equatable { case notConnected, silent }
 
 public enum MessagesEvent: Sendable {
+  /// The device can be asked now.
+  case started
   case messages([TextMessage])
   /// The newest message of every conversation is there.
   case listEnded
@@ -78,7 +80,9 @@ public actor MessagesHandler: FeatureHandler {
   public func connected(send: @escaping @Sendable (Packet) async throws -> Void) async {
     stop()
     self.send = send
-    start()
+    let generation = generation
+    await onEvent(.started, self)
+    if generation == self.generation { start() }
   }
 
   public func disconnected() async {

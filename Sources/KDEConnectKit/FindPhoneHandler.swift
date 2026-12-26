@@ -17,4 +17,7 @@ public enum PhoneAbility: String, Sendable, CaseIterable {
   case control = "kdeconnect.mousepad.request"
   /// Showing its files. Whether its user allows it turns out only on asking.
   case files = "kdeconnect.sftp.request"
+  /// Telling its text messages. Whether its user allows it turns out only on asking.
+  case messages = "kdeconnect.sms.request_conversations"
+  case contacts = "kdeconnect.contacts.request_all_uids_timestamps"
 }

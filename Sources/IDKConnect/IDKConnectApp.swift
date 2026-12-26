@@ -131,6 +131,7 @@ enum IDKConnectApp {
     model.hideRinging = { ringWindow.close() }
     stopRinging = { model.stopRinging() }
     model.commandList = features.commandList
+    features.messages.withLock { $0 = { await model.receivedMessages($1, from: $0, $2) } }
     let commands = Features.Commands(runner: MacCommandRunner()) { await model.openCommands() }
     features.commands.withLock { $0 = commands }
     features.ring.withLock { $0 = { await model.startRinging(for: $0) } }

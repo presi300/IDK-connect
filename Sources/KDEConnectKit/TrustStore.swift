@@ -26,6 +26,8 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
   public var runsCommands = false
   /// Shows the device's files in Finder. Off until the user turns it on.
   public var showsFiles = false
+  /// Shows the device's text messages. Off until the user turns it on.
+  public var readsMessages = false
 
   public init() {}
 
@@ -46,6 +48,7 @@ public struct DeviceSettings: Sendable, Codable, Equatable {
     pauseDuringCalls = try container.decodeIfPresent(Bool.self, forKey: .pauseDuringCalls) ?? pauseDuringCalls
     runsCommands = try container.decodeIfPresent(Bool.self, forKey: .runsCommands) ?? runsCommands
     showsFiles = try container.decodeIfPresent(Bool.self, forKey: .showsFiles) ?? showsFiles
+    readsMessages = try container.decodeIfPresent(Bool.self, forKey: .readsMessages) ?? readsMessages
   }
 }
 

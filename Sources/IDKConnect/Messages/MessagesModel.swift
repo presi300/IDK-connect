@@ -1,0 +1,252 @@
+import Foundation
+import KDEConnectKit
+import Observation
+
+/// What the model asks the device through. A new one comes with each connection.
+struct MessagesLine: Sendable {
+  var page: @Sendable (_ conversation: Int64, _ before: Int64?) async throws -> [TextMessage]
+  var file: @Sendable (TextMessage.File) async throws -> [UInt8]
+  var askAgain: @Sendable () async -> Void
+}
+
+/// One device's text messages, for its window. Nothing of it is ever saved.
+@MainActor @Observable final class MessagesModel {
+  typealias Target = MessageStore.Target
+  typealias Send = @Sendable (_ text: String, _ address: String, _ sim: Int64?) async throws -> Void
+
+  struct Times: Sendable {
+    /// Until then, a message has to show up on the device.
+    var confirm = Duration.seconds(60)
+    /// The device may not tell by itself how sending ended.
+    var recheck: [Duration] = [.seconds(3), .seconds(10), .seconds(30)]
+  }
+
+  let deviceID: String
+  private(set) var deviceName: String
+  private(set) var store = MessageStore()
+  private(set) var contacts = ContactBook()
+  private(set) var selection: Target?
+  private(set) var isLoading = false
+  /// The conversation that the device didn't answer for.
+  private(set) var failedPage: Int64?
+  private(set) var isLoadingOlder = false
+  private(set) var drafts: [Target: String] = [:]
+  var isWritingNew = false
+  /// Whether the user is looking at the window.
+  var isInFront = false { didSet { if isInFront { markRead() } } }
+  private var line: MessagesLine?
+  private var isSilent = false
+  private var contactsSilent = false
+  @ObservationIgnored private var fresh: Set<Int64> = []
+  @ObservationIgnored private let send: Send
+  @ObservationIgnored var times = Times()
+
+  init(deviceID: String, deviceName: String, send: @escaping Send) {
+    self.deviceID = deviceID
+    self.deviceName = deviceName
+    self.send = send
+  }
+
+  var isConnected: Bool { line != nil }
+  var guide: MessagesGuide? {
+    if !isConnected { return .away(device: deviceName) }
+    if store.conversations.isEmpty { return isSilent ? .silent(device: deviceName) : .asking }
+    return contactsSilent ? .contactsMissing(device: deviceName) : nil
+  }
+
+  // MARK: What the device tells
+
+  func rename(_ name: String) { if name != deviceName { deviceName = name } }
+
+  func connected(_ line: MessagesLine) {
+    self.line = line
+    (isSilent, contactsSilent, fresh) = (false, false, [])
+    reloadSelection()
+  }
+
+  func handle(_ event: MessagesEvent) {
+    switch event {
+    case .started: break
+    case .messages(let messages):
+      isSilent = false
+      store.add(messages)
+      afterChange()
+    case .listEnded:
+      reloadSelection()
+    case .silent: isSilent = true
+    case .contacts(let cards):
+      contactsSilent = false
+      contacts.set(cards)
+    case .contactsSilent: contactsSilent = true
+    case .stopped:
+      line = nil
+      (isLoading, isLoadingOlder) = (false, false)
+      store.connectionEnded()
+    }
+  }
+
+  func tryAgain() {
+    guard let line else { return }
+    (isSilent, contactsSilent) = (false, false)
+    Task { await line.askAgain() }
+  }
+
+  private func afterChange() {
+    follow()
+    markRead()
+  }
+
+  private func markRead() { if isInFront, case .conversation(let id)? = selection { store.open(id) } }
+
+  // MARK: Conversations
+
+  func title(of conversation: MessageStore.Conversation) -> String {
+    conversation.addresses.isEmpty ? "Unknown" : conversation.addresses.map(name).joined(separator: ", ")
+  }
+  func name(for address: String) -> String { contacts.name(for: address) ?? address }
+
+  /// Messages to numbers without a conversation yet.
+  var newNumbers: [String] {
+    var numbers: [String] = []
+    for message in store.outgoing {
+      if case .number(let number) = message.target, conversation(with: number) == nil, !numbers.contains(number) { numbers.append(number) }
+    }
+    return numbers
+  }
+
+  /// What was sent there and isn't among the device's messages yet.
+  func outgoing(in target: Target) -> [MessageStore.Outgoing] {
+    store.outgoing.filter { message in
+      if message.target == target { return true }
+      guard case .number(let number) = message.target, case .conversation(let id) = target else { return false }
+      return conversation(with: number) == id
+    }
+  }
+  func hasProblem(_ target: Target) -> Bool { outgoing(in: target).contains { $0.state != .sending } }
+
+  /// Only if it is written the same. Whom a message goes to is never guessed.
+  private func conversation(with number: String) -> Int64? {
+    store.conversations.first { $0.addresses.count == 1 && PhoneNumber.isEqual($0.addresses[0], number) }?.id
+  }
+
+  func select(_ target: Target?) {
+    guard let target else { selection = nil; return }
+    isWritingNew = false
+    if selection != target {
+      selection = target
+      failedPage = nil
+    }
+    markRead()
+    load()
+  }
+
+  func startNew(to number: String) {
+    let number = number.trimmingCharacters(in: .whitespaces)
+    guard PhoneNumber.canBeWrittenTo(number) else { return }
+    select(conversation(with: number).map(Target.conversation) ?? .number(number))
+  }
+
+  private func reloadSelection() {
+    if case .conversation(let id)? = selection { fresh.remove(id) }
+    load()
+  }
+
+  /// Gets the newest messages, once for each connection.
+  func load() {
+    guard case .conversation(let id)? = selection, let line, !fresh.contains(id) else { return }
+    fresh.insert(id)
+    failedPage = nil
+    isLoading = true
+    let stamp = store.stamp
+    Task {
+      let page = try? await line.page(id, nil)
+      if selection == .conversation(id) { isLoading = false }
+      guard isConnected else { return }
+      guard let page else {
+        fresh.remove(id)
+        if selection == .conversation(id) { failedPage = id }
+        return
+      }
+      store.addPage(page, of: id, before: nil, asked: MessagesHandler.pageSize, since: stamp)
+      afterChange()
+    }
+  }
+
+  func loadOlder() async {
+    guard case .conversation(let id)? = selection, let line, !isLoadingOlder, let conversation = store.conversation(id), conversation.isLoaded, conversation.hasOlder,
+          let oldest = conversation.messages.first?.id.time else { return }
+    isLoadingOlder = true
+    defer { isLoadingOlder = false }
+    let stamp = store.stamp
+    guard let page = try? await line.page(id, oldest), isConnected else { return }
+    store.addPage(page, of: id, before: oldest, asked: MessagesHandler.pageSize, since: stamp)
+  }
+
+  // MARK: Writing
+
+  func setDraft(_ text: String, for target: Target) { drafts[target] = text.isEmpty ? nil : text }
+
+  func canWrite(to target: Target) -> Bool {
+    switch target {
+    case .number: true
+    case .conversation(let id): if case .one? = store.conversation(id)?.people { true } else { false }
+    }
+  }
+
+  /// Sends what is typed for `target`, which stays the same whatever else is chosen meanwhile.
+  func sendDraft(to target: Target) {
+    guard isConnected, let text = drafts[target], begin(text, to: target) else { return }
+    drafts[target] = nil
+  }
+
+  /// Only what the user asks for. Nothing is sent again by itself.
+  func sendAgain(_ id: UUID) {
+    guard isConnected, let old = store.outgoing.first(where: { $0.id == id }), old.state != .sending, begin(old.text, to: old.target) else { return }
+    store.discard(id)
+  }
+  func discard(_ id: UUID) { store.discard(id) }
+
+  private func begin(_ text: String, to target: Target) -> Bool {
+    guard let new = store.begin(text, to: target) else { return false }
+    Task { [send] in
+      do { try await send(new.text, new.address, new.sim) }
+      catch { return store.fail(new.id, certainly: error as? ManagerError == .notConnected) }
+      await watch(new)
+    }
+    return true
+  }
+
+  private func watch(_ message: MessageStore.Outgoing) async {
+    let start = ContinuousClock.now
+    for time in times.recheck where time < times.confirm {
+      try? await Task.sleep(until: start + time)
+      guard let now = store.outgoing.first(where: { $0.id == message.id }), now.state == .sending else { return }
+      if now.isOnDevice || time != times.recheck.first { await lookAgain(now) }
+    }
+    try? await Task.sleep(until: start + times.confirm)
+    store.expire(message.id)
+  }
+
+  private func lookAgain(_ message: MessageStore.Outgoing) async {
+    guard let line else { return }
+    let known: Int64? = switch message.target {
+    case .conversation(let id): id
+    case .number: store.conversation(startedBy: message.id)
+    }
+    guard let id = known else { return }
+    let stamp = store.stamp
+    guard let page = try? await line.page(id, nil), isConnected else { return }
+    store.addPage(page, of: id, before: nil, asked: MessagesHandler.pageSize, since: stamp)
+    afterChange()
+  }
+
+  /// A new conversation has its place on the device now.
+  private func follow() {
+    guard case .number(let number)? = selection, let id = conversationStarted(with: number) else { return }
+    if let draft = drafts.removeValue(forKey: .number(number)) { drafts[.conversation(id)] = draft }
+    select(.conversation(id))
+  }
+  private func conversationStarted(with number: String) -> Int64? {
+    store.started(to: number)
+  }
+}

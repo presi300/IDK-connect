@@ -15,6 +15,8 @@ final class Features: Sendable {
   }
   let commandList = CommandList()
   let fileDoors = FileDoors()
+  /// Takes what the devices tell about text messages. Set before the manager starts.
+  let messages = Mutex<(@Sendable (_ id: String, _ event: MessagesEvent, _ from: MessagesHandler) async -> Void)?>(nil)
   /// Without it, phones can't run anything. Set before the manager starts.
   let commands = Mutex<Commands?>(nil)
   private let trust: any TrustStore
@@ -102,6 +104,17 @@ final class Features: Sendable {
     // Only then the device is ever asked to share its storage.
     if context.settings.showsFiles {
       features.append(FilesHandler(onConnect: { [fileDoors] in fileDoors.set($0, for: id) }, onStop: { [fileDoors] in await fileDoors.stopped(id) }))
+    }
+    // Only then the device is ever asked for its messages and contacts.
+    if context.settings.readsMessages {
+      features.append(MessagesHandler(
+        wantsContacts: { [weak self] in await self?.manager.withLock { $0 }?.can(.contacts, id) ?? false },
+        fetch: { [weak self] packet in
+          guard let manager = self?.manager.withLock({ $0 }) else { throw ManagerError.notConnected }
+          return try await manager.fetchPayload(of: packet, from: id, limit: 25_000_000)
+        },
+        decline: { [weak self] in await self?.manager.withLock { $0 }?.declinePayload(of: $0, from: id) }, log: log,
+        onEvent: { [weak self] in await self?.messages.withLock { $0 }?(id, $0, $1) }))
     }
     if context.settings.showsMacBattery, power.battery() != nil {
       features.append(MacBatteryHandler(power: power, memory: { [weak self] in self?.lowMacBattery(for: id) ?? .init() }))

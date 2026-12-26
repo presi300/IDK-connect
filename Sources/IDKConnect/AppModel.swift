@@ -852,6 +852,49 @@ import Observation
   func setShowsFiles(_ isOn: Bool, for device: DeviceSnapshot) {
     Task { await manager.changeSettings(for: device.id) { $0.showsFiles = isOn } }
   }
+  // MARK: Text messages
+
+  /// For each device whose messages are shown here.
+  private(set) var messages: [String: MessagesModel] = [:]
+  /// The one of the latest connection. An earlier one can be late.
+  @ObservationIgnored private var messagesHandlers: [String: MessagesHandler] = [:]
+  @ObservationIgnored var openMessagesWindow: (MessagesModel) -> Void = { _ in }
+  @ObservationIgnored var closeMessagesWindow: (_ id: String) -> Void = { _ in }
+
+  func showsMessagesSwitch(for device: DeviceSnapshot) -> Bool { device.settings.readsMessages || device.abilities.contains(.messages) }
+  func setReadsMessages(_ isOn: Bool, for device: DeviceSnapshot) {
+    if !isOn { forgetMessages(from: device.id) }
+    Task { await manager.changeSettings(for: device.id) { $0.readsMessages = isOn } }
+  }
+  func openMessages(_ device: DeviceSnapshot) {
+    guard device.settings.readsMessages else { return }
+    closePanel()
+    openMessagesWindow(messagesModel(for: device.id, name: device.name))
+  }
+  private func messagesModel(for id: String, name: String) -> MessagesModel {
+    if let model = messages[id] { return model }
+    let model = MessagesModel(deviceID: id, deviceName: name) { [manager] in try await manager.sendMessage($0, to: $1, sim: $2, on: id) }
+    messages[id] = model
+    return model
+  }
+  private func forgetMessages(from id: String) {
+    messagesHandlers[id] = nil
+    guard messages.removeValue(forKey: id) != nil else { return }
+    closeMessagesWindow(id)
+  }
+
+  func receivedMessages(_ event: MessagesEvent, from id: String, _ handler: MessagesHandler) async {
+    // It must not come back after it was switched off or unpaired.
+    guard await manager.wantsMessages(from: id) else { return forgetMessages(from: id) }
+    let model = messagesModel(for: id, name: name(of: id))
+    if case .started = event {
+      messagesHandlers[id] = handler
+      model.connected(MessagesLine(page: { try await handler.page(of: $0, before: $1) }, file: { try await handler.file($0) }, askAgain: { await handler.askAgain() }))
+    } else if messagesHandlers[id] === handler { model.handle(event) }
+  }
+
+  // MARK: Files in Finder
+
   func setFilesFacts(_ facts: FilesFacts?, for id: String) { filesFacts[id] = facts }
   func filesGuide(for device: DeviceSnapshot) -> FilesGuide? {
     guard device.settings.showsFiles, let facts = filesFacts[device.id] else { return nil }
@@ -1013,7 +1056,12 @@ import Observation
       phoneControl.update(device)
       if device == nil { closeControl(); controlClosed() }
     }
+    for device in pairedDevices {
+      messages[device.id]?.rename(device.name)
+      if !device.settings.readsMessages, old.devices.first(where: { $0.id == device.id })?.settings.readsMessages == true { forgetMessages(from: device.id) }
+    }
     for id in paired.subtracting(pairedDevices.map(\.id)) {
+      forgetMessages(from: id)
       unsentReplies.removeAll { $0.deviceID == id }
       Task { [forgetNotifications, stopMuting, stopPausing, transferrer] in
         await stopMuting(id)

@@ -29,6 +29,7 @@ private final class Line: Sendable {
   private func note(_ event: MessagesEvent) {
     state.withLock { state in
       switch event {
+      case .started: break
       case .messages(let all): state.events.append("messages"); state.messages += all
       case .listEnded: state.events.append("ended")
       case .silent: state.events.append("silent")

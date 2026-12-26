@@ -50,6 +50,7 @@ public struct MessageStore: Sendable {
   private var shown: [Int64: Conversation] = [:]
   private var claimed: Set<TextMessage.ID> = []
   private var started: [UUID: Int64] = [:]
+  private var startedNumbers: [String: Int64] = [:]
   /// Newest first.
   public private(set) var conversations: [Conversation] = []
   public private(set) var outgoing: [Outgoing] = []
@@ -59,6 +60,8 @@ public struct MessageStore: Sendable {
   public init() {}
 
   public func conversation(_ id: Int64) -> Conversation? { shown[id] }
+  /// The conversation that the user's own messages to this number have turned up in.
+  public func started(to number: String) -> Int64? { startedNumbers[number].flatMap { shown[$0] == nil ? nil : $0 } }
   /// Where a message to a number has turned up.
   public func conversation(startedBy id: UUID) -> Int64? { started[id] }
 
@@ -213,7 +216,10 @@ public struct MessageStore: Sendable {
       claimed.insert(old)
     }
     outgoing[index].copy = message.id
-    if case .number = outgoing[index].target { started[outgoing[index].id] = message.id.conversation }
+    if case .number(let number) = outgoing[index].target {
+      started[outgoing[index].id] = message.id.conversation
+      startedNumbers[number] = message.id.conversation
+    }
     follow(message, at: index)
   }
 

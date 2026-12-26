@@ -228,6 +228,7 @@ actor NoDiscovery: Discovery {
     model.forgetNotifications = features.forgetNotifications
     model.alarm = alarm
     model.commandList = features.commandList
+    features.messages.withLock { [model] in $0 = { await model.receivedMessages($1, from: $0, $2) } }
     let commands = Features.Commands(runner: runner) { [model] in await model.openCommands() }
     features.commands.withLock { $0 = commands }
     features.ring.withLock { [model] in $0 = { await model.startRinging(for: $0) } }
