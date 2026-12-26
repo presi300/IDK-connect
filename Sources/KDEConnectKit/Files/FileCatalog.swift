@@ -202,6 +202,18 @@ public actor FileCatalog {
     }
   }
 
+  /// One file alone was looked at. nil if it is another kind of thing now.
+  public func update(_ id: String, with file: RemoteFile) throws -> CatalogItem? {
+    try database.transaction {
+      guard let old = try item(id), old.kind == file.kind, let number = try number(id) else { return nil }
+      let size = Int64(clamping: file.size)
+      if old.size != UInt64(size) || old.modified != file.modified {
+        try database.run("UPDATE items SET size = ?, modified = ?, changed = ? WHERE id = ?", .int(size), .int(Int64(file.modified)), .int(try next()), .int(number))
+      }
+      return try item(id)
+    }
+  }
+
   private static func isShown(_ file: RemoteFile) -> Bool {
     file.kind != .other && (1...longestName).contains(file.name.count) && !file.name.contains(0) && !file.name.contains(0x2F) && file.name != [0x2E] && file.name != [0x2E, 0x2E]
       && String(validating: file.name, as: UTF8.self) != nil

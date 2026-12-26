@@ -6,6 +6,8 @@ public enum FilesProblem: Error, Equatable, Sendable {
   /// In the device's own words, such as a missing permission.
   case refused(String)
   case badOffer, wrongKey, loginFailed, unreachable, lost, timedOut
+  /// The file changed each time it was read.
+  case keepsChanging
 }
 
 /// How to reach the device's files, as it says. Everything in it is checked, since it becomes part of a command.

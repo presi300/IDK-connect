@@ -1,0 +1,218 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import KDEConnectKit
+
+/// A folder on this Mac plays the device.
+private final class Setup: Sendable {
+  private final class Notes: Sendable {
+    let offers = Mutex(0), changes = Mutex(0), problem = Mutex<FilesProblem?>(nil)
+  }
+  private let notes = Notes()
+  let device: LocalFolder, work: LocalFolder, clock = ManualClock(), files: DeviceFiles, catalog: FileCatalog, service: FileService
+
+  init() throws {
+    let device = try LocalFolder(), work = try LocalFolder(), notes = notes
+    (self.device, self.work) = (device, work)
+    catalog = try FileCatalog(file: work.url.appending(path: "catalog.sqlite"))
+    files = DeviceFiles(offer: {
+      notes.offers.withLock { $0 += 1 }
+      if let problem = notes.problem.withLock({ $0 }) { throw problem }
+      return try FileServerOffer(Packet(type: "kdeconnect.sftp", body: ["port": .int(1740), "user": .string("u"), "password": .string("p"), "path": .string(device.url.path)]))
+    }, open: { _ in try device.server() }, clock: ContinuousClock())
+    service = FileService(files: files, catalog: catalog, clock: clock) { notes.changes.withLock { $0 += 1 } }
+  }
+  var offers: Int { notes.offers.withLock { $0 } }
+  var changes: Int { notes.changes.withLock { $0 } }
+  func fail(_ problem: FilesProblem?) { notes.problem.withLock { $0 = problem } }
+
+  func ids(_ folder: String = FileCatalog.root) async throws -> [String: String] {
+    Dictionary(uniqueKeysWithValues: try await service.children(of: folder, after: nil).items.map { ($0.name, $0.id) })
+  }
+  func file() throws -> (url: URL, handle: FileHandle) {
+    let url = work.url.appending(path: UUID().uuidString)
+    FileManager.default.createFile(atPath: url.path, contents: nil)
+    return (url, try FileHandle(forUpdating: url))
+  }
+  func remove(_ name: String) throws { try FileManager.default.removeItem(at: device.url.appending(path: name)) }
+  func makeFolder(_ name: String) throws { try FileManager.default.createDirectory(at: device.url.appending(path: name), withIntermediateDirectories: true) }
+}
+
+struct FileServiceTests {
+  private let setup: Setup
+  init() throws { setup = try Setup() }
+
+  // MARK: Folders
+
+  @Test func listsAFolderInPagesButAsksTheDeviceOnce() async throws {
+    for number in 0..<1100 { try setup.device.write("\(number)", Data()) }
+    var after: String?, names: [String] = [], sizes: [Int] = []
+    repeat {
+      let page = try await setup.service.children(of: FileCatalog.root, after: after)
+      names += page.items.map(\.name)
+      sizes.append(page.items.count)
+      after = page.next
+      // Later pages must fit the first one, so they don't look at the device again.
+      try setup.device.write("new \(sizes.count)", Data())
+    } while after != nil
+    #expect(sizes == [500, 500, 100] && Set(names).count == 1100)
+    await setup.files.close()
+  }
+
+  @Test func goesIntoFolders() async throws {
+    try setup.makeFolder("DCIM/Camera")
+    try setup.device.write("DCIM/Camera/a.jpg", Data([1, 2]))
+    let dcim = try #require(try await setup.ids()["DCIM"]), camera = try #require(try await setup.ids(dcim)["Camera"]), photo = try #require(try await setup.ids(camera)["a.jpg"])
+    let item = try await setup.service.item(photo)
+    #expect(item.parent == camera && item.size == 2 && item.kind == .file)
+    #expect(setup.offers == 1)
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.item("999") }
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.children(of: "999", after: nil) }
+    await setup.files.close()
+  }
+
+  @Test func whatIsGoneOnTheDeviceGoesHereToo() async throws {
+    try setup.makeFolder("folder")
+    try setup.device.write("file", Data([1]))
+    let ids = try await setup.ids()
+    try setup.remove("folder")
+    try setup.remove("file")
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.children(of: ids["folder"]!, after: nil) }
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.item(ids["folder"]!) }
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.item(ids["file"]!) }
+    await setup.files.close()
+  }
+
+  @Test func saysWhyThereIsNothing() async throws {
+    setup.fail(.refused("No permission"))
+    await #expect(throws: FilesProblem.refused("No permission")) { try await setup.service.children(of: FileCatalog.root, after: nil) }
+    #expect(try await setup.service.item(FileCatalog.root).kind == .folder)
+  }
+
+  // MARK: Following changes
+
+  @Test func anOpenFolderIsLookedAtEveryTenSeconds() async throws {
+    try setup.device.write("a", Data())
+    _ = try await setup.ids()
+    await setup.service.folderOpened(FileCatalog.root)
+    await setup.service.folderOpened(FileCatalog.root)
+    let anchor = try await setup.catalog.now()
+    try await setup.clock.waitForSleeper(.seconds(10))
+    setup.clock.advance(by: .seconds(10))
+    // Nothing is new.
+    try await setup.clock.waitForSleeper(.seconds(10))
+    #expect(setup.changes == 0)
+    try setup.device.write("b", Data())
+    setup.clock.advance(by: .seconds(10))
+    try await eventually("noticed") { setup.changes == 1 }
+    #expect(try await setup.service.changes(since: anchor)?.changes.changed.map(\.name) == ["b"])
+    // It is open twice.
+    await setup.service.folderClosed(FileCatalog.root)
+    try await setup.clock.waitForSleeper(.seconds(10))
+    await setup.service.folderClosed(FileCatalog.root)
+    try await eventually("stopped") { !setup.clock.isSleeping(for: .seconds(10)) }
+    await setup.files.close()
+  }
+
+  /// Every question makes the phone answer, so it isn't asked again and again when it said no.
+  @Test func afterAProblemItWaitsForTheDevice() async throws {
+    _ = try await setup.ids()
+    await setup.service.folderOpened(FileCatalog.root)
+    await setup.files.close()
+    setup.fail(.refused("No permission"))
+    for _ in 0..<3 {
+      try await setup.clock.waitForSleeper(.seconds(10))
+      setup.clock.advance(by: .seconds(10))
+    }
+    try await setup.clock.waitForSleeper(.seconds(10))
+    #expect(setup.offers == 2)
+    setup.fail(nil)
+    try setup.device.write("a", Data())
+    await setup.service.connected()
+    #expect(setup.changes == 1 && setup.offers == 3)
+    try setup.device.write("b", Data())
+    setup.clock.advance(by: .seconds(10))
+    try await eventually("goes on") { setup.changes == 2 }
+    await setup.service.folderClosed(FileCatalog.root)
+    await setup.files.close()
+  }
+
+  @Test func afterReconnectingItLooksAgainWhereFinderHasBeen() async throws {
+    try setup.makeFolder("seen")
+    try setup.makeFolder("never")
+    let ids = try await setup.ids()
+    _ = try await setup.ids(ids["seen"]!)
+    try setup.device.write("seen/new", Data())
+    try setup.device.write("never/new", Data())
+    let anchor = try await setup.catalog.now()
+    await setup.service.connected()
+    #expect(setup.changes == 1)
+    // The folders themselves have another date.
+    #expect(try await Set(setup.service.changes(since: anchor)?.changes.changed.map(\.name) ?? []) == ["seen", "never", "new"])
+    #expect(try await setup.catalog.children(of: ids["never"]!, after: nil, limit: 9).isEmpty)
+    await setup.files.close()
+  }
+
+  /// The phone shares its storage only when someone looks.
+  @Test func connectingAloneAsksForNothing() async throws {
+    await setup.service.connected()
+    #expect(setup.offers == 0)
+  }
+
+  // MARK: Files
+
+  @Test(arguments: [0, 100, 2_000_000]) func downloads(_ size: Int) async throws {
+    let data = Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 13) }), (url, handle) = try setup.file()
+    try setup.device.write("file", data)
+    let id = try #require(try await setup.ids()["file"])
+    #expect(try await setup.service.download(id, into: handle).size == size)
+    #expect(try Data(contentsOf: url) == data)
+    await setup.files.close()
+  }
+
+  @Test func aNewerVersionIsNoticed() async throws {
+    try setup.device.write("file", Data([1]))
+    let id = try #require(try await setup.ids()["file"]), (url, handle) = try setup.file()
+    try setup.device.write("file", Data([1, 2, 3]))
+    let item = try await setup.service.download(id, into: handle)
+    #expect(item.size == 3 && item.id == id)
+    #expect(try Data(contentsOf: url) == Data([1, 2, 3]))
+    #expect(try await setup.service.item(id) == item)
+    await setup.files.close()
+  }
+
+  @Test func aFileThatChangesMeanwhileIsReadAgain() async throws {
+    let first = Data(repeating: 1, count: 40_000_000), second = Data(repeating: 2, count: 50_000)
+    try setup.device.write("file", first)
+    let id = try #require(try await setup.ids()["file"]), (url, handle) = try setup.file()
+    let task = Task { try await setup.service.download(id, into: handle) }
+    try await eventually("begun") { try handle.offset() > 0 }
+    try setup.device.write("other", second)
+    // In one step, as apps do it. The one being read stays as it was.
+    #expect(rename(setup.device.url.appending(path: "other").path, setup.device.url.appending(path: "file").path) == 0)
+    #expect(try await task.value.size == 50_000)
+    #expect(try Data(contentsOf: url) == second)
+    await setup.files.close()
+  }
+
+  @Test func nothingHalfIsLeft() async throws {
+    try setup.device.write("file", Data(repeating: 1, count: 40_000_000))
+    let id = try #require(try await setup.ids()["file"]), (url, handle) = try setup.file()
+    let task = Task { try await setup.service.download(id, into: handle) }
+    try await eventually("begun") { try handle.offset() > 0 }
+    await setup.files.close()
+    await #expect(throws: FilesProblem.notConnected) { try await task.value }
+    #expect(try Data(contentsOf: url).isEmpty)
+  }
+
+  @Test func aMissingFileOrAFolderCantBeDownloaded() async throws {
+    try setup.device.write("file", Data([1]))
+    try setup.makeFolder("folder")
+    let ids = try await setup.ids(), (_, handle) = try setup.file()
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.download(ids["folder"]!, into: handle) }
+    try setup.remove("file")
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.download(ids["file"]!, into: handle) }
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.item(ids["file"]!) }
+    await setup.files.close()
+  }
+}
