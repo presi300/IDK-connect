@@ -8,6 +8,7 @@ import SwiftUI
   private let model: AppModel
   private let onOpen: () -> Void
   private var hovering: Task<Void, Never>?
+  private let ring = ProgressRing()
 
   init(model: AppModel, onOpen: @escaping () -> Void) {
     self.model = model
@@ -23,6 +24,8 @@ import SwiftUI
     item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
     item.button?.window?.registerForDraggedTypes(Shared.types)
     item.button?.window?.delegate = self
+    ring.isHidden = true
+    item.button?.addSubview(ring)
     updateIcon()
   }
 
@@ -94,19 +97,35 @@ import SwiftUI
   }
 
   private func updateIcon() {
-    let needsBadge = withObservationTracking { model.needsBadge } onChange: { [weak self] in
+    let (needsBadge, progress) = withObservationTracking { (model.needsBadge, model.fileProgress) } onChange: { [weak self] in
       Task { @MainActor in self?.updateIcon() }
     }
-    item.button?.image = Self.icon(badge: needsBadge)
-    item.button?.setAccessibilityLabel(needsBadge ? "IDK Connect, a device wants to pair" : "IDK Connect")
+    if let button = item.button {
+      let image = Self.icon(badge: needsBadge, ring: progress != nil)
+      button.image = image
+      if let image {
+        let icon = NSRect(x: (button.bounds.width - image.size.width) / 2, y: (button.bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        let place = ProgressRing.place(on: icon)
+        // Views in the menu bar count from the top.
+        ring.frame = button.isFlipped ? NSRect(x: place.minX, y: button.bounds.height - place.maxY, width: place.width, height: place.height) : place
+      }
+    }
+    ring.progress = progress
+    let files = progress.map { ", files \(Int($0 * 100))% done" } ?? ""
+    item.button?.setAccessibilityLabel((needsBadge ? "IDK Connect, a device wants to pair" : "IDK Connect") + files)
   }
 
-  private static func icon(badge: Bool) -> NSImage? {
+  static func icon(badge: Bool, ring: Bool) -> NSImage? {
     let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
     guard let symbol = NSImage(systemSymbolName: "laptopcomputer.and.iphone", accessibilityDescription: nil)?
       .withSymbolConfiguration(configuration) else { return nil }
     let image = NSImage(size: symbol.size, flipped: false) { bounds in
       symbol.draw(in: bounds)
+      if ring {
+        NSGraphicsContext.current?.compositingOperation = .clear
+        NSBezierPath(ovalIn: ProgressRing.place(on: bounds).insetBy(dx: -1, dy: -1)).fill()
+        NSGraphicsContext.current?.compositingOperation = .sourceOver
+      }
       guard badge else { return true }
       let dot = NSRect(x: bounds.maxX - 7, y: bounds.maxY - 7, width: 7, height: 7)
       NSGraphicsContext.current?.compositingOperation = .clear

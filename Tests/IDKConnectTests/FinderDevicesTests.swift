@@ -415,11 +415,18 @@ struct ShowsFilesTests {
     #expect(model.copies(from: "a").isEmpty) // Not at once: it may be over in a moment.
     copy.bytes = 5_000_000
     model.show(copy, from: "a")
+    #expect(model.fileProgress == nil)
     try await app.soon("shown") { model.copies(from: "a") == [copy] }
+    #expect(model.fileProgress == 0.5)
+    var other = FileCopy(name: "b.mp4", total: 30_000_000)
+    model.show(other, from: "b")
+    try await app.soon("both together") { model.fileProgress == 0.125 }
+    other.isOver = true
+    model.show(other, from: "b")
     #expect(model.copies(from: "b").isEmpty)
     copy.isOver = true
     model.show(copy, from: "a")
-    #expect(model.copies(from: "a").isEmpty)
+    #expect(model.copies(from: "a").isEmpty && model.fileProgress == nil)
   }
 
   @Test func onlyPairedDevicesWithTheSwitchOn() {

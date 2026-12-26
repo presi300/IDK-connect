@@ -439,6 +439,12 @@ import Observation
       }
     }
   }
+  /// How far all files on their way are together, from 0 to 1. nil if there are none, or none that say how large they are.
+  var fileProgress: Double? {
+    let sizes = copies.filter(\.isShown).map { ($0.copy.bytes, $0.copy.total) } + transfers.filter { $0.state == .running }.compactMap { transfer in transfer.total.map { (transfer.bytes, $0) } }
+    let total = sizes.reduce(0.0) { $0 + Double($1.1) }
+    return total > 0 ? min(1, sizes.reduce(0.0) { $0 + Double($1.0) } / total) : nil
+  }
   func copies(from id: String) -> [FileCopy] { copies.filter { $0.deviceID == id && $0.isShown }.map(\.copy) }
 
   /// Called once for each transfer that is over.
