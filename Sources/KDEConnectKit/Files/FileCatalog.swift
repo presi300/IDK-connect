@@ -46,7 +46,7 @@ public struct Changes: Sendable, Equatable {
 /// Each storage is an entry without a parent. If there is only one, it isn't shown, and what is in it is right under the root.
 public actor FileCatalog {
   public static let root = "root"
-  private static let version: Int64 = 2, remembered: Int64 = 10_000, part = 1000, longestName = 255
+  private static let version: Int64 = 3, remembered: Int64 = 10_000, part = 1000, longestName = 255
   private static let columns = "id, parent, name, kind, size, modified"
   /// Files that aren't complete yet have such names on the device.
   static let temporary = ".idk-connect-"
@@ -78,6 +78,15 @@ public actor FileCatalog {
       try database.transaction { try addWhatChangingNeeds(to: database) }
       return database
     }
+    if found == 2 {
+      // A trial version, in which only one folder could be changed.
+      try database.transaction {
+        try database.run("ALTER TABLE state DROP COLUMN only")
+        try database.run("UPDATE state SET writable = 0")
+        try database.run("PRAGMA user_version = \(version)")
+      }
+      return database
+    }
     guard found == 0 else { throw Database.Failure(code: 0) }
     try database.transaction {
       // parent 0: a storage, whose path is in `path`.
@@ -99,8 +108,6 @@ public actor FileCatalog {
   private static func addWhatChangingNeeds(to database: Database) throws {
     try database.run("CREATE TABLE temporaries (path BLOB PRIMARY KEY, target BLOB, size INTEGER, modified INTEGER, gone INTEGER NOT NULL DEFAULT 0)")
     try database.run("ALTER TABLE state ADD COLUMN writable INTEGER NOT NULL DEFAULT 0")
-    // The name of the only folder where something may be changed. Empty: everywhere.
-    try database.run("ALTER TABLE state ADD COLUMN only BLOB NOT NULL DEFAULT x''")
     try database.run("PRAGMA user_version = \(version)")
   }
 
@@ -128,35 +135,20 @@ public actor FileCatalog {
     return storages.count == 1 ? storages[0] : nil
   }
   /// How entries are shown now.
-  private final class View {
-    let hidden: Int64?, isWritable: Bool, only: [UInt8]
-    /// Whether what is in a folder may be changed.
-    var isOpen: [Int64: Bool] = [:]
-    init(_ hidden: Int64?, _ isWritable: Bool, _ only: [UInt8]) { (self.hidden, self.isWritable, self.only) = (hidden, isWritable, only) }
+  private struct View {
+    let hidden: Int64?, isWritable: Bool
   }
   private func view() throws -> View {
-    let state = try database.rows("SELECT writable, only FROM state") { (isWritable: $0.int(0) == 1, only: $0.bytes(1)) }.first
-    return View(try hidden(), state?.isWritable ?? false, state?.only ?? [])
+    View(hidden: try hidden(), isWritable: try database.rows("SELECT writable FROM state") { $0.int(0) }.first == 1)
   }
-  private func rights(_ entry: Entry, _ view: View) throws -> Rights {
+  private func rights(_ entry: Entry, _ view: View) -> Rights {
     guard view.isWritable else { return .read }
-    if view.only.isEmpty { return entry.parent == 0 ? .add : .all }
-    if entry.parent == 0 { return .read }
-    if try isOpen(entry.parent, view) { return .all }
-    return try entry.kind == .folder && entry.name == view.only && isStorage(entry.parent) ? .add : .read
+    return entry.parent == 0 ? .add : .all
   }
-  private func isStorage(_ id: Int64) throws -> Bool { try database.rows("SELECT parent FROM items WHERE id = ?", .int(id)) { $0.int(0) } == [0] }
-  private func isOpen(_ folder: Int64, _ view: View) throws -> Bool {
-    if let known = view.isOpen[folder] { return known }
-    guard let entry = try database.rows("SELECT parent, name FROM items WHERE id = ?", .int(folder), read: { (parent: $0.int(0), name: $0.bytes(1)) }).first, entry.parent != 0 else { return false }
-    let result = try (entry.name == view.only && isStorage(entry.parent)) || isOpen(entry.parent, view)
-    view.isOpen[folder] = result
-    return result
-  }
-  private func item(_ entry: Entry, _ view: View) throws -> CatalogItem {
+  private func item(_ entry: Entry, _ view: View) -> CatalogItem {
     let hidden = view.hidden
     return CatalogItem(id: String(entry.id), parent: entry.parent == 0 || entry.parent == hidden ? Self.root : String(entry.parent),
-                name: String(decoding: entry.name, as: UTF8.self), kind: entry.kind, size: entry.size, modified: entry.modified, rights: try rights(entry, view))
+                name: String(decoding: entry.name, as: UTF8.self), kind: entry.kind, size: entry.size, modified: entry.modified, rights: rights(entry, view))
   }
   /// 0 for the root of several storages.
   private func number(_ id: String) throws -> Int64? {
@@ -167,9 +159,9 @@ public actor FileCatalog {
 
   public func item(_ id: String) throws -> CatalogItem? {
     let view = try view()
-    if id == Self.root { return CatalogItem(id: id, parent: id, name: "", kind: .folder, size: 0, modified: 0, rights: view.isWritable && view.only.isEmpty && view.hidden != nil ? .add : .read) }
+    if id == Self.root { return CatalogItem(id: id, parent: id, name: "", kind: .folder, size: 0, modified: 0, rights: view.isWritable && view.hidden != nil ? .add : .read) }
     guard let number = try number(id) else { return nil }
-    return try database.rows("SELECT \(Self.columns) FROM items WHERE id = ?", .int(number), read: Entry.init).first.map { try item($0, view) }
+    return try database.rows("SELECT \(Self.columns) FROM items WHERE id = ?", .int(number), read: Entry.init).first.map { item($0, view) }
   }
 
   /// `after` is the ID of the last one before.
@@ -177,14 +169,14 @@ public actor FileCatalog {
     guard let number = try number(id) else { return [] }
     let view = try view()
     return try database.rows("SELECT \(Self.columns) FROM items WHERE parent = ? AND id > ? ORDER BY id LIMIT ?", .int(number), .int(after.flatMap(Int64.init) ?? 0), .int(Int64(limit)), read: Entry.init)
-      .map { try item($0, view) }
+      .map { item($0, view) }
   }
 
   /// Everything that `changes` tells about, in pages.
   public func all(after: String?, limit: Int) throws -> [CatalogItem] {
     let view = try view()
     return try database.rows("SELECT \(Self.columns) FROM items WHERE id > ? AND id != ? ORDER BY id LIMIT ?", .int(after.flatMap(Int64.init) ?? 0), .int(view.hidden ?? 0), .int(Int64(limit)), read: Entry.init)
-      .map { try item($0, view) }
+      .map { item($0, view) }
   }
 
   /// nil for what isn't on the device, such as the root of several storages.
@@ -208,7 +200,7 @@ public actor FileCatalog {
     // Only up to where both lists are complete.
     let isMore = changed.count == Self.part || removed.count == Self.part
     let end = isMore ? min(changed.count == Self.part ? changed.last!.at : .max, removed.count == Self.part ? removed.last!.at : .max) : now
-    return (Changes(changed: try changed.filter { $0.at <= end }.compactMap { $0.entry.id == view.hidden ? try item(Self.root) : try item($0.entry, view) }, removed: removed.filter { $0.at <= end }.map { String($0.id) }), end, isMore)
+    return (Changes(changed: try changed.filter { $0.at <= end }.compactMap { $0.entry.id == view.hidden ? try item(Self.root) : item($0.entry, view) }, removed: removed.filter { $0.at <= end }.map { String($0.id) }), end, isMore)
   }
 
   // MARK: Writing
@@ -274,7 +266,7 @@ public actor FileCatalog {
                            .int(parent), .bytes(file.name), .int(kind), .int(size), .int(Int64(file.modified)), .int(try next()))
           id = database.lastID
         }
-        changes.changed.append(try item(Entry(id: id, parent: parent, name: file.name, kind: file.kind, size: UInt64(size), modified: file.modified), view))
+        changes.changed.append(item(Entry(id: id, parent: parent, name: file.name, kind: file.kind, size: UInt64(size), modified: file.modified), view))
       }
       for old in known.values { changes.removed += try remove(old.id) }
       if !changes.isEmpty { try forgetOld() }
@@ -372,15 +364,13 @@ public actor FileCatalog {
     return nil
   }
 
-  /// Whether files can be changed, and if so, whether only in the folder with this name right inside a storage.
-  /// If either is different from before, all items count as changed, because their rights are. Returns whether that is so.
-  public func setWritable(_ isWritable: Bool, only: String?) throws -> Bool {
+  /// Whether files can be changed. If that is different from before, all items count as changed, because their rights are. Returns whether that is so.
+  public func setWritable(_ isWritable: Bool) throws -> Bool {
     try database.transaction {
-      let old = try view(), only = Array((only ?? "").utf8)
-      guard old.isWritable != isWritable || old.only != only else { return false }
+      guard try view().isWritable != isWritable else { return false }
       let (now, _) = try state()
       try database.run("UPDATE items SET changed = ? + numbered.n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS n FROM items) AS numbered WHERE items.id = numbered.id", .int(now))
-      try database.run("UPDATE state SET now = now + (SELECT count(*) FROM items), writable = ?, only = ?", .int(isWritable ? 1 : 0), .bytes(only))
+      try database.run("UPDATE state SET now = now + (SELECT count(*) FROM items), writable = ?", .int(isWritable ? 1 : 0))
       return true
     }
   }

@@ -55,7 +55,6 @@ public actor FileService {
   private let files: DeviceFiles
   private let catalog: FileCatalog
   private let changer: FileChanger
-  private let only: String?
   private let clock: any Clock<Duration>
   private let onChange: @Sendable () async -> Void
   private let onRecover: @Sendable () async -> Void
@@ -91,8 +90,8 @@ public actor FileService {
   /// `onRefuse` is called when the device is there but doesn't share its files. `onListed` tells how long a folder with several pages took.
   /// `onCopy` tells how far a file is: when it begins, after each megabyte and when it is over, however it went.
   /// `onChange` is called when `changes` has something new that Finder didn't ask for, `onRecover` when requests work again.
-  /// Files can be changed only in the folder with the name `only`, or everywhere. `macName` is for the names of files that changed on both sides.
-  public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, macName: String, only: String?, onChange: @escaping @Sendable () async -> Void, onRecover: @escaping @Sendable () async -> Void = {},
+  /// `macName` is for the names of files that changed on both sides.
+  public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, macName: String, onChange: @escaping @Sendable () async -> Void, onRecover: @escaping @Sendable () async -> Void = {},
               onRefuse: @escaping @Sendable (FilesProblem) async -> Void = { _ in }, onListed: @escaping @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void = { _, _ in },
               onCopy: @escaping @Sendable (FileCopy) -> Void = { _ in }, onEvent: @escaping @Sendable (FileEvent) async -> Void = { _ in }) {
     self.files = files
@@ -104,8 +103,7 @@ public actor FileService {
     self.onListed = onListed
     self.onCopy = onCopy
     self.onEvent = onEvent
-    self.only = only
-    changer = FileChanger(files: files, catalog: catalog, macName: macName, only: only, steps: steps)
+    changer = FileChanger(files: files, catalog: catalog, macName: macName, steps: steps)
     Task { await files.setOnLost { [weak self] in await self?.lost() } }
   }
 
@@ -190,7 +188,7 @@ public actor FileService {
     // Such as an SD card that was put in.
     if try await catalog.setStorages(try await files.storages()) { await onChange() }
     let canChange = try await files.use { await $0.canReplace }
-    if try await catalog.setWritable(canChange, only: only) { await onChange() }
+    if try await catalog.setWritable(canChange) { await onChange() }
     if self.canChange != canChange {
       self.canChange = canChange
       await onEvent(.canChange(canChange))

@@ -58,7 +58,6 @@ actor FileChanger {
   private let files: DeviceFiles
   private let catalog: FileCatalog
   private let macName: String
-  private let only: [UInt8]?
   /// Unfinished files that are being sent now.
   private var inUse: Set<[UInt8]> = []
   private let steps: FolderSteps
@@ -75,13 +74,11 @@ actor FileChanger {
   private var round = 0
   var isIdle: Bool { holds.isEmpty }
 
-  /// `only`: the name of the one folder, right inside a storage, in which anything may be changed. nil: everywhere.
-  init(files: DeviceFiles, catalog: FileCatalog, macName: String, only: String?, steps: FolderSteps = FolderSteps()) {
+  init(files: DeviceFiles, catalog: FileCatalog, macName: String, steps: FolderSteps = FolderSteps()) {
     self.steps = steps
     self.files = files
     self.catalog = catalog
     self.macName = String(macName.map { "/:\0".contains($0) ? "-" : $0 }.prefix(60))
-    self.only = only.map { Array($0.utf8) }
   }
 
   // MARK: Sending
@@ -465,7 +462,6 @@ actor FileChanger {
     }
     guard let storage = try await catalog.storage(of: folder), let start = try await catalog.path(of: storage) else { throw ChangeProblem.parentGone(folder) }
     let inside = path.dropFirst(start.count).split(separator: 0x2F)
-    if let only { guard inside.first.map(Array.init) == only else { throw ChangeProblem.notAllowed } }
     return Place(path: FolderPath(bytes: path), storage: storage, folders: inside.map { path[..<$0.endIndex] }.map(Array.init))
   }
 

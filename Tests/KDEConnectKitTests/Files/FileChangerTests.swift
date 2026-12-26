@@ -13,7 +13,7 @@ private final class Setup: Sendable {
   }
   private let notes = Notes()
 
-  init(only: String? = nil) async throws {
+  init() async throws {
     let device = try LocalFolder(), work = try LocalFolder(), notes = notes
     (self.device, self.work) = (device, work)
     catalog = try FileCatalog(file: work.url.appending(path: "catalog.sqlite"))
@@ -25,7 +25,7 @@ private final class Setup: Sendable {
       notes.opened.withLock { $0.append(server) }
       return server
     }, clock: ContinuousClock())
-    changer = FileChanger(files: files, catalog: catalog, macName: "Mac", only: only)
+    changer = FileChanger(files: files, catalog: catalog, macName: "Mac")
     _ = try await catalog.setStorages([.init(path: device.url.path, name: "Internal storage")])
   }
   func behave(_ make: @escaping @Sendable (ProcessChannel) -> BreakingServer) { notes.next.withLock { $0.append(make) } }
@@ -275,25 +275,6 @@ struct FileChangerTests {
     await setup.files.close()
   }
 
-  @Test func nothingOutsideTheTrialFolder() async throws {
-    let setup = try await Setup(only: "IDK Test")
-    try setup.makeFolder("IDK Test/d")
-    try setup.makeFolder("DCIM/IDK Test")
-    try setup.make("a", old)
-    let top = try await setup.look(), dcim = try await setup.look(top["DCIM"]!)
-    for folder in [FileCatalog.root, top["DCIM"]!, dcim["IDK Test"]!] {
-      await #expect(throws: ChangeProblem.notAllowed) { try await setup.create("b", in: folder, new) }
-      await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.createFolder("b", in: folder) }
-    }
-    await #expect(throws: ChangeProblem.notAllowed) { try await setup.replace(top["a"]!, base: oldVersion, new) }
-    #expect(setup.changing.filter { $0 != 3 }.isEmpty && setup.device.names == ["DCIM", "IDK Test", "a"])
-    let test = try await setup.look(top["IDK Test"]!)
-    _ = try await setup.create("b", in: top["IDK Test"]!, new)
-    _ = try await setup.create("b", in: test["d"]!, new)
-    #expect(try setup.device.read("IDK Test/b") == new && setup.device.read("IDK Test/d/b") == new)
-    await setup.files.close()
-  }
-
   /// Every place where the connection can end, before or after the device got the request, on a new connection and on one that was there already.
   @Test(arguments: [true, false], [true, false]) func oneCompleteVersionIsAlwaysThere(isReplacing: Bool, deviceGotIt: Bool) async throws {
     for isWarm in [false, true] {
@@ -529,25 +510,6 @@ struct FileChangerTests {
     await setup.files.close()
   }
 
-  @Test func nothingOutsideTheTrialFolderIsMovedOrDeleted() async throws {
-    let setup = try await Setup(only: "IDK Test")
-    try setup.makeFolder("IDK Test")
-    try setup.make("a", old)
-    try setup.make("IDK Test/b", old)
-    let top = try await setup.look(), test = top["IDK Test"]!, b = try #require(try await setup.look(test)["b"])
-    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(top["a"]!, to: test, as: nil) }
-    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(top["a"]!, to: nil, as: "c") }
-    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(b, to: FileCatalog.root, as: nil) }
-    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(test, to: nil, as: "c") }
-    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.remove(top["a"]!, base: nil, withContents: true) }
-    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.remove(test, base: nil, withContents: true) }
-    #expect(setup.changing.isEmpty)
-    _ = try await setup.changer.move(b, to: nil, as: "c")
-    try await setup.changer.remove(b, base: oldVersion, withContents: false)
-    #expect(setup.device.names == ["IDK Test", "a"])
-    await setup.files.close()
-  }
-
   // MARK: Found in the review
 
   /// The end of an upload is held back until `release`.
@@ -609,12 +571,12 @@ struct FileChangerTests {
   }
 
   @Test func aLinkFurtherUpIsntFollowed() async throws {
-    let setup = try await Setup(only: "IDK Test")
-    try setup.makeFolder("IDK Test/d")
+    let setup = try await Setup()
+    try setup.makeFolder("inner/d")
     try setup.makeFolder("DCIM/d")
-    let top = try await setup.look(), d = try #require(try await setup.look(top["IDK Test"]!)["d"])
-    try FileManager.default.removeItem(at: setup.device.url.appending(path: "IDK Test"))
-    try FileManager.default.createSymbolicLink(at: setup.device.url.appending(path: "IDK Test"), withDestinationURL: setup.device.url.appending(path: "DCIM"))
+    let top = try await setup.look(), d = try #require(try await setup.look(top["inner"]!)["d"])
+    try FileManager.default.removeItem(at: setup.device.url.appending(path: "inner"))
+    try FileManager.default.createSymbolicLink(at: setup.device.url.appending(path: "inner"), withDestinationURL: setup.device.url.appending(path: "DCIM"))
     await #expect(throws: ChangeProblem.parentGone(d)) { try await setup.create("b", in: d, old) }
     #expect(try FileManager.default.contentsOfDirectory(atPath: setup.device.url.appending(path: "DCIM/d").path).isEmpty)
     await setup.files.close()

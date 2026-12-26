@@ -288,10 +288,10 @@ struct FileCatalogTests {
 
   @Test func rights() async throws {
     let catalog = try await catalog()
-    try await catalog.update(FileCatalog.root, with: [remote("IDK Test", .folder), remote("DCIM", .folder), remote("a")])
-    let ids = try await names(catalog), test = ids["IDK Test"]!, dcim = ids["DCIM"]!
+    try await catalog.update(FileCatalog.root, with: [remote("inner", .folder), remote("DCIM", .folder), remote("a")])
+    let ids = try await names(catalog), test = ids["inner"]!, dcim = ids["DCIM"]!
     try await catalog.update(test, with: [remote("inside", .folder)])
-    try await catalog.update(dcim, with: [remote("photo"), remote("IDK Test", .folder)])
+    try await catalog.update(dcim, with: [remote("photo"), remote("inner", .folder)])
     let inside = try await names(catalog, test)["inside"]!
     try await catalog.update(inside, with: [remote("deep")])
     func rights(_ id: String) async throws -> Rights? { try await catalog.item(id)?.rights }
@@ -299,16 +299,9 @@ struct FileCatalogTests {
     #expect(everything.allSatisfy { $0.rights == .read })
     #expect(try await rights(FileCatalog.root) == .read)
 
-    var anchor = try await catalog.now()
-    #expect(try await catalog.setWritable(true, only: "IDK Test"))
-    #expect(try await !catalog.setWritable(true, only: "IDK Test"))
-    #expect(try await all(catalog, since: anchor).changed.count == everything.count + 1)
-    let limited = Dictionary(uniqueKeysWithValues: try await catalog.all(after: nil, limit: 100).asyncMap { (String(decoding: try await catalog.testPath($0.id), as: UTF8.self), $0.rights) })
-    #expect(limited == ["IDK Test": .add, "IDK Test/inside": .all, "IDK Test/inside/deep": .all, "DCIM": .read, "DCIM/photo": .read, "DCIM/IDK Test": .read, "a": .read])
-    #expect(try await rights(FileCatalog.root) == .read)
-
-    anchor = try await catalog.now()
-    #expect(try await catalog.setWritable(true, only: nil))
+    let anchor = try await catalog.now()
+    #expect(try await catalog.setWritable(true))
+    #expect(try await !catalog.setWritable(true))
     let changed = try await all(catalog, since: anchor).changed
     // The root itself too, or Finder would go on refusing to put anything there.
     #expect(changed.count == everything.count + 1 && changed.allSatisfy { $0.rights == ($0.id == FileCatalog.root ? .add : .all) })
@@ -327,7 +320,7 @@ struct FileCatalogTests {
     let catalog = try await catalog()
     try await catalog.update(FileCatalog.root, with: (0..<12_000).map { remote("\($0)") })
     let anchor = try await catalog.now()
-    _ = try await catalog.setWritable(true, only: nil)
+    _ = try await catalog.setWritable(true)
     let changed = try await all(catalog, since: anchor).changed
     // And the root itself.
     #expect(changed.count == 12_001 && Set(changed.map(\.id)).count == 12_001)
@@ -342,14 +335,34 @@ struct FileCatalogTests {
       let database = try Database(file)
       try database.run("DROP TABLE temporaries")
       try database.run("ALTER TABLE state DROP COLUMN writable")
-      try database.run("ALTER TABLE state DROP COLUMN only")
       try database.run("PRAGMA user_version = 1")
     }
     let catalog = try FileCatalog(file: file)
     #expect(try await names(catalog) == ids)
     #expect(try await catalog.children(of: FileCatalog.root, after: nil, limit: 10).allSatisfy { $0.rights == .read })
     #expect(try await catalog.temporaries().isEmpty)
-    #expect(try await catalog.setWritable(true, only: nil))
+    #expect(try await catalog.setWritable(true))
+  }
+
+  /// A trial version could change only one folder. Finder has to hear that this is over.
+  @Test func theTrialsLimitIsOver() async throws {
+    let old = try await catalog()
+    try await old.update(FileCatalog.root, with: [remote("a"), remote("b", .folder)])
+    let ids = try await names(old)
+    _ = try await old.setWritable(true)
+    try await old.noteTemporary([1])
+    do {
+      let database = try Database(file)
+      try database.run("ALTER TABLE state ADD COLUMN only BLOB NOT NULL DEFAULT x''")
+      try database.run("UPDATE state SET only = ?", .bytes(Array("inner".utf8)))
+      try database.run("PRAGMA user_version = 2")
+    }
+    let catalog = try FileCatalog(file: file), anchor = try await catalog.now()
+    #expect(try await catalog.setWritable(true))
+    #expect(try await names(catalog) == ids)
+    #expect(try await catalog.temporaries() == [[1]])
+    let changed = try await all(catalog, since: anchor).changed
+    #expect(changed.count == 3 && changed.allSatisfy { $0.rights != .read })
   }
 
   @Test func isQuickWithManyFiles() async throws {

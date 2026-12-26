@@ -12,12 +12,12 @@ private final class Setup: Sendable {
   private let notes = Notes()
   let device: LocalFolder, work: LocalFolder, clock = ManualClock(), files: DeviceFiles, catalog: FileCatalog, service: FileService
 
-  init(only: String? = nil) throws {
+  init() throws {
     let device = try LocalFolder(), work = try LocalFolder(), notes = notes
     (self.device, self.work) = (device, work)
     catalog = try FileCatalog(file: work.url.appending(path: "catalog.sqlite"))
     // As after an earlier connection. The first one of all tells Finder that everything can be changed.
-    try Database(work.url.appending(path: "catalog.sqlite")).run("UPDATE state SET writable = 1, only = ?", .bytes(Array((only ?? "").utf8)))
+    try Database(work.url.appending(path: "catalog.sqlite")).run("UPDATE state SET writable = 1")
     files = DeviceFiles(offer: {
       notes.offers.withLock { $0 += 1 }
       if let problem = notes.problem.withLock({ $0 }) { throw problem }
@@ -29,7 +29,7 @@ private final class Setup: Sendable {
       notes.servers.withLock { $0.append(server) }
       return server
     }, clock: ContinuousClock())
-    service = FileService(files: files, catalog: catalog, clock: clock, macName: "Mac", only: only, onChange: { notes.changes.withLock { $0 += 1 } }, onRecover: { notes.recoveries.withLock { $0 += 1 } }, onRefuse: { _ in notes.refusals.withLock { $0 += 1 } },
+    service = FileService(files: files, catalog: catalog, clock: clock, macName: "Mac", onChange: { notes.changes.withLock { $0 += 1 } }, onRecover: { notes.recoveries.withLock { $0 += 1 } }, onRefuse: { _ in notes.refusals.withLock { $0 += 1 } },
                           onCopy: { copy in notes.copies.withLock { $0.append(copy) } }, onEvent: { event in notes.events.withLock { $0.append(event) } })
   }
   var offers: Int { notes.offers.withLock { $0 } }
@@ -506,17 +506,6 @@ struct FileServiceTests {
     await setup.files.close()
   }
 
-  @Test func onlyTheTrialFolderCanBeChanged() async throws {
-    let setup = try Setup(only: "IDK Test")
-    try setup.makeFolder("IDK Test")
-    let ids = try await setup.ids()
-    #expect(try await setup.service.item(FileCatalog.root).rights == .read)
-    #expect(try await setup.service.item(ids["IDK Test"]!).rights == .add)
-    await #expect(throws: ChangeProblem.notAllowed) { try await setup.service.create(new("a"), from: setup.source(Data([1]))) }
-    #expect(try await setup.service.create(new("a", in: ids["IDK Test"]!), from: setup.source(Data([1])))?.rights == .all)
-    await setup.files.close()
-  }
-
   @Test func sendingTellsHowFarItIs() async throws {
     _ = try await setup.ids()
     let item = try #require(try await setup.service.create(new("a"), from: setup.source(Data(count: 3_500_000))))
@@ -563,11 +552,13 @@ struct FileServiceTests {
 
   /// If it can't go anywhere, it stays on the Mac.
   @Test func anEditThatCantGoAnywhereIsntSaidToBeGone() async throws {
-    let setup = try Setup(only: "IDK Test")
-    try setup.makeFolder("IDK Test")
-    try setup.device.write("IDK Test/a", Data([1]))
-    let folder = try #require(try await setup.ids()["IDK Test"]), id = try #require(try await setup.ids(folder)["a"])
-    try setup.remove("IDK Test")
+    try setup.makeFolder("d")
+    try setup.device.write("d/a", Data([1]))
+    let folder = try #require(try await setup.ids()["d"]), id = try #require(try await setup.ids(folder)["a"])
+    try setup.remove("d")
+    // Nothing can be put into the storage.
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: setup.device.url.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: setup.device.url.path) }
     await #expect(throws: ChangeProblem.notAllowed) { try await setup.service.change(id, .init(modified: 1, itemName: "a", itemParent: folder), from: setup.source(Data([7]))) }
     #expect(setup.device.names.isEmpty)
     await setup.files.close()

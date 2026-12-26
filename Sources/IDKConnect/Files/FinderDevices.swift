@@ -359,9 +359,6 @@ actor FinderDevices {
 
   // MARK: The real thing
 
-  /// Until the owner has tried changing files there, nothing else is changed.
-  private static let trialFolder = "IDK Test"
-
   static func shelves(manager: ConnectionManager, doors: FileDoors, folder: URL, macName: String) -> ShelfMaker {
     { id, signals in
       let catalogFile = folder.appending(path: "\(id).sqlite"), catalog = try FileCatalog(file: catalogFile)
@@ -379,7 +376,7 @@ actor FinderDevices {
         let (device, host) = try await server()
         return try SSHChannel.open(host: host, offer: offer, certificateDER: device.certificateDER, tools: tools)
       }, clock: ContinuousClock())
-      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), macName: macName, only: trialFolder, onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed, onCopy: signals.copying, onEvent: signals.event)
+      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), macName: macName, onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed, onCopy: signals.copying, onEvent: signals.event)
       return Shelf(source: service, connected: { await service.connected() }, tryAgain: { await service.tryAgain() }, ask: { await service.ask() }, serverStopped: { await files.serverStopped() }, tidy: { await service.tidy() }, close: { await files.close() }, discard: {
         await files.close()
         FileCatalog.remove(catalogFile)
