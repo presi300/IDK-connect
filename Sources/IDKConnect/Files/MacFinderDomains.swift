@@ -6,9 +6,6 @@ import Synchronization
 /// Finder itself, and the extension that runs on its behalf.
 struct MacFinderDomains: FinderDomains {
   struct WrongVersion: Error {}
-  /// An experiment, started with `-FinderNameTest YES`: with a single entry, Finder shows the app's name instead of the device's.
-  /// This one is hidden, and may be enough for macOS to count two. Without the option it is removed like any leftover.
-  private static let second = "naming", isTestingName = UserDefaults.standard.bool(forKey: "FinderNameTest")
   private struct Handed<T>: @unchecked Sendable { let value: T }
 
   private func domain(_ id: String) async -> NSFileProviderDomain? { (try? await NSFileProviderManager.domains())?.first { $0.identifier.rawValue == id } }
@@ -18,18 +15,30 @@ struct MacFinderDomains: FinderDomains {
     let domain = NSFileProviderDomain(identifier: .init(id), displayName: name.replacingOccurrences(of: "/", with: "-"))
     // The device has no trash.
     domain.supportsSyncingTrash = false
+    let known = try await NSFileProviderManager.domains()
+    domain.isHidden = known.first { $0.identifier.rawValue == id }?.isHidden ?? false
     try await NSFileProviderManager.add(domain)
-    guard Self.isTestingName else { return }
-    let second = NSFileProviderDomain(identifier: .init(Self.second), displayName: "Hidden")
-    second.isHidden = true
-    try? await NSFileProviderManager.add(second)
+    // With a single entry, Finder shows the app's name instead of the device's. An empty hidden one is enough for it to count two.
+    guard !known.contains(where: { $0.identifier.rawValue == FinderBridge.helper }) else { return }
+    let helper = NSFileProviderDomain(identifier: .init(FinderBridge.helper), displayName: "Helper")
+    helper.isHidden = true
+    try? await NSFileProviderManager.add(helper)
+  }
+  func setHidden(id: String, _ isHidden: Bool) async {
+    guard let known = await domain(id), known.isHidden != isHidden else { return }
+    // Adding a known one changes it.
+    let domain = NSFileProviderDomain(identifier: known.identifier, displayName: known.displayName)
+    domain.supportsSyncingTrash = false
+    domain.isHidden = isHidden
+    try? await NSFileProviderManager.add(domain)
   }
   func remove(id: String) async throws {
     // An error here isn't the same as "not there".
     guard let domain = try await NSFileProviderManager.domains().first(where: { $0.identifier.rawValue == id }) else { return }
     try await NSFileProviderManager.remove(domain)
+    if let left = try? await NSFileProviderManager.domains(), left.count == 1, left[0].identifier.rawValue == FinderBridge.helper { try? await NSFileProviderManager.remove(left[0]) }
   }
-  func all() async throws -> [String] { try await NSFileProviderManager.domains().map(\.identifier.rawValue).filter { !Self.isTestingName || $0 != Self.second } }
+  func all() async throws -> [String] { try await NSFileProviderManager.domains().map(\.identifier.rawValue).filter { $0 != FinderBridge.helper } }
   func isEnabled(id: String) async -> Bool { await domain(id)?.userEnabled ?? false }
   func signalChanges(id: String) async { try? await manager(id)?.signalEnumerator(for: .workingSet) }
   func signalRecovery(id: String) async {

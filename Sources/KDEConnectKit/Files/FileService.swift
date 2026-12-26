@@ -189,6 +189,12 @@ public actor FileService {
   /// The user may have changed what was in the way.
   public func tryAgain() async { if hasFailed { await connected() } }
 
+  /// Finds out whether the device shares its files now.
+  public func ask() async {
+    hasFailed = true
+    await connected()
+  }
+
   private func lookAgain(_ folders: [String]) async {
     var isNew = false
     let started = round

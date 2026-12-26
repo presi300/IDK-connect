@@ -7,6 +7,8 @@ import FinderBridge
   private let bridge = BridgeService()
   required init(domain: NSFileProviderDomain) { self.domain = domain }
   func invalidate() { bridge.stop() }
+  /// There is nothing in it and nobody to ask.
+  private var isHelper: Bool { domain.identifier.rawValue == FinderBridge.helper }
 
   func item(for identifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest, completionHandler: @escaping (NSFileProviderItem?, (any Error)?) -> Void) -> Progress {
     let completion = Handed(value: completionHandler)
@@ -15,6 +17,11 @@ import FinderBridge
       return Progress()
     }
     let id = Item.id(identifier)
+    if isHelper {
+      let root = Item(BridgeItem(id: id, parent: id, name: "", isFolder: true, size: 0, modified: 0))
+      completionHandler(id == FinderBridge.root ? root : nil, id == FinderBridge.root ? nil : NSFileProviderError(.noSuchItem))
+      return Progress()
+    }
     bridge.ask({ app in app.item(id) { completion.value($0.map(Item.init), $1) } }, orFail: { completion.value(nil, $0) })
     return Progress()
   }
@@ -64,7 +71,8 @@ import FinderBridge
   }
 
   func enumerator(for identifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest) throws -> any NSFileProviderEnumerator {
-    switch identifier {
+    if isHelper, identifier != .trashContainer { return NothingEnumerator() }
+    return switch identifier {
     case .trashContainer: throw CocoaError(.featureUnsupported)
     case .workingSet: ChangeEnumerator(bridge)
     default: FolderEnumerator(Item.id(identifier), bridge)
@@ -72,7 +80,7 @@ import FinderBridge
   }
 
   func supportedServiceSources(for identifier: NSFileProviderItemIdentifier, completionHandler: @escaping ([any NSFileProviderServiceSource]?, (any Error)?) -> Void) -> Progress {
-    completionHandler([bridge], nil)
+    completionHandler(isHelper ? [] : [bridge], nil)
     return Progress()
   }
 

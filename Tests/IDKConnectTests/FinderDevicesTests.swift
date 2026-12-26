@@ -12,7 +12,7 @@ private actor FakeDomains: FinderDomains {
   var log: [String] = []
   var refusals = 0, keeps = false
   var enabled: Set<String> = []
-  var away: [String: String] = [:]
+  var away: [String: String] = [:], hidden: Set<String> = []
   private var serving: [String: CheckedContinuation<Void, Never>] = [:]
   private(set) var sources: [String: any FinderSource] = [:]
 
@@ -38,6 +38,7 @@ private actor FakeDomains: FinderDomains {
   func isEnabled(id: String) -> Bool { enabled.contains(id) }
   func signalChanges(id: String) { log.append("signal \(id)") }
   func signalRecovery(id: String) { log.append("recovered \(id)") }
+  func setHidden(id: String, _ isHidden: Bool) { if isHidden { hidden.insert(id) } else { hidden.remove(id) } }
   func setAway(id: String, because reason: String?) { away[id] = reason }
   func serve(id: String, from source: any FinderSource, whenOpen: @Sendable () async -> Void) async throws {
     log.append("serve \(id)")
@@ -49,6 +50,7 @@ private actor FakeDomains: FinderDomains {
     sources[id] = nil
   }
   func breakLine(_ id: String) { serving.removeValue(forKey: id)?.resume() }
+  func isPlain(_ id: String) -> Bool { !hidden.contains(id) && away[id] == nil }
   func isServing(_ id: String, times: Int? = nil, as name: String? = nil) -> Bool {
     serving[id] != nil && (times == nil || count("serve \(id)") == times) && (name == nil || shown[id] == name)
   }
@@ -59,7 +61,7 @@ private final class FakeShelves: Sendable {
   let notes = Mutex<[String]>([]), signals = Mutex<[String: FinderDevices.Signals]>([:])
   func make(_ id: String) -> FinderDevices.Shelf {
     note("make \(id)")
-    return .init(source: NoFiles(), connected: { [self] in note("connected \(id)") }, tryAgain: { [self] in note("try \(id)") }, serverStopped: { [self] in note("stopped \(id)") }, close: { [self] in note("close \(id)") }, discard: { [self] in note("discard \(id)") })
+    return .init(source: NoFiles(), connected: { [self] in note("connected \(id)") }, tryAgain: { [self] in note("try \(id)") }, ask: { [self] in note("ask \(id)") }, serverStopped: { [self] in note("stopped \(id)") }, close: { [self] in note("close \(id)") }, discard: { [self] in note("discard \(id)") })
   }
   private func note(_ text: String) { notes.withLock { $0.append(text) } }
   func count(_ entry: String) -> Int { notes.withLock { $0.filter { $0 == entry }.count } }
@@ -94,7 +96,7 @@ struct FinderDevicesTests {
     shelves.signals.withLock { $0[id] = signals }
     return shelves.make(id)
   }) }
-  private func phone(_ id: String = "a", name: String = "Phone", connected: Bool = true) -> FinderDevices.Device { .init(id: id, name: name, isConnected: connected) }
+  private func phone(_ id: String = "a", name: String = "Phone", connected: Bool = true) -> FinderDevices.Device { .init(id: id, name: name, isConnected: connected, offersFiles: true) }
   private func soon(_ what: Comment, _ condition: () async throws -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(5)
     while try await !condition() {
@@ -262,54 +264,65 @@ struct FinderDevicesTests {
     #expect(shelves.count("discard a") == 0 && shelves.count("close a") > 0)
   }
 
-  /// Such as when its part for files is switched off there. Finder would load forever.
-  @Test func saysWhenTheDeviceDoesntShare() async throws {
-    let domains = FakeDomains(), devices = devices(domains)
+  /// Its part for files is switched off there. Finder would load forever.
+  @Test func hidesADeviceThatDoesntShare() async throws {
+    let domains = FakeDomains(), off = Mutex<[Bool]>([])
+    let devices = FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, signals in
+      shelves.signals.withLock { $0[id] = signals }
+      return shelves.make(id)
+    }, onOff: { _, isOff in off.withLock { $0.append(isOff) } })
     await domains.enable("a")
     await devices.update([phone()])
     try await soon("served") { await domains.isServing("a") }
     let signals = try #require(shelves.signals.withLock { $0["a"] })
-    await signals.refused()
+    await signals.refused(.noAnswer)
+    try await soon("hidden") { await domains.hidden == ["a"] }
     try await soon("said") { await domains.away["a"] == "Phone: file access is off" }
     try await soon("ended") { await !domains.isServing("a") }
-    // The same news again changes nothing.
-    await devices.update([phone()])
-    await signals.recovered()
-    try await soon("back") { await domains.isServing("a", times: 2) }
-    #expect(await domains.away["a"] == nil)
-    try await soon("looks again") { shelves.count("connected a") == 2 }
-    // Switching it on there makes the device say that its server isn't running yet.
-    await signals.refused()
-    try await soon("said again") { await domains.away["a"] != nil }
-    let tries = shelves.count("try a")
-    await devices.serverStopped("a")
-    #expect(shelves.count("try a") > tries)
-    // Not connected matters more, and a new connection starts afresh.
-    await devices.update([phone(connected: false)])
-    try await soon("gone") { await domains.away["a"] == "Phone isn’t connected." }
-    await signals.refused()
-    try await Task.sleep(for: .milliseconds(30))
-    #expect(await domains.away["a"] == "Phone isn’t connected.")
-  }
-
-  /// The device doesn't say when the user has allowed it again.
-  @Test func keepsAskingWhileTheDeviceDoesntShare() async throws {
-    let domains = FakeDomains(), devices = devices(domains)
-    await domains.enable("a")
-    await devices.update([phone()])
-    try await soon("served") { await domains.isServing("a") }
-    #expect(shelves.count("try a") == 0)
-    let signals = try #require(shelves.signals.withLock { $0["a"] })
-    await signals.refused()
-    try await soon("asks often, then less") { shelves.count("try a") > 32 }
+    #expect(off.withLock { $0.last } == true)
+    // Nothing that was downloaded is lost.
+    #expect(await domains.count("remove a") == 0)
+    // It doesn't say when it shares them again, so it is asked.
+    try await soon("asks often, then less") { shelves.count("ask a") > 32 }
     #expect(clock.sleeps.withLock { $0.prefix(30) } == Array(repeating: .seconds(10), count: 30)[...])
     #expect(clock.sleeps.withLock { $0[31] } == .seconds(60))
     await signals.recovered()
     try await soon("back") { await domains.isServing("a", times: 2) }
+    #expect(await domains.isPlain("a"))
+    #expect(off.withLock { $0.last } == false)
+    try await soon("looks again") { shelves.count("connected a") == 2 }
     try await Task.sleep(for: .milliseconds(20))
-    let tries = shelves.count("try a")
+    let asked = shelves.count("ask a")
     try await Task.sleep(for: .milliseconds(30))
-    #expect(shelves.count("try a") == tries)
+    #expect(shelves.count("ask a") == asked)
+  }
+
+  /// The user has to see that something is to be done on the device.
+  @Test func aMissingPermissionIsShownInstead() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await devices.update([phone()])
+    try await soon("shown") { shelves.count("connected a") == 1 }
+    let signals = try #require(shelves.signals.withLock { $0["a"] })
+    await signals.refused(.refused("No permission"))
+    try await soon("said") { await domains.away["a"] == "Phone: allow file access there" }
+    #expect(await domains.hidden.isEmpty)
+    // Not connected matters more.
+    await devices.update([phone(connected: false)])
+    try await soon("gone") { await domains.away["a"] == "Phone isn’t connected." }
+  }
+
+  /// The device says while connecting what is switched on there, so nobody has to ask.
+  @Test func isHiddenFromTheStartIfTheDeviceSaysSo() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    let off = FinderDevices.Device(id: "a", name: "Phone", isConnected: true, offersFiles: false)
+    await devices.update([off])
+    try await soon("hidden") { await domains.hidden == ["a"] }
+    // Away, it doesn't come back only to say that it is away.
+    await devices.update([.init(id: "a", name: "Phone", isConnected: false, offersFiles: false)])
+    try await soon("gone") { await domains.away["a"] == "Phone isn’t connected." }
+    #expect(await domains.hidden == ["a"])
+    await devices.update([phone()])
+    try await soon("shown") { await domains.isPlain("a") }
   }
 
   @Test func oneDeviceDoesntHoldUpAnother() async throws {
@@ -383,15 +396,26 @@ struct ShowsFilesTests {
     #expect(app.model.showsFilesSwitch(for: device([], on: true)))
   }
 
+  @Test func saysWhyItIsntInFinder() {
+    let model = app.model
+    func device(_ connection: ConnectionState = .connected) -> DeviceSnapshot { DeviceSnapshot(id: "a", name: "Phone", type: .phone, connection: connection, pairing: .paired) }
+    #expect(model.filesText(for: device()).hasPrefix("The device appears in Finder"))
+    model.setFilesAreOff(true, for: "a")
+    #expect(model.filesText(for: device()).hasPrefix("Not in Finder now"))
+    #expect(model.filesText(for: device(.disconnected(.notAnswering))).hasPrefix("The device appears in Finder"))
+    model.setFilesAreOff(false, for: "a")
+    #expect(model.filesText(for: device()).hasPrefix("The device appears in Finder"))
+  }
+
   @Test func onlyPairedDevicesWithTheSwitchOn() {
     var on = DeviceSettings()
     on.showsFiles = true
     let snapshot = ManagerSnapshot(devices: [
-      DeviceSnapshot(id: "a", name: "A", type: .phone, connection: .connected, pairing: .paired, settings: on),
+      DeviceSnapshot(id: "a", name: "A", type: .phone, connection: .connected, pairing: .paired, settings: on, abilities: [.files]),
       DeviceSnapshot(id: "b", name: "B", type: .phone, connection: .connected, pairing: .paired),
       DeviceSnapshot(id: "c", name: "C", type: .phone, connection: .disconnected(.notAnswering), pairing: .paired, settings: on),
       DeviceSnapshot(id: "d", name: "D", type: .phone, connection: .connected, pairing: .unpaired, settings: on),
     ], nextAttempt: nil)
-    #expect(FinderDevices.wanted(snapshot) == [.init(id: "a", name: "A", isConnected: true), .init(id: "c", name: "C", isConnected: false)])
+    #expect(FinderDevices.wanted(snapshot) == [.init(id: "a", name: "A", isConnected: true, offersFiles: true), .init(id: "c", name: "C", isConnected: false, offersFiles: false)])
   }
 }

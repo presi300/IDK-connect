@@ -14,6 +14,8 @@ protocol FinderDomains: Sendable {
   /// What failed before can be tried again.
   func signalRecovery(id: String) async
   /// `reason` is shown to the user. nil: the device is there.
+  /// Hidden, it isn't in Finder, but nothing is deleted.
+  func setHidden(id: String, _ isHidden: Bool) async
   func setAway(id: String, because reason: String?) async
   /// Lets the extension ask `source`, until the connection to it ends or this is cancelled.
   func serve(id: String, from source: any FinderSource, whenOpen: @Sendable () async -> Void) async throws
@@ -23,6 +25,8 @@ protocol FinderDomains: Sendable {
 actor FinderDevices {
   struct Device: Sendable, Equatable {
     let id: String, name: String, isConnected: Bool
+    /// What it said when it connected. It doesn't say when that changes.
+    let offersFiles: Bool
   }
   /// Everything behind one device.
   struct Shelf: Sendable {
@@ -31,6 +35,8 @@ actor FinderDevices {
     let connected: @Sendable () async -> Void
     /// Like `connected`, but only after a problem.
     let tryAgain: @Sendable () async -> Void
+    /// Finds out whether it shares its files now.
+    let ask: @Sendable () async -> Void
     let serverStopped: @Sendable () async -> Void
     let close: @Sendable () async -> Void
     /// Also deletes what was remembered about its files.
@@ -38,17 +44,18 @@ actor FinderDevices {
   }
   /// What a shelf has to say.
   struct Signals: Sendable {
-    let changed: @Sendable () async -> Void, recovered: @Sendable () async -> Void, refused: @Sendable () async -> Void
+    let changed: @Sendable () async -> Void, recovered: @Sendable () async -> Void, refused: @Sendable (FilesProblem) async -> Void
     let listed: @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void
   }
   typealias ShelfMaker = @Sendable (String, Signals) async throws -> Shelf
-  /// macOS only shows what it knows already, and says why, unless the device is `here`.
-  private enum State { case here, refusing, gone }
+  /// Unless the device is `here`, macOS only shows what it knows already, and says why. If files are switched `off` there, it isn't shown at all.
+  private enum State { case here, forbidden, off, gone }
   private struct Shown {
     var device: Device
     let shelf: Kept
-    var isRefusing = false
-    var state: State { device.isConnected ? isRefusing ? .refusing : .here : .gone }
+    /// `forbidden` or `off`
+    var trouble: State?
+    var state: State { device.isConnected ? trouble ?? .here : .gone }
     /// Tells the work the state.
     var states: AsyncStream<State>.Continuation?
     var work: Task<Void, Never>?
@@ -61,20 +68,22 @@ actor FinderDevices {
   private let clock: any Clock<Duration>
   private let log: ConnectionLog?
   private let makeShelf: ShelfMaker
+  private let onOff: @Sendable (_ id: String, _ isOff: Bool) async -> Void
   private var shown: [String: Shown] = [:]
   private var removals: [String: Task<Void, Never>] = [:]
   private var hasCleared = false
 
   init(domains: any FinderDomains, clock: any Clock<Duration>, log: ConnectionLog? = nil,
-       shelf: @escaping ShelfMaker) {
+       shelf: @escaping ShelfMaker, onOff: @escaping @Sendable (_ id: String, _ isOff: Bool) async -> Void = { _, _ in }) {
     self.domains = domains
     self.clock = clock
     self.log = log
     makeShelf = shelf
+    self.onOff = onOff
   }
 
   static func wanted(_ snapshot: ManagerSnapshot) -> [Device] {
-    snapshot.devices.filter { $0.pairing == .paired && $0.settings.showsFiles }.map { Device(id: $0.id, name: $0.name, isConnected: $0.connection == .connected) }
+    snapshot.devices.filter { $0.pairing == .paired && $0.settings.showsFiles }.map { Device(id: $0.id, name: $0.name, isConnected: $0.connection == .connected, offersFiles: $0.abilities.contains(.files)) }
   }
 
   /// All that should be in Finder. Everything else goes.
@@ -90,12 +99,12 @@ actor FinderDevices {
     }
     for device in devices {
       guard let old = shown[device.id] else {
-        shown[device.id] = Shown(device: device, shelf: Kept())
+        shown[device.id] = Shown(device: device, shelf: Kept(), trouble: device.isConnected && !device.offersFiles ? .off : nil)
         start(device.id)
         continue
       }
       shown[device.id]?.device = device
-      if old.device.isConnected != device.isConnected { shown[device.id]?.isRefusing = false }
+      if !old.device.isConnected, device.isConnected { shown[device.id]?.trouble = device.offersFiles ? nil : .off }
       if old.device.name != device.name { start(device.id) } else { tell(device.id) }
     }
   }
@@ -108,13 +117,13 @@ actor FinderDevices {
     await shelf(id)?.serverStopped()
     await shelf(id)?.tryAgain()
   }
-  private func setRefusing(_ id: String, _ isRefusing: Bool) {
-    shown[id]?.isRefusing = isRefusing
+  private func setTrouble(_ id: String, _ trouble: State?) {
+    shown[id]?.trouble = trouble
     tell(id)
   }
   private func tell(_ id: String) { if let device = shown[id] { device.states?.yield(device.state) } }
   private func recovered(_ id: String) async {
-    setRefusing(id, false)
+    setTrouble(id, nil)
     await domains.signalRecovery(id: id)
   }
   /// It may have seemed connected a moment earlier, when it couldn't be asked yet.
@@ -162,7 +171,9 @@ actor FinderDevices {
     var shelf = kept.value.withLock { $0 }
     if shelf == nil {
       do { shelf = try await makeShelf(id, Signals(changed: { [domains] in await domains.signalChanges(id: id) }, recovered: { [weak self] in await self?.recovered(id) },
-                                                 refused: { [weak self] in await self?.setRefusing(id, true) }, listed: { [log] onDevice, inFinder in
+                                                 refused: { [weak self] problem in
+        if case .refused = problem { await self?.setTrouble(id, .forbidden) } else { await self?.setTrouble(id, .off) }
+      }, listed: { [log] onDevice, inFinder in
         await log?.add("files: a large folder took \(onDevice.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) on the device and \(inFinder.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) in Finder", device: name)
       })) } catch {
         await log?.add("files: can't keep a list of them", device: name)
@@ -201,20 +212,25 @@ actor FinderDevices {
       switch state {
       case .here:
         await domains.setAway(id: id, because: nil)
+        await domains.setHidden(id: id, false)
+        await onOff(id, false)
         looking = Task { await shelf.connected() }
         serving = Task { [serving] in
           await serving?.value
           await keepServing(id, name, shelf)
         }
-      case .refusing:
+      case .forbidden, .off:
         await log?.add("files: the device doesn't share them", device: name)
-        await domains.setAway(id: id, because: "\(name): file access is off")
+        if state == .off { await domains.setHidden(id: id, true) }
+        // Also when it is hidden: a window can still be open.
+        await domains.setAway(id: id, because: state == .off ? "\(name): file access is off" : "\(name): allow file access there")
+        await onOff(id, state == .off)
         // It doesn't say when it shares them again.
         asking = Task { [clock] in
           var tries = 0
           while (try? await clock.sleep(for: tries < Self.quickTries ? .seconds(10) : .seconds(60))) != nil {
             tries += 1
-            await shelf.tryAgain()
+            await shelf.ask()
           }
         }
       case .gone:
@@ -264,15 +280,15 @@ actor FinderDevices {
         return server
       }
       let files = DeviceFiles(offer: {
+        // Whatever it said when it connected: that can be switched on since then.
         _ = try await server()
-        guard await manager.can(.files, id) else { throw FilesProblem.notOffered }
         return try await doors.offer(from: id)
       }, open: { offer in
         let (device, host) = try await server()
         return try SSHChannel.open(host: host, offer: offer, certificateDER: device.certificateDER, tools: tools)
       }, clock: ContinuousClock())
-      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), onChange: signals.changed, onRecover: signals.recovered, onRefuse: { _ in await signals.refused() }, onListed: signals.listed)
-      return Shelf(source: service, connected: { await service.connected() }, tryAgain: { await service.tryAgain() }, serverStopped: { await files.serverStopped() }, close: { await files.close() }, discard: {
+      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed)
+      return Shelf(source: service, connected: { await service.connected() }, tryAgain: { await service.tryAgain() }, ask: { await service.ask() }, serverStopped: { await files.serverStopped() }, close: { await files.close() }, discard: {
         await files.close()
         FileCatalog.remove(catalogFile)
       })

@@ -28,6 +28,15 @@ final class FolderEnumerator: NSObject, NSFileProviderEnumerator, Sendable {
   }
 }
 
+/// For an entry that is always empty.
+final class NothingEnumerator: NSObject, NSFileProviderEnumerator, Sendable {
+  private static let anchor = NSFileProviderSyncAnchor(Data("0".utf8))
+  func invalidate() {}
+  func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) { observer.finishEnumerating(upTo: nil) }
+  func enumerateChanges(for observer: any NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) { observer.finishEnumeratingChanges(upTo: Self.anchor, moreComing: false) }
+  func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) { completionHandler(Self.anchor) }
+}
+
 /// Tells what is different anywhere, after the app has said that something is.
 final class ChangeEnumerator: NSObject, NSFileProviderEnumerator, Sendable {
   private let bridge: BridgeService

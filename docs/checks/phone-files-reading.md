@@ -8,9 +8,9 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | The extension's switch after an update that swaps the app in one step | stays on | passed with a test app (2026-12-26) |
 | Switch on in Settings, in System Settings and on the phone | the phone is in Finder's sidebar | |
 | The extension reaches the app | the folders of the phone are listed | passed, as the owner reports (2026-12-26) |
-| Switch the file plugin off on the phone | Finder says that files aren't shared | failed at first: folders loaded forever |
+| Switch the file plugin off on the phone | the phone disappears from Finder, Settings says why | failed at first: folders loaded forever |
 | Switch it on again | files are back within about 20 seconds | failed at first: the message stayed |
-| Name in the sidebar | the device's | failed at first: only "IDK Connect" |
+| Name in the sidebar | "IDK Connect" and the device's | failed at first: only "IDK Connect". Passed with a second, hidden entry |
 | Open a photo | opens | |
 | Open a PDF from another app's Open dialog | opens | |
 | Copy a video over 500 MB to the Mac | progress, whole file | |

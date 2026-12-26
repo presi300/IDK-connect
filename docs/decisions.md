@@ -201,8 +201,9 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - F8: Devices are added to Finder only once the list of paired ones is loaded - before that all would be removed, with everything downloaded.
 - F9: File IDs start at the time the list was made - a new list never gives an old ID to another file, because Finder would open the wrong one.
 - F10: The extension is connected only while the device is - whether macOS would allow more isn't known, and trying every 30 seconds would fill the log.
-- F11: If the phone is connected but doesn't share its files, its folders in Finder stop loading and macOS says why. It is asked again every 10 seconds for a while and then every minute, because it doesn't say when it shares them again. Folders that macOS knows already stay visible: removing the device instead would also delete what was downloaded.
+- F11: If the phone is connected but doesn't share its files, it is hidden in Finder, and Settings says why. Hiding deletes nothing, removing would delete what was downloaded. If it answers that a permission is missing, it stays visible and macOS says so, because the user has to do something there. It is asked again every 10 seconds for a while and then every minute, because it doesn't say when it shares them again.
 - F12: A folder that takes long to read is looked at less often than every 10 seconds, so that the phone isn't busy all the time.
+- F13: With a single entry, Finder shows only the app's name. A second one that is hidden and empty makes it show "IDK Connect" and the device's name. macOS always puts the app's name first - cost: one more entry behind the scenes, and an empty folder in macOS's CloudStorage folder.
 
 Known and left for later:
 

@@ -26,6 +26,8 @@ public enum FinderBridge {
   public static let version = 1
   public static let serviceName = "dev.idkconnect.mac.files.service"
   public static let root = "root"
+  /// The domain that is always empty and hidden.
+  public static let helper = "helper"
   /// Asked for like a folder: all that is known, wherever it is.
   public static let everything = "everything"
 
