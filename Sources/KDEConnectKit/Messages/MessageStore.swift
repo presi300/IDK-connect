@@ -41,7 +41,7 @@ public struct MessageStore: Sendable {
   }
 
   private struct Known: Sendable {
-    var messages: [TextMessage.ID: (message: TextMessage, stamp: Int)] = [:]
+    var messages: [TextMessage.ID: (message: TextMessage, stamp: Int, came: Date)] = [:]
     var hasOlder = true, isLoaded = false
     var openedUpTo = Int64.min
   }
@@ -68,9 +68,9 @@ public struct MessageStore: Sendable {
   // MARK: What the device has
 
   /// What came by itself, or as part of the list.
-  public mutating func add(_ messages: [TextMessage]) {
+  public mutating func add(_ messages: [TextMessage], now: Date = .now) {
     stamp += 1
-    for message in messages { insert(message) }
+    for message in messages { insert(message, now) }
     finish(Set(messages.map(\.id.conversation)))
   }
 
@@ -88,13 +88,13 @@ public struct MessageStore: Sendable {
     conversation.isLoaded = true
     known[id] = conversation
     stamp += 1
-    for message in page { insert(message) }
+    for message in page { insert(message, .now) }
     finish([id])
   }
 
-  private mutating func insert(_ message: TextMessage) {
+  private mutating func insert(_ message: TextMessage, _ now: Date) {
     let old = known[message.id.conversation]?.messages[message.id]
-    known[message.id.conversation, default: Known()].messages[message.id] = (message, old?.stamp ?? stamp)
+    known[message.id.conversation, default: Known()].messages[message.id] = (message, old?.stamp ?? stamp, old?.came ?? now)
     match(message)
   }
 
@@ -154,6 +154,37 @@ public struct MessageStore: Sendable {
   }
 
   public mutating func removeAll() { self = MessageStore() }
+
+  // MARK: Finding
+
+  /// The conversations with this in a name, a number or a message, newest first. It ignores accents, and upper and lower case.
+  public func search(_ text: String, names: ContactBook) -> [Int64] {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return conversations.map(\.id) }
+    func fits(_ whole: String) -> Bool { whole.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    // The 0 or 00 at the start is missing in a number with a country code.
+    let digits = text.allSatisfy { $0.isNumber || " +-()/.".contains($0) } ? String(text.filter(\.isNumber).drop { $0 == "0" }) : ""
+    return conversations.filter { conversation in
+      conversation.addresses.contains { address in
+        fits(address) || names.name(for: address).map(fits) == true || (!digits.isEmpty && address.filter(\.isNumber).contains(digits))
+      } || conversation.messages.contains { fits($0.text) }
+    }.map(\.id)
+  }
+
+  /// The conversation of a message that a notification was about. nil if that isn't certain.
+  public func conversation(of text: String, shownAt date: Date) -> Int64? {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
+    func isClose(_ one: Date, _ limit: TimeInterval, to other: Date) -> Bool { abs(one.timeIntervalSince(other)) <= limit }
+    let found = known.filter { _, conversation in
+      conversation.messages.values.contains { message, _, came in
+        // The device's clock may be a little wrong. When it came here only counts if it was new by then.
+        message.state == .received && (isClose(message.date, 60, to: date) || (isClose(came, 60, to: date) && isClose(came, 600, to: message.date)))
+          && message.text.trimmingCharacters(in: .whitespacesAndNewlines) == text
+      }
+    }
+    return found.count == 1 ? found.first?.key : nil
+  }
 
   // MARK: Sending
 

@@ -60,7 +60,7 @@ struct ConversationView: View {
         ForEach(rows) { row in
           switch row {
           case .time(let date): Text(MessageText.long(date)).font(.caption).foregroundStyle(Color.quiet).padding(.top, 10)
-          case .message(let message, let sender): MessageBubble(message: message, sender: sender)
+          case .message(let message, let sender): MessageBubble(model: model, message: message, sender: sender)
           case .outgoing(let message): OutgoingBubble(model: model, message: message)
           }
         }
@@ -131,6 +131,7 @@ private struct Balloon<Content: View>: View {
 }
 
 struct MessageBubble: View {
+  let model: MessagesModel
   let message: TextMessage
   let sender: String?
   private var isMine: Bool { message.state != .received }
@@ -139,7 +140,7 @@ struct MessageBubble: View {
     Side(isMine: isMine) {
       if let sender { Text(sender).font(.caption).foregroundStyle(Color.quiet).padding(.leading, 12).padding(.top, 4) }
       ForEach(message.files, id: \.part) { file in
-        Balloon(isMine: isMine) { Label(MessageText.kind(file), systemImage: file.kind.hasPrefix("image/") ? "photo" : "doc") }
+        FileBubble(model: model, message: message, file: file, isMine: isMine)
       }
       if !message.text.isEmpty { Balloon(isMine: isMine) { Text(MessageText.linked(message.text)).textSelection(.enabled) } }
       switch message.state {
@@ -149,6 +150,74 @@ struct MessageBubble: View {
       }
     }
     .help(message.date.formatted(date: .long, time: .shortened))
+  }
+}
+
+private struct FileBubble: View {
+  let model: MessagesModel
+  let message: TextMessage
+  let file: TextMessage.File
+  let isMine: Bool
+  private var isPicture: Bool { file.kind.hasPrefix("image/") }
+
+  var body: some View {
+    let state = model.fileState(file, of: message)
+    if isPicture {
+      Button { Task { await model.view(file, of: message) } } label: {
+        if let preview = model.preview(file, of: message) {
+          Image(nsImage: preview).resizable().scaledToFit().frame(maxWidth: 220, maxHeight: 220).clipShape(.rect(cornerRadius: 14))
+        } else { Balloon(isMine: isMine) { Label("Picture", systemImage: "photo") } }
+      }
+      .buttonStyle(.plain).accessibilityLabel("Picture").help("Show the whole picture")
+      .contextMenu { Button("Save to Downloads", action: save) }
+    } else {
+      Balloon(isMine: isMine) { Label(MessageText.kind(file), systemImage: "doc") }
+      if state == nil { Button("Save to Downloads", action: save).controlSize(.small) }
+    }
+    FileStateLine(model: model, state: state, tryAgain: isPicture ? nil : { save() })
+  }
+  private func save() { Task { await model.save(file, of: message) } }
+}
+
+private struct FileStateLine: View {
+  let model: MessagesModel
+  let state: MessagesModel.FileState?
+  var tryAgain: (() -> Void)?
+
+  var body: some View {
+    HStack(spacing: 6) {
+      switch state {
+      case .loading: ProgressView().controlSize(.mini); Text("Loading…").foregroundStyle(Color.quiet)
+      case .saved(let url): Text("Saved to Downloads").foregroundStyle(Color.quiet); Button("Show in Finder") { model.showInFinder(url) }.controlSize(.small)
+      case .failed(let line): WarningText(text: line); if let tryAgain { Button("Try Again", action: tryAgain).controlSize(.small) }
+      case nil: EmptyView()
+      }
+    }
+    .font(.caption)
+  }
+}
+
+/// One picture as large as the window allows.
+struct PictureView: View {
+  let model: MessagesModel
+  let viewed: MessagesModel.Viewed
+
+  var body: some View {
+    let state = model.fileState(viewed.file, of: viewed.message)
+    VStack(spacing: 0) {
+      HStack {
+        Button("Back", systemImage: "chevron.left") { model.closeViewer() }.keyboardShortcut(.cancelAction)
+        Spacer()
+        FileStateLine(model: model, state: state)
+        Button("Save to Downloads") { Task { await model.save(viewed.file, of: viewed.message) } }.disabled(state == .loading)
+      }
+      .padding(12)
+      Divider()
+      Group {
+        if let image = viewed.image { Image(nsImage: image).resizable().scaledToFit().accessibilityLabel("Picture") } else { Color.clear }
+      }
+      .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
   }
 }
 

@@ -90,8 +90,7 @@ final class LocalNotifier: NSObject, AppNotifier, NotificationPresenter, CallPre
       return
     }
     if let response = BannerResponse(action: response.actionIdentifier, text: (response as? UNTextInputNotificationResponse)?.userText,
-                                     content: request.content, identifier: request.identifier) {
-      if response.choice == .open { await openPanel() }
+                                     content: request.content, identifier: request.identifier, shownAt: response.notification.date) {
       await pass(on: response)
     } else if response.actionIdentifier == UNNotificationDefaultActionIdentifier, request.identifier.hasPrefix(Self.transferPrefix) || request.identifier.hasPrefix(Self.sharePrefix) {
       if request.content.userInfo["panel"] != nil { await openPanel() }

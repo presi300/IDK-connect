@@ -4,11 +4,15 @@ import SwiftUI
 import Testing
 @testable import IDKConnect
 
-private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type: Int64 = 1, unread: Bool = false, from addresses: [String] = ["+359888123456"], _ text: String, picture: Bool = false) -> TextMessage {
+private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type: Int64 = 1, unread: Bool = false, from addresses: [String] = ["+359888123456"], _ text: String, picture: Bool = false, preview: Data? = nil) -> TextMessage {
   var item: [String: JSONValue] = [
     "_id": .int(id), "thread_id": .int(conversation), "date": .int(time), "type": .int(type), "read": .int(unread ? 0 : 1), "body": .string(text),
     "addresses": .array(addresses.map { .object(["address": .string($0)]) })]
-  if picture { item["attachments"] = .array([.object(["part_id": .int(1), "mime_type": .string("image/jpeg"), "unique_identifier": .string("P")])]) }
+  if picture {
+    var file: [String: JSONValue] = ["part_id": .int(1), "mime_type": .string("image/jpeg"), "unique_identifier": .string("P")]
+    if let preview { file["encoded_thumbnail"] = .string(preview.base64EncodedString()) }
+    item["attachments"] = .array([.object(file)])
+  }
   return TextMessage.all(in: Packet(type: "kdeconnect.sms.messages", body: ["version": .int(2), "messages": .array([.object(item)])]))[0]
 }
 
@@ -21,7 +25,8 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
     #expect(short(60) == "22:12")
     #expect(short(86_400) == "Mon")
     #expect(short(6 * 86_400) == "Wed")
-    #expect(short(7 * 86_400) == "07/11/2023")
+    #expect(short(7 * 86_400) == "7 Nov")
+    #expect(short(400 * 86_400) == "10/10/2022")
   }
 
   @Test func onlyWebAddressesAreLinks() {
@@ -79,26 +84,32 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
     #expect(abs(fromTheEnd()) < 60, "\(fromTheEnd())")
     #expect(model.store.conversation(7)?.messages.count == 50)
 
+    func press(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+      try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
     var field: NSTextView? { window.firstResponder as? NSTextView }
     // The window isn't in front, so SwiftUI may not put the cursor there by itself.
     try await soon("the field") {
       if field == nil, let text = views(NSTextField.self, in: content).last(where: \.isEditable) { window.makeFirstResponder(text) }
       return field != nil
     }
-    func press(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
-      window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                                     characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
-    }
     field?.insertText("Hi", replacementRange: NSRange(location: NSNotFound, length: 0))
     try await soon("typed") { model.drafts[.conversation(7)] == "Hi" }
-    try press("\r", 36, .option)
+    window.sendEvent(try press("\r", 36, .option))
     try await soon("a new line") { model.drafts[.conversation(7)]?.hasPrefix("Hi\n") == true }
     field?.insertText("there", replacementRange: NSRange(location: NSNotFound, length: 0))
     try await soon("typed") { model.drafts[.conversation(7)] == "Hi\nthere" }
-    try press("\r", 36)
+    window.sendEvent(try press("\r", 36))
     try await soon("sent") { model.store.outgoing.map(\.text) == ["Hi\nthere"] }
     try await soon("cleared") { field?.string == "" }
     #expect(model.drafts.isEmpty)
+    #expect(window.performKeyEquivalent(with: try press("f", 3, .command)), "Find")
+    #expect(window.performKeyEquivalent(with: try press("n", 45, .command)), "New message")
+    #expect(model.isWritingNew)
+    model.select(.conversation(7))
+    try await soon("back") { (scroll()?.documentView?.frame.height ?? 0) > 1000 }
+    try await Task.sleep(for: .milliseconds(300))
 
     // New ones show at once if the user is at the end.
     func arrive(_ id: Int64) async throws {
@@ -133,40 +144,56 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
   }
 }
 
+private enum MacPicture {
+  static func sunset() -> Data? {
+    let image = NSImage(size: NSSize(width: 300, height: 200), flipped: false) { area in
+      NSGradient(colors: [.systemPurple, .systemOrange])?.draw(in: area, angle: 90)
+      NSColor.systemYellow.setFill()
+      NSBezierPath(ovalIn: NSRect(x: 110, y: 60, width: 80, height: 80)).fill()
+      return true
+    }
+    return image.tiffRepresentation.flatMap(NSBitmapImageRep.init)?.representation(using: .jpeg, properties: [:])
+  }
+}
+
 /// IDK_PICTURES=<folder> scripts/test --filter MessagesPictures
 @MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["IDK_PICTURES"] != nil)) struct MessagesPictures {
   @Test func draw() async throws {
     let folder = URL(filePath: ProcessInfo.processInfo.environment["IDK_PICTURES"]!), now = Packet.currentID()
+    let photo = try #require(MacPicture.sunset())
     func model() throws -> MessagesModel {
       let model = MessagesModel(deviceID: "a", deviceName: "Nothing Phone 2a") { _, address, _ in if address.hasSuffix("56") { throw ManagerError.notConfirmed } }
       let ann = [
         text(1, at: now - 90_000_123, "Do you want to come over on Saturday? We found the old projector, and Bo has the slides from 2009."),
         text(2, at: now - 89_000_123, type: 2, "Yes! Shall I bring anything?"),
-        text(3, at: now - 600_123, "Just yourself. Here's the way: https://example.com/map/12"), text(4, at: now - 500_123, "", picture: true),
+        text(3, at: now - 600_123, "Just yourself. Here's the way: https://example.com/map/12"), text(4, at: now - 500_123, "", picture: true, preview: photo),
         text(5, at: now - 400_123, type: 2, "Looks great, see you then")]
       let bank = [text(1, in: 8, at: now - 30_000_123, unread: true, from: ["Test Bank"], "Your code is 123456. Never tell it to anyone.")]
       let group = [text(1, in: 9, at: (now / 1000 - 200_000) * 1000, from: ["+359888000001", "+359888000002"], "Who brings the cake?"), text(2, in: 9, at: (now / 1000 - 199_900) * 1000, from: ["+359888000002", "+359888000001"], "Me")]
       let others = (0..<12).map { text(1, in: 20 + $0, at: now - 400_000_123 - $0 * 90_000_000, from: ["+35988811000\($0)"], "An older message that is too long to fit into one line of the list") }
-      model.connected(MessagesLine(page: { id, _ in id == 7 ? ann : id == 8 ? bank : id == 9 ? group : [] }, file: { _ in [] }, askAgain: {}))
+      model.connected(MessagesLine(page: { id, _ in id == 7 ? ann : id == 8 ? bank : id == 9 ? group : [] }, file: { _ in Array(photo) }, askAgain: {}))
       model.handle(.messages(ann + bank + group + others))
-      model.handle(.contacts(["1": ContactCard("FN:Ann Example\r\nTEL:0888123456")!, "2": ContactCard("FN:Bo Example\r\nTEL:0888000001")!, "3": ContactCard("FN:Cleo Example\r\nTEL:0888000002")!]))
+      model.handle(.contacts(["1": ContactCard("FN:Ann Example\r\nTEL:0888123456")!, "2": ContactCard("FN:Bo Example\r\nTEL:0888000001\r\nPHOTO;ENCODING=BASE64;JPEG:\(photo.base64EncodedString())\r\n\r\n")!, "3": ContactCard("FN:Cleo Example\r\nTEL:0888000002")!]))
       model.select(.conversation(7))
       return model
     }
-    let talk = try model(), group = try model(), new = try model()
+    let talk = try model(), group = try model(), new = try model(), search = try model(), whole = try model()
     try await Task.sleep(for: .milliseconds(100))
     talk.setDraft("On my way", for: .conversation(7))
     talk.sendDraft(to: .conversation(7))
     talk.setDraft(String(repeating: "This is long. ", count: 14), for: .conversation(7))
     group.select(.conversation(9))
     new.isWritingNew = true
+    search.searchText = "slides"
+    let sent = try #require(whole.store.conversation(7)?.messages.first { !$0.files.isEmpty })
+    await whole.view(sent.files[0], of: sent)
     try await Task.sleep(for: .milliseconds(100))
-    for (name, model) in [("talk", talk), ("group", group), ("new", new)] {
+    for (name, model) in [("talk", talk), ("group", group), ("new", new), ("search", search), ("whole", whole)] {
       for (mode, dark) in [("light", false), ("dark", true)] {
         let content = HStack(spacing: 0) {
           ConversationList(model: model).frame(width: 250)
           Divider()
-          if model.isWritingNew { NewMessageView(model: model) } else { ConversationView(model: model, target: model.selection!) }
+          if let viewed = model.viewed { PictureView(model: model, viewed: viewed) } else if model.isWritingNew { NewMessageView(model: model) } else { ConversationView(model: model, target: model.selection!) }
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: content.frame(width: 760, height: 520).background(Color(nsColor: .windowBackgroundColor))))
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

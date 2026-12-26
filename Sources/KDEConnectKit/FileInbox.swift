@@ -51,6 +51,15 @@ public actor FileInbox {
     let file = incoming.appending(path: Self.prefix + UUID().uuidString)
     return IncomingFile(file: file, descriptor: try create(file), name: receivedName(name), downloads: downloads)
   }
+
+  public func save(_ bytes: [UInt8], name: String, modified: Date?) async throws -> URL {
+    let file = try begin(name: name, size: Int64(bytes.count))
+    do { try await file.write(ByteBuffer(bytes: bytes)) } catch {
+      await file.discard()
+      throw error
+    }
+    return try await file.finish(modified: modified)
+  }
 }
 
 /// A file that is arriving.

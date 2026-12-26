@@ -351,6 +351,14 @@ public actor Transfers {
     }
   }
 
+  /// Puts something that is here already into Downloads.
+  public func save(_ bytes: [UInt8], name: String, modified: Date?) async throws(TransferError) -> URL {
+    do { return try await inbox.save(bytes, name: name, modified: modified) }
+    catch InboxError.noAccess { throw .noAccessToDownloads }
+    catch InboxError.diskFull { throw .diskFull }
+    catch { throw .cannotSave }
+  }
+
   private func reason(_ error: any Error, _ deviceID: String) async -> TransferError {
     switch error {
     case let error as TransferError: return error

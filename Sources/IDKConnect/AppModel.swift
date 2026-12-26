@@ -654,7 +654,7 @@ import Observation
   /// Does what the user chose in a banner. That may have started the app, so the phone gets a moment to connect.
   func respond(to response: BannerResponse) async {
     switch response.choice {
-    case .open: selectedID = response.device
+    case .open: await open(response)
     case .dismiss:
       await wait(for: patience.connection) { current(response.notification, response.device) != nil }
       guard current(response.notification, response.device)?.isClearable == true else { return }
@@ -675,6 +675,21 @@ import Observation
       await notifier.notify(title: "Your reply may not have arrived", body: "Open IDK Connect to try again.", id: LocalNotifier.unsentPrefix + reply.id.uuidString)
     }
   }
+
+  /// Opens the conversation if it was about a text message, else the panel.
+  private func open(_ response: BannerResponse) async {
+    selectedID = response.device
+    let conversation = { [self] in messages[response.device]?.store.conversation(of: response.text, shownAt: response.shownAt) }
+    if readsMessages(response.device) {
+      // The click may have started the app, before the device has sent its list.
+      await wait(for: patience.list) { conversation() != nil || !readsMessages(response.device) || messages[response.device]?.hasList == true }
+    }
+    guard readsMessages(response.device), let model = messages[response.device], let id = conversation() else { return openPanel() }
+    closePanel()
+    model.select(.conversation(id))
+    openMessagesWindow(model)
+  }
+  private func readsMessages(_ id: String) -> Bool { snapshot.devices.first { $0.id == id }?.settings.readsMessages == true }
 
   /// What was being typed is kept when its notification goes away.
   private func rescueDrafts(from old: ManagerSnapshot) {
@@ -874,6 +889,8 @@ import Observation
   private func messagesModel(for id: String, name: String) -> MessagesModel {
     if let model = messages[id] { return model }
     let model = MessagesModel(deviceID: id, deviceName: name) { [manager] in try await manager.sendMessage($0, to: $1, sim: $2, on: id) }
+    model.saveFile = { [transferrer] in try await transferrer.save($0, name: $1, modified: $2) }
+    model.showInFinder = { [opener] in opener.reveal([$0]) }
     messages[id] = model
     return model
   }

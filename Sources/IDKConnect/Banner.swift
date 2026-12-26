@@ -35,18 +35,21 @@ struct BannerResponse: Equatable, Sendable {
   let text: String
   let replyID: String?
   let choice: Choice
+  /// When the banner came up.
+  let shownAt: Date
 
-  init(device: String, notification: String, title: String, text: String = "", replyID: String?, choice: Choice) {
+  init(device: String, notification: String, title: String, text: String = "", replyID: String?, choice: Choice, shownAt: Date = .distantPast) {
     self.device = device
     self.notification = notification
     self.title = title
     self.text = text
     self.replyID = replyID
     self.choice = choice
+    self.shownAt = shownAt
   }
 
   /// nil for anything that isn't about a phone's notification.
-  init?(action: String, text: String?, content: UNNotificationContent, identifier: String) {
+  init?(action: String, text: String?, content: UNNotificationContent, identifier: String, shownAt: Date = .distantPast) {
     guard let banner = BannerID(identifier: identifier) else { return nil }
     switch action {
     case UNNotificationDefaultActionIdentifier: choice = .open
@@ -59,6 +62,7 @@ struct BannerResponse: Equatable, Sendable {
     }
     (device, notification, title, self.text) = (banner.device, banner.notification, content.title, content.body)
     replyID = content.userInfo[Banner.replyKey] as? String
+    self.shownAt = shownAt
   }
 }
 

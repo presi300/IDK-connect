@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import KDEConnectKit
 import Observation
 
@@ -31,11 +31,14 @@ struct MessagesLine: Sendable {
   private(set) var failedPage: Int64?
   private(set) var isLoadingOlder = false
   private(set) var drafts: [Target: String] = [:]
-  var isWritingNew = false
+  var isWritingNew = false { didSet { if isWritingNew { viewed = nil } } }
+  var searchText = ""
   /// Whether the user is looking at the window.
   var isInFront = false { didSet { if isInFront { markRead() } } }
   private var line: MessagesLine?
   private var isSilent = false
+  /// Whether the device has told all it has, or nothing at all.
+  private(set) var hasList = false
   private var contactsSilent = false
   @ObservationIgnored private var fresh: Set<Int64> = []
   @ObservationIgnored private let send: Send
@@ -60,7 +63,7 @@ struct MessagesLine: Sendable {
 
   func connected(_ line: MessagesLine) {
     self.line = line
-    (isSilent, contactsSilent, fresh) = (false, false, [])
+    (isSilent, contactsSilent, fresh, hasList) = (false, false, [], false)
     reloadSelection()
   }
 
@@ -72,11 +75,13 @@ struct MessagesLine: Sendable {
       store.add(messages)
       afterChange()
     case .listEnded:
+      hasList = true
       reloadSelection()
-    case .silent: isSilent = true
+    case .silent: (isSilent, hasList) = (true, true)
     case .contacts(let cards):
       contactsSilent = false
       contacts.set(cards)
+      pictures = [:]
     case .contactsSilent: contactsSilent = true
     case .stopped:
       line = nil
@@ -133,6 +138,7 @@ struct MessagesLine: Sendable {
     guard let target else { selection = nil; return }
     isWritingNew = false
     if selection != target {
+      viewed = nil
       selection = target
       failedPage = nil
     }
@@ -180,6 +186,102 @@ struct MessagesLine: Sendable {
     let stamp = store.stamp
     guard let page = try? await line.page(id, oldest), isConnected else { return }
     store.addPage(page, of: id, before: oldest, asked: MessagesHandler.pageSize, since: stamp)
+  }
+
+  /// All of them, unless the user searches.
+  var found: [MessageStore.Conversation] {
+    guard isSearching else { return store.conversations }
+    let ids = Set(store.search(searchText, names: contacts))
+    return store.conversations.filter { ids.contains($0.id) }
+  }
+  var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+  // MARK: Pictures and files
+
+  struct FileID: Hashable { let message: TextMessage.ID, part: Int64 }
+  enum FileState: Equatable { case loading, saved(URL), failed(String) }
+  /// The picture that is shown whole.
+  struct Viewed {
+    let id: FileID
+    let file: TextMessage.File
+    let message: TextMessage
+    var image: NSImage?
+    var bytes: [UInt8]?
+  }
+  private(set) var viewed: Viewed?
+  private var fileStates: [FileID: FileState] = [:]
+  /// Puts it into Downloads.
+  @ObservationIgnored var saveFile: @Sendable (_ bytes: [UInt8], _ name: String, _ date: Date) async throws -> URL = { _, _, _ in throw TransferError.cannotSave }
+  @ObservationIgnored var showInFinder: (URL) -> Void = { _ in }
+  @ObservationIgnored private var fetching: [FileID: Task<[UInt8], any Error>] = [:]
+  @ObservationIgnored private var pictures: [String: NSImage?] = [:]
+  @ObservationIgnored private var previews: [FileID: NSImage?] = [:]
+
+  func fileState(_ file: TextMessage.File, of message: TextMessage) -> FileState? { fileStates[FileID(message: message.id, part: file.part)] }
+
+  /// Of a contact.
+  func picture(for address: String) -> NSImage? {
+    // Also when it is known already, so that the view notices new contacts.
+    _ = contacts.count
+    if let known = pictures[address] { return known }
+    let picture = contacts.picture(for: address).flatMap { MessagePictures.image($0, longestSide: 64) }
+    pictures[address] = .some(picture)
+    return picture
+  }
+  func preview(_ file: TextMessage.File, of message: TextMessage) -> NSImage? {
+    guard let bytes = file.preview else { return nil }
+    let id = FileID(message: message.id, part: file.part)
+    if let known = previews[id] { return known }
+    if previews.count >= 300 { previews = [:] }
+    let preview = MessagePictures.image(bytes, longestSide: 440)
+    previews[id] = .some(preview)
+    return preview
+  }
+
+  func view(_ file: TextMessage.File, of message: TextMessage) async {
+    let id = FileID(message: message.id, part: file.part)
+    guard viewed?.id != id || viewed?.bytes == nil else { return }
+    viewed = Viewed(id: id, file: file, message: message, image: preview(file, of: message))
+    guard let bytes = await bytes(of: file, id), viewed?.id == id else { return }
+    viewed?.bytes = bytes
+    let image = await Task.detached { MessagePictures.image(bytes, longestSide: 3000) }.value
+    guard viewed?.id == id else { return }
+    if let image { viewed?.image = image } else { fileStates[id] = .failed("This picture can't be shown here. You can save it.") }
+  }
+  func closeViewer() { viewed = nil }
+
+  func save(_ file: TextMessage.File, of message: TextMessage) async {
+    let id = FileID(message: message.id, part: file.part)
+    guard let bytes = await bytes(of: file, id) else { return }
+    do { fileStates[id] = .saved(try await saveFile(bytes, MessagePictures.fileName(kind: file.kind, date: message.date), message.date)) }
+    catch { fileStates[id] = .failed(transferProblem(error as? TransferError ?? .cannotSave)) }
+  }
+
+  /// nil if it can't be had, which its state then says.
+  private func bytes(of file: TextMessage.File, _ id: FileID) async -> [UInt8]? {
+    if let viewed, viewed.id == id, let bytes = viewed.bytes { return bytes }
+    guard let line else {
+      fileStates[id] = .failed("\(deviceName) isn't connected.")
+      return nil
+    }
+    fileStates[id] = .loading
+    let task = fetching[id] ?? Task { try await line.file(file) }
+    fetching[id] = task
+    defer { fetching[id] = nil }
+    do {
+      let bytes = try await task.value
+      if fileStates[id] == .loading { fileStates[id] = nil }
+      return bytes
+    } catch {
+      let line = switch error {
+      case MessagesError.silent: "\(deviceName) didn't send it."
+      case PayloadError.tooLarge: "It's larger than 25 MB."
+      case MessagesError.notConnected, ManagerError.notConnected: "\(deviceName) isn't connected."
+      default: "It didn't arrive completely."
+      }
+      fileStates[id] = .failed(line)
+      return nil
+    }
   }
 
   // MARK: Writing

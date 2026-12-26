@@ -39,6 +39,13 @@ struct FileInboxTests {
     #expect(quarantine?["LSQuarantineAgentName"] as? String == "IDK Connect")
   }
 
+  @Test func aWholeFileAtOnce() async throws {
+    let first = try await inbox.save(Array("Hello".utf8), name: "a.txt", modified: nil), second = try await inbox.save([], name: "a.txt", modified: nil)
+    #expect(try String(contentsOf: first, encoding: .utf8) == "Hello" && second != first && names(downloads).count == 2 && names(incoming).isEmpty)
+    await #expect(throws: InboxError.diskFull) { try await inbox.save([UInt8](repeating: 0, count: 101_000_000), name: "b", modified: nil) }
+    #expect(names(incoming).isEmpty)
+  }
+
   @Test func futureDatesAreIgnored() async throws {
     let url = try await save("a.txt", "a", modified: .now + 86_400)
     #expect(try #require(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) <= .now)

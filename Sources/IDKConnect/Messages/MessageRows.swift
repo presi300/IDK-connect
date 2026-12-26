@@ -30,10 +30,11 @@ enum MessageRow: Identifiable, Equatable {
 }
 
 enum MessageText {
-  /// Today the time, in the last week the day, else the date.
+  /// Today the time, in the last week the day, else the date, with the year only if it is another one.
   static func short(_ date: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
-    var style = days == 0 ? Date.FormatStyle(date: .omitted, time: .shortened) : (1..<7).contains(days) ? Date.FormatStyle().weekday(.abbreviated) : Date.FormatStyle(date: .numeric, time: .omitted)
+    var style = days == 0 ? Date.FormatStyle(date: .omitted, time: .shortened) : (1..<7).contains(days) ? Date.FormatStyle().weekday(.abbreviated)
+      : calendar.isDate(date, equalTo: now, toGranularity: .year) ? Date.FormatStyle().day().month(.abbreviated) : Date.FormatStyle(date: .numeric, time: .omitted)
     (style.locale, style.calendar, style.timeZone) = (locale, calendar, calendar.timeZone)
     return date.formatted(style)
   }
@@ -61,13 +62,21 @@ enum MessageText {
     let shown = text.isEmpty ? message.files.first.map(kind) ?? "" : text
     return message.state == .received || shown.isEmpty ? shown : "You: \(shown)"
   }
-  static func kind(_ file: TextMessage.File) -> String {
-    switch file.kind.split(separator: "/").first {
+  static func kind(_ file: TextMessage.File) -> String { kind(file.kind) }
+  static func kind(_ kind: String) -> String {
+    switch kind.split(separator: "/").first {
     case "image": "Picture"
     case "video": "Video"
     case "audio": "Sound"
     default: "File"
     }
+  }
+
+  /// For a contact without a picture. nil for a number.
+  static func initials(_ name: String) -> String? {
+    let words = name.split(separator: " ").filter { $0.first?.isLetter == true }
+    guard let first = words.first?.first else { return nil }
+    return (String(first) + (words.count > 1 ? words.last!.prefix(1) : "")).uppercased()
   }
 
   static func label(title: String, text: String, time: String, isUnread: Bool, hasProblem: Bool) -> String {

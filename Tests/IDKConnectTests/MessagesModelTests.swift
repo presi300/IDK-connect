@@ -308,6 +308,72 @@ private func message(_ id: Int64, in conversation: Int64 = 7, at time: Int64, ty
     #expect(app.model.messages.isEmpty)
   }
 
+  /// A picture on its way through the real app, up to Downloads (here a folder of the test).
+  @Test func savingAFile() async throws {
+    let phone = try phone(), messages = SimulatedMessages(phone)
+    await messages.addFile("P", [1, 2, 3])
+    await messages.add("", in: 7, from: ["+359888123456"], at: base, files: [("P", "image/jpeg", nil)])
+    await messages.start()
+    _ = try await phone.start()
+    try await app.start(phone, settings: on)
+    let id = await phone.identity.id
+    try await app.soon("the list") { app.model.messages[id]?.store.conversations.count == 1 }
+    let model = try #require(app.model.messages[id]), message = try #require(model.store.conversation(7)?.messages.first)
+    await model.save(message.files[0], of: message)
+    guard case .saved(let url)? = model.fileState(message.files[0], of: message) else { Issue.record("not saved"); return }
+    #expect(url.deletingLastPathComponent().path == app.downloads.path && url.pathExtension == "jpg")
+    #expect(try Data(contentsOf: url) == Data([1, 2, 3]))
+    model.showInFinder(url)
+    #expect(app.opener.files == [[url.lastPathComponent]])
+    await app.stop(phone)
+  }
+
+  @Test func aClickOnANotification() async throws {
+    let phone = try phone(), messages = SimulatedMessages(phone)
+    await messages.add("Hello", in: 7, from: ["+359888123456"], at: base)
+    await messages.start()
+    _ = try await phone.start()
+    try await app.start(phone, settings: on)
+    let id = await phone.identity.id
+    var opened: [String] = []
+    app.model.openPanel = { opened.append("panel") }
+    app.model.openMessagesWindow = { opened.append("messages \($0.selection == .conversation(8))") }
+    func click(_ text: String, _ date: Date = .now) async { await app.model.respond(to: BannerResponse(device: id, notification: "n", title: "Ann", text: text, replyID: nil, choice: .open, shownAt: date)) }
+    try await app.soon("the list") { app.model.messages[id]?.store.conversations.count == 1 }
+    try await messages.receive("Are you there?", in: 8, from: "+359888000000")
+    try await app.soon("the message") { app.model.messages[id]?.store.conversations.count == 2 }
+    await click("Are you there?")
+    await click("Something else")
+    await click("Are you there?", .now - 600)
+    #expect(opened == ["messages true", "panel", "panel"])
+    // Off: always the panel.
+    app.model.setReadsMessages(false, for: try #require(app.model.snapshot.devices.first { $0.id == id }))
+    try await app.soon("off") { app.model.snapshot.devices.first { $0.id == id }?.settings.readsMessages == false }
+    await click("Are you there?")
+    #expect(opened.last == "panel" && opened.count == 4)
+    await app.stop(phone)
+  }
+
+  /// The click started the app.
+  @Test func aClickBeforeTheList() async throws {
+    let phone = try phone(), messages = SimulatedMessages(phone)
+    await messages.start()
+    _ = try await phone.start()
+    try await app.start(phone, settings: on)
+    let id = await phone.identity.id
+    var opened: [String] = []
+    app.model.openPanel = { opened.append("panel") }
+    app.model.openMessagesWindow = { _ in opened.append("messages") }
+    app.model.patience.list = .seconds(3)
+    let click = Task { await app.model.respond(to: BannerResponse(device: id, notification: "n", title: "Ann", text: "Hi", replyID: nil, choice: .open, shownAt: .now)) }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(opened.isEmpty)
+    try await messages.receive("Hi", in: 8, from: "+359888000000")
+    await click.value
+    #expect(opened == ["messages"])
+    await app.stop(phone)
+  }
+
   @Test func reconnecting() async throws {
     let phone = try phone(), messages = SimulatedMessages(phone)
     await messages.add("Hello", in: 7, from: ["+359888123456"], at: base)
