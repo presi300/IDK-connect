@@ -201,7 +201,7 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - F8: Devices are added to Finder only once the list of paired ones is loaded - before that all would be removed, with everything downloaded.
 - F9: File IDs start at the time the list was made - a new list never gives an old ID to another file, because Finder would open the wrong one.
 - F10: The extension is connected only while the device is - whether macOS would allow more isn't known, and trying every 30 seconds would fill the log.
-- F11: If the phone is connected but doesn't share its files, its folders in Finder stop loading and macOS says why. It is asked again when the panel opens, when it reconnects, or when it says that its server isn't running, which it does as the plugin starts.
+- F11: If the phone is connected but doesn't share its files, its folders in Finder stop loading and macOS says why. It is asked again every 10 seconds for a while and then every minute, because it doesn't say when it shares them again. Folders that macOS knows already stay visible: removing the device instead would also delete what was downloaded.
 - F12: A folder that takes long to read is looked at less often than every 10 seconds, so that the phone isn't busy all the time.
 
 Known and left for later:

@@ -55,7 +55,7 @@ actor FinderDevices {
   }
   /// The shelf, once it is made.
   private final class Kept: Sendable { let value = Mutex<Shelf?>(nil) }
-  private static let attempts = 30, longestPause = Duration.seconds(30)
+  private static let attempts = 30, quickTries = 30, longestPause = Duration.seconds(30)
 
   private let domains: any FinderDomains
   private let clock: any Clock<Duration>
@@ -193,22 +193,30 @@ actor FinderDevices {
   }
 
   private func follow(_ id: String, _ name: String, _ shelf: Shelf, _ states: AsyncStream<State>) async {
-    var last: State?, serving: Task<Void, Never>?, looking: Task<Void, Never>?
+    var last: State?, serving: Task<Void, Never>?, looking: Task<Void, Never>?, asking: Task<Void, Never>?
     for await state in states where state != last {
       looking?.cancel()
       serving?.cancel()
+      asking?.cancel()
       switch state {
       case .here:
         await domains.setAway(id: id, because: nil)
-        // After a refusal, the look that found it working again is still going on.
-        if last != .refusing { looking = Task { await shelf.connected() } }
+        looking = Task { await shelf.connected() }
         serving = Task { [serving] in
           await serving?.value
           await keepServing(id, name, shelf)
         }
       case .refusing:
         await log?.add("files: the device doesn't share them", device: name)
-        await domains.setAway(id: id, because: "\(name) isn’t sharing its files. Allow it in KDE Connect on the device, then open IDK Connect here.")
+        await domains.setAway(id: id, because: "\(name): file access is off")
+        // It doesn't say when it shares them again.
+        asking = Task { [clock] in
+          var tries = 0
+          while (try? await clock.sleep(for: tries < Self.quickTries ? .seconds(10) : .seconds(60))) != nil {
+            tries += 1
+            await shelf.tryAgain()
+          }
+        }
       case .gone:
         await shelf.close()
         await domains.setAway(id: id, because: "\(name) isn’t connected.")
@@ -216,6 +224,7 @@ actor FinderDevices {
       last = state
     }
     looking?.cancel()
+    asking?.cancel()
     serving?.cancel()
     await serving?.value
   }

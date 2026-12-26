@@ -270,25 +270,46 @@ struct FinderDevicesTests {
     try await soon("served") { await domains.isServing("a") }
     let signals = try #require(shelves.signals.withLock { $0["a"] })
     await signals.refused()
-    try await soon("said") { await domains.away["a"]?.hasPrefix("Phone isn’t sharing its files.") == true }
+    try await soon("said") { await domains.away["a"] == "Phone: file access is off" }
     try await soon("ended") { await !domains.isServing("a") }
     // The same news again changes nothing.
     await devices.update([phone()])
     await signals.recovered()
     try await soon("back") { await domains.isServing("a", times: 2) }
     #expect(await domains.away["a"] == nil)
-    #expect(shelves.count("connected a") == 1)
+    try await soon("looks again") { shelves.count("connected a") == 2 }
     // Switching it on there makes the device say that its server isn't running yet.
     await signals.refused()
     try await soon("said again") { await domains.away["a"] != nil }
+    let tries = shelves.count("try a")
     await devices.serverStopped("a")
-    #expect(shelves.count("try a") == 1)
+    #expect(shelves.count("try a") > tries)
     // Not connected matters more, and a new connection starts afresh.
     await devices.update([phone(connected: false)])
     try await soon("gone") { await domains.away["a"] == "Phone isn’t connected." }
     await signals.refused()
     try await Task.sleep(for: .milliseconds(30))
     #expect(await domains.away["a"] == "Phone isn’t connected.")
+  }
+
+  /// The device doesn't say when the user has allowed it again.
+  @Test func keepsAskingWhileTheDeviceDoesntShare() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("a")
+    await devices.update([phone()])
+    try await soon("served") { await domains.isServing("a") }
+    #expect(shelves.count("try a") == 0)
+    let signals = try #require(shelves.signals.withLock { $0["a"] })
+    await signals.refused()
+    try await soon("asks often, then less") { shelves.count("try a") > 32 }
+    #expect(clock.sleeps.withLock { $0.prefix(30) } == Array(repeating: .seconds(10), count: 30)[...])
+    #expect(clock.sleeps.withLock { $0[31] } == .seconds(60))
+    await signals.recovered()
+    try await soon("back") { await domains.isServing("a", times: 2) }
+    try await Task.sleep(for: .milliseconds(20))
+    let tries = shelves.count("try a")
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(shelves.count("try a") == tries)
   }
 
   @Test func oneDeviceDoesntHoldUpAnother() async throws {
