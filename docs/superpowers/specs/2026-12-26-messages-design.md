@@ -58,6 +58,7 @@ For keeping messages:
 - **Files:** pictures show as previews. A click shows the whole picture, and Save puts it into Downloads. Other files have only a name and Save.
 - **Links** open in the browser on a click. Only web addresses are links, and the whole address is always visible. **[call]**
 - **Search** looks through names, numbers and the messages loaded so far, and says that it doesn't cover the rest.
+- **Text field:** each conversation keeps what was typed until it is sent or the app quits.
 - **Device away:** what is loaded stays readable, and the window says that the device isn't connected. Send is off. What was typed stays.
 - **Notifications** stay as they are, with their reply field. There is no second banner for messages.
 
@@ -75,9 +76,9 @@ The phone never says that a permission is missing, so silence for 10 seconds is 
 
 - A message goes to the number of the person whose conversation is open, exactly as the phone wrote it. For someone from the contacts, it is the number the user chose. The window always shows it.
 - The answer uses the SIM of the newest message in the conversation. A new one uses the phone's own choice.
-- The phone doesn't confirm anything, and tells no reason if sending fails. So a message says **Sending…** until it shows up in what the phone sends back, as a new message from us with the same text in that conversation.
+- The phone doesn't confirm anything, and tells no reason if sending fails. So a message says **Sending…** until it shows up in what the phone sends back, as a new message from us with the same text in that conversation. For a new conversation, which has no number of its own yet, the recipient must be the same.
 - If the phone's list says that it failed: "Not sent", with Try Again.
-- If it hasn't shown up after 60 seconds, or the connection ended meanwhile: "Not confirmed. Check on the device before you send it again." **[call]**
+- If it hasn't shown up after 60 seconds, or the connection ended meanwhile: "Not confirmed. Check on the device before you send it again." If it shows up later, that goes away. **[call]**
 - **Nothing is ever sent again by itself,** also not after reconnecting. Nothing waits to be sent while the device is away.
 - While one message is being sent, a second Return doesn't send it again. Two equal messages that the user sent on purpose each need their own confirmation.
 
