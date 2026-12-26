@@ -31,4 +31,4 @@ Tick what was seen, with the date. Messages are sent only by the owner, to a num
 
 First trial, 2026-12-26: the owner reported "seems to work" for reading and sending, without saying which checks they did. What the phone tells while it sends wasn't recorded.
 
-Second trial (0.10), 2026-12-26: the owner reported "appears to work at a glance, though I cannot test it fully atm". No single check was confirmed, so all stay open.
+Later on 2026-12-26 the owner reported "appears to work at a glance, though I cannot test it fully atm". The first trial was still running then, so 0.10 itself is untested on a real phone.
