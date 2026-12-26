@@ -90,6 +90,14 @@ struct SharingTests {
   private func offered() async throws -> Packet { try await phone.received("kdeconnect.share.request") }
   private func share(_ key: String, _ value: String) async throws { try await phone.send(Packet(type: "kdeconnect.share.request", body: [key: .string(value)])) }
 
+  @Test func theRingIsAboutAllTransfers() {
+    func transfer(_ total: Int64?, _ bytes: Int64, _ state: TransferState = .running) -> Transfer { .sample(deviceID: "a", direction: .toDevice, name: "a", total: total, state: state, bytes: bytes) }
+    model.show([transfer(100, 50), transfer(300, 50), transfer(nil, 70), transfer(500, 500, .done)])
+    #expect(model.fileProgress == 0.25)
+    model.show([transfer(nil, 70)])
+    #expect(model.fileProgress == nil)
+  }
+
   @Test func sendsFiles() async throws {
     try await app.start(phone)
     await model.share(.files([try file("a.txt")]), to: try app.device)

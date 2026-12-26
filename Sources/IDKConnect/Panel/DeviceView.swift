@@ -9,7 +9,7 @@ struct DeviceView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      LinkLineView(state: LinkLineState(device, transfers: transfers, isDropping: model.isDraggingOver), battery: device.connection == .connected ? device.battery?.percent : nil)
+      LinkLineView(state: LinkLineState(device, transfers: transfers, copies: model.copies[device.id].flatMap { $0.isShown ? $0 : nil }, isDropping: model.isDraggingOver), battery: device.connection == .connected ? device.battery?.percent : nil)
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         VStack(alignment: .leading, spacing: 2) {
           name
@@ -29,7 +29,7 @@ struct DeviceView: View {
       if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
       ForEach(model.unsentReplies.filter { $0.deviceID == device.id }) { UnsentReplyView(model: model, reply: $0) }
       ForEach(transfers) { TransferView(model: model, transfer: $0) }
-      ForEach(model.copies(from: device.id)) { CopyView(copy: $0) }
+      if let copies = model.copies[device.id], copies.isShown { CopiesView(copies: copies) }
       switch device.connection {
       case .connected:
         actions

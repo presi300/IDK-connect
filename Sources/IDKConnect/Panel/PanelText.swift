@@ -7,7 +7,7 @@ enum LinkLineState: Hashable {
   case connected(battery: Int?), connecting, brokenNearMac, brokenNearPhone, pairing
   case transferring(Transfer.Direction, percent: Int?), dropping
 
-  init(_ device: DeviceSnapshot, transfers: [Transfer] = [], isDropping: Bool = false) {
+  init(_ device: DeviceSnapshot, transfers: [Transfer] = [], copies: FinderCopies? = nil, isDropping: Bool = false) {
     guard device.pairing == .paired else {
       self = .pairing
       return
@@ -17,7 +17,9 @@ enum LinkLineState: Hashable {
       if isDropping {
         self = .dropping
       } else if let transfer = transfers.first(where: { $0.state == .running }) {
-        self = .transferring(transfer.direction, percent: transfer.fraction.map { Int($0 * 100) })
+        self = .transferring(transfer.direction, percent: transfer.fileFraction.map { Int($0 * 100) })
+      } else if let copies {
+        self = .transferring(.fromDevice, percent: Int(copies.fileFraction * 100))
       } else {
         self = .connected(battery: device.battery?.percent)
       }

@@ -275,6 +275,29 @@ struct TransferTests {
     await stop()
   }
 
+  /// The second file begins at 0 again, while the whole goes on from the half.
+  @Test(arguments: [true, false]) func eachFileHasItsOwnProgress(isSending: Bool) async throws {
+    let content = [UInt8](repeating: 5, count: 65_536 * 40)
+    if isSending {
+      try await transfers.send([try file("a", content.count), try file("b", content.count)], to: id)
+      _ = try await phone.fetch(offered())
+      let second = try await offered()
+      try await eventually("the second waits") { current.first?.name == "b" && current.first?.fileFraction == 0 && current.first?.fraction == 0.5 }
+      _ = try await phone.fetch(second)
+    } else {
+      let more: [String: JSONValue] = ["numberOfFiles": .int(2), "totalPayloadSize": .int(Int64(2 * content.count))]
+      try await share("a", content, more)
+      try await eventually("the first") { current.first?.finished == 1 }
+      #expect(current.first?.fileFraction == 1 && current.first?.fraction == 0.5)
+      try await share("b", content, more, pace: .milliseconds(10))
+    }
+    try await waitFor(.done)
+    let second = history.value.compactMap(\.first).filter { $0.name == "b" && $0.state == .running && $0.finished == 1 }
+    #expect(isSending || !second.isEmpty)
+    #expect(second.allSatisfy { abs(($0.fileFraction ?? -1) - (2 * ($0.fraction ?? -1) - 1)) < 0.001 })
+    await stop()
+  }
+
   @Test func updatesTheTotal() async throws {
     try await share("a", [1, 2, 3], ["numberOfFiles": .int(1), "totalPayloadSize": .int(3)], fault: .stall)
     try await eventually("running") { current.first?.state == .running }

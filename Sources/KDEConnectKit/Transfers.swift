@@ -171,12 +171,16 @@ public actor Transfers {
     var before: Int64 = 0
     do {
       for file in files {
-        change(id) { $0.name = file.url.lastPathComponent }
-        try await send(file, of: id, to: deviceID, before: before, more: ["numberOfFiles": .int(Int64(files.count)), "totalPayloadSize": .int(total)])
+        let part = UUID()
+        change(id) {
+          $0.name = file.url.lastPathComponent
+          $0.begin(part, size: file.size)
+        }
+        try await send(file, part, of: id, to: deviceID, before: before, more: ["numberOfFiles": .int(Int64(files.count)), "totalPayloadSize": .int(total)])
         try Task.checkCancellation()
         before += file.size
         left[id]?.removeFirst()
-        change(id) { $0.finished += 1; $0.bytes = before }
+        change(id) { $0.finished += 1; $0.bytes = before; $0.finish(part) }
       }
       end(id, as: .done)
     } catch {
@@ -184,7 +188,7 @@ public actor Transfers {
     }
   }
 
-  private func send(_ chosen: ChosenFile, of id: UUID, to deviceID: String, before: Int64, more: [String: JSONValue]) async throws {
+  private func send(_ chosen: ChosenFile, _ part: UUID, of id: UUID, to deviceID: String, before: Int64, more: [String: JSONValue]) async throws {
     guard let connection = connection(), let peer = await connection.transferPeer(deviceID) else { throw TransferError.notConnected }
     let file = try OutgoingFile(chosen.url)
     // The device was told the total.
@@ -202,11 +206,11 @@ public actor Transfers {
         packet.payloadPort = port
         try await connection.send(packet, to: deviceID)
       },
-      progress: { count in Task { await self.sent(before + count, of: id) } })
+      progress: { count in Task { await self.sent(count, of: part, after: before, in: id) } })
   }
 
   /// These reports may overtake each other.
-  private func sent(_ bytes: Int64, of id: UUID) { change(id) { $0.bytes = max($0.bytes, bytes) } }
+  private func sent(_ bytes: Int64, of part: UUID, after before: Int64, in id: UUID) { change(id) { $0.bytes = max($0.bytes, before + bytes); $0.got(bytes, of: part) } }
 
   // MARK: Receiving
 
@@ -256,6 +260,7 @@ public actor Transfers {
     }
     incoming[id]?.ending?.cancel()
     let key = UUID()
+    change(id) { $0.begin(key, size: size) }
     incoming[id]?.fetches[key] = Task { await fetch(packet, key, of: id, from: deviceID) }
   }
 
@@ -270,9 +275,11 @@ public actor Transfers {
       }
       guard let arriving = file else { return }
       if packet.payloadPort != nil || size ?? 0 > 0 {
+        let arrived = Mutex<Int64>(0)
         _ = try await receiver.receive(host: peer.host, port: packet.payloadPort ?? 0, size: size, certificateDER: peer.certificateDER, pause: timing.pause) { piece in
           try await arriving.write(piece)
-          await self.change(id) { $0.bytes += Int64(piece.readableBytes) }
+          let count = arrived.withLock { $0 += Int64(piece.readableBytes); return $0 }
+          await self.change(id) { $0.bytes += Int64(piece.readableBytes); $0.got(count, of: key) }
         }
       }
       guard await connection.acceptsFiles(from: deviceID) else { throw CancellationError() }
@@ -280,7 +287,7 @@ public actor Transfers {
       let modified = packet.int("lastModified").map { Date(timeIntervalSince1970: Double($0) / 1000) }
       let url = try await arriving.finish(modified: modified)
       incoming[id]?.fetches[key] = nil
-      change(id) { $0.finished += 1; $0.saved.append(url) }
+      change(id) { $0.finished += 1; $0.saved.append(url); $0.finish(key) }
       endWhenComplete(id)
     } catch {
       await file?.discard()

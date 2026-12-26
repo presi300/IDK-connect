@@ -43,18 +43,16 @@ struct TransferView: View {
   private var showInFinder: some View { Button("Show in Finder") { model.open(.files(transfer.saved)) } }
 }
 
-/// A file that Finder is getting. Finder has the button that stops it.
-struct CopyView: View {
-  let copy: FileCopy
+/// What Finder is getting. Finder has the button that stops it.
+struct CopiesView: View {
+  let copies: FinderCopies
 
-  private var title: String { "Downloading \(copy.name)" }
-  private var amount: String { amountText(copy.bytes, of: copy.total) }
+  private var amount: String { amountText(copies.bytes, of: copies.total) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text(title).lineLimit(1).truncationMode(.middle)
-      ProgressView(value: copy.total > 0 ? min(1, Double(copy.bytes) / Double(copy.total)) : 0)
-        .tint(Color.link).labelsHidden().accessibilityLabel(title).accessibilityValue(amount)
+      Text(copies.title).lineLimit(1).truncationMode(.middle)
+      ProgressView(value: copies.fraction).tint(Color.link).labelsHidden().accessibilityLabel(copies.title).accessibilityValue(amount)
       Text(amount).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.quiet).accessibilityHidden(true)
     }
   }

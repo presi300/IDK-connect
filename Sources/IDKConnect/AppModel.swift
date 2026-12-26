@@ -61,7 +61,7 @@ import Observation
   /// Files on their way, and those that need attention.
   private(set) var transfers: [Transfer] = [] { didSet { stayAwake() } }
   /// What Finder is getting. Its own window doesn't say how far that is.
-  private var copies: [(deviceID: String, copy: FileCopy, isShown: Bool)] = []
+  private(set) var copies: [String: FinderCopies] = [:]
   /// Something that could be sent is held over the panel or the menu bar icon.
   var isDraggingOver = false
   /// The device the user chose last.
@@ -82,6 +82,9 @@ import Observation
   @ObservationIgnored var finishedStay: Duration = .seconds(5)
   /// Most of what Finder gets, such as small pictures, is there before anyone could read about it.
   @ObservationIgnored var copyDelay: Duration = .seconds(1)
+  /// Until then, the next file counts as one of the same.
+  @ObservationIgnored var copyStay: Duration = .milliseconds(1500)
+  @ObservationIgnored private var copyEnding: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private let transferrer: Transfers
   @ObservationIgnored private let clipboard: ClipboardMonitor
   @ObservationIgnored private let opener: any Opener
@@ -426,26 +429,30 @@ import Observation
   func show(_ transfers: [Transfer]) { self.transfers = transfers }
 
   func show(_ copy: FileCopy, from id: String) {
-    let index = copies.firstIndex { $0.copy.id == copy.id }
-    if copy.isOver {
-      if let index { copies.remove(at: index) }
-    } else if let index {
-      copies[index].copy = copy
-    } else {
-      copies.append((id, copy, false))
+    let before = copies[id]
+    if before == nil, copy.isOver { return }
+    var now = before ?? FinderCopies()
+    now.update(copy)
+    copies[id] = now.files.isEmpty ? nil : now
+    if before == nil {
       Task { [copyDelay] in
         try? await Task.sleep(for: copyDelay)
-        if let index = copies.firstIndex(where: { $0.copy.id == copy.id }) { copies[index].isShown = true }
+        if copies[id]?.id == now.id { copies[id]?.hasTakenAWhile() }
       }
+    }
+    copyEnding.removeValue(forKey: id)?.cancel()
+    guard !now.isActive else { return }
+    copyEnding[id] = Task { [copyStay] in
+      guard (try? await Task.sleep(for: copyStay)) != nil else { return }
+      if copies[id]?.id == now.id { copies[id] = nil }
     }
   }
   /// How far all files on their way are together, from 0 to 1. nil if there are none, or none that say how large they are.
   var fileProgress: Double? {
-    let sizes = copies.filter(\.isShown).map { ($0.copy.bytes, $0.copy.total) } + transfers.filter { $0.state == .running }.compactMap { transfer in transfer.total.map { (transfer.bytes, $0) } }
+    let sizes = copies.values.filter(\.isShown).map { ($0.bytes, $0.total) } + transfers.filter { $0.state == .running }.compactMap { transfer in transfer.total.map { (transfer.bytes, $0) } }
     let total = sizes.reduce(0.0) { $0 + Double($1.1) }
     return total > 0 ? min(1, sizes.reduce(0.0) { $0 + Double($1.0) } / total) : nil
   }
-  func copies(from id: String) -> [FileCopy] { copies.filter { $0.deviceID == id && $0.isShown }.map(\.copy) }
 
   /// Called once for each transfer that is over.
   func finished(_ transfer: Transfer) async {
