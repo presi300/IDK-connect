@@ -11,11 +11,11 @@ import Testing
 struct PanelPictures {
   private struct SilentNotifier: AppNotifier { func notify(title: String, body: String, id: String) async {} }
 
-  private func phone(_ connection: ConnectionState = .connected, _ pairing: PairingState = .paired, id: String = "a", name: String = "Nothing Phone 2a",
+  private func phone(_ connection: ConnectionState = .connected, _ pairing: PairingState = .paired, id: String = "a", name: String = "Nothing Phone 2a", type: DeviceType = .phone,
                      battery: Int? = nil, failure: PairingFailure? = nil, reinstallOf: String? = nil, settings change: (inout DeviceSettings) -> Void = { $0.hasSeenRemoteOffer = true }) -> DeviceSnapshot {
     var settings = DeviceSettings()
     change(&settings)
-    return DeviceSnapshot(id: id, name: name, type: .phone, connection: connection, pairing: pairing, pairingFailure: failure,
+    return DeviceSnapshot(id: id, name: name, type: type, connection: connection, pairing: pairing, pairingFailure: failure,
                    battery: battery.map { BatteryLevel(percent: $0, charging: $0 > 50) }, lastSeen: .now.addingTimeInterval(-240), likelyReinstallOf: reinstallOf, settings: settings,
                    abilities: connection == .connected ? Set(PhoneAbility.allCases) : [])
   }
@@ -108,6 +108,9 @@ struct PanelPictures {
     dropping.isDraggingOver = true
     let handed = try model([phone(battery: 82), phone(id: "b", name: "Work phone")])
     await handed.handOver([URL(filePath: "/tmp/holiday.jpg")])
+    let choosing = try model([phone(battery: 82), phone(id: "b", name: "ThinkPad", type: .laptop, battery: 64), phone(.disconnected(.notAnswering), id: "c", name: "Desktop at home", type: .desktop),
+                              phone(.connecting, id: "d", name: long, type: .tablet)])
+    choosing.isChoosingDevice = true
     return [
       ("sending", try transferring([.sample(deviceID: "a", direction: .toDevice, files: 5, name: "holiday at the sea 2026.mov", total: 120_000_000, state: .running, finished: 1, bytes: 34_000_000),
                                     .sample(deviceID: "a", direction: .toDevice, name: "notes.pdf", total: 9, state: .waiting)])),
@@ -136,6 +139,7 @@ struct PanelPictures {
       ("unsent-offline", lost),
       ("connected", try model([phone(battery: 82)])),
       ("low-two-phones", try model([phone(battery: 9), phone(id: "b", name: "Work phone")])),
+      ("choosing", choosing),
       ("connecting", try model([phone(.connecting)])),
       ("not-answering", try model([phone(.disconnected(.notAnswering))])),
       ("denied", try model([phone(.disconnected(.localNetworkDenied))])),
@@ -156,6 +160,29 @@ struct PanelPictures {
       ("long-title", try model([playing { $0.title = long + long; $0.artist = long; $0.length = .seconds(7300); $0.position = .seconds(3725) }])),
       ("welcome", try model([], welcomed: false)),
     ]
+  }
+
+  /// The list of devices by itself, large enough to see its details.
+  @Test func drawDeviceList() async throws {
+    let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let all = try await states().filter { ["choosing", "connected", "low-two-phones"].contains($0.0) }.map(\.1)
+    for (name, dark) in [("light", false), ("dark", true)] {
+      let panels = HStack(alignment: .top, spacing: 24) {
+        VStack(spacing: 24) {
+          ForEach([DeviceType.phone, .tablet, .laptop, .desktop, .tv], id: \.self) { type in
+            HStack(spacing: 24) {
+              LinkLineView(state: .connected(battery: nil), type: type, battery: 82)
+              LinkLineView(state: .brokenNearPhone, type: type)
+              LinkLineView(state: .dropping, type: type)
+            }
+          }
+        }
+        .padding(18).background(Color(nsColor: .windowBackgroundColor))
+        ForEach(all.indices, id: \.self) { PanelView(model: all[$0]).background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 14)) }
+      }
+      try draw(panels.padding(24).background(dark ? Color.black : Color.gray), dark: dark, to: folder.appending(path: "devices-\(name).png"))
+    }
   }
 
   /// With everything that can go wrong in the settings.

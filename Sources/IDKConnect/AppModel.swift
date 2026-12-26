@@ -12,6 +12,7 @@ import Observation
     didSet {
       if !isPanelOpen {
         isAddingDevice = false
+        isChoosingDevice = false
         result = nil
         privateQuestion = nil
         ringQuestion = nil
@@ -20,7 +21,14 @@ import Observation
     }
   }
   /// Whether the user opened Add device.
-  var isAddingDevice = false { didSet { updateSearch() } }
+  var isAddingDevice = false {
+    didSet {
+      isChoosingDevice = false
+      updateSearch()
+    }
+  }
+  /// Whether the list of paired devices is open.
+  var isChoosingDevice = false
   private(set) var hasSeenWelcome: Bool
   private(set) var macName: String
   private(set) var savedAddresses: [String]
@@ -65,7 +73,12 @@ import Observation
   /// Something that could be sent is held over the panel or the menu bar icon.
   var isDraggingOver = false
   /// The device the user chose last.
-  var selectedID: String? { didSet { defaults.set(selectedID, forKey: Self.selectionKey) } }
+  var selectedID: String? {
+    didSet {
+      isChoosingDevice = false
+      defaults.set(selectedID, forKey: Self.selectionKey)
+    }
+  }
 
   /// The device whose code is shown. It stays until that pairing ends, so that no other device can take its place
   /// just as the user presses Pair.
@@ -1059,6 +1072,7 @@ import Observation
     let unpaired = Dictionary(newDevices.map { ($0.id, $0) }) { $1 }
     let old = self.snapshot, paired = Set(pairedDevices.map(\.id))
     self.snapshot = snapshot
+    if pairedDevices.count < 2 { isChoosingDevice = false }
     rescueDrafts(from: old)
     silenced.formIntersection(snapshot.devices.filter { $0.call?.phase == .ringing }.map(\.id))
     for device in snapshot.devices {

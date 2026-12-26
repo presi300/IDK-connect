@@ -58,8 +58,8 @@ struct PanelView: View {
     .padding(18)
     .frame(width: 340, alignment: .leading)
     .contentShape(.rect)
-    // The Esc key, unless a text field has a use for it.
-    .background { Button("Close") { model.closePanel() }.keyboardShortcut(.cancelAction).focusable(false).opacity(0).accessibilityHidden(true) }
+    // The Esc key: the list of devices first, then the panel. Not if a text field has a use for it.
+    .background { Button("Close") { if model.isChoosingDevice { model.isChoosingDevice = false } else { model.closePanel() } }.keyboardShortcut(.cancelAction).focusable(false).opacity(0).accessibilityHidden(true) }
     .onDrop(of: [.fileURL, .url, .text], delegate: PanelDrop(model: model))
   }
 }

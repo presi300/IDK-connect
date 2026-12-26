@@ -10,7 +10,7 @@ struct PairingView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      LinkLineView(state: .pairing)
+      LinkLineView(state: .pairing, type: device.type)
       PanelTitle(title: isAsking ? "Pair with \(device.name)?" : "Pairing with \(device.name)", subtitle: "Check that the other device shows this code")
       Text(code)
         .font(.system(size: 34, weight: .semibold)).monospacedDigit().kerning(2)

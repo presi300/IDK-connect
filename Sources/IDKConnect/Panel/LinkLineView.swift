@@ -1,9 +1,11 @@
+import KDEConnectKit
 import SwiftUI
 
-/// This Mac and the phone, and what is between them.
+/// This Mac and the other device, and what is between them.
 struct LinkLineView: View {
   let state: LinkLineState
-  /// Shown whenever the phone is connected, whatever the line shows.
+  var type = DeviceType.phone
+  /// Shown whenever the device is connected, whatever the line shows.
   var battery: Int?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -25,6 +27,16 @@ struct LinkLineView: View {
     case .connected: .connected(battery: nil)
     case .transferring(let direction, _): .transferring(direction, percent: nil)
     default: state
+    }
+  }
+
+  /// Where the device is drawn, or the screen of one with a stand or keyboard.
+  private var screen: CGRect {
+    switch type {
+    case .phone: CGRect(x: 262, y: 7, width: 28, height: 50)
+    case .tablet: CGRect(x: 252, y: 7, width: 38, height: 50)
+    case .laptop: CGRect(x: 246, y: 13, width: 44, height: 30)
+    case .desktop, .tv, .unknown: CGRect(x: 242, y: 9, width: 48, height: 33)
     }
   }
 
@@ -50,42 +62,54 @@ struct LinkLineView: View {
         for y in [28.0, 33, 38] { line(CGPoint(x: x - 4.5, y: y), CGPoint(x: x + 4.5, y: y), Color.onLink, width: 1.5) }
       }
       let dots: [CGFloat] = [0.1, 9.2]
+      let screen = screen
+      /// Where the line ends. A laptop's keyboard is wider than its screen.
+      let end = screen.minX - (type == .laptop ? 16 : 12)
 
       // The Mac.
       context.stroke(Path(roundedRect: CGRect(x: 6, y: 13, width: 44, height: 30), cornerRadius: 4), with: .style(.primary), lineWidth: 2.5)
       line(CGPoint(x: 2.5, y: 50), CGPoint(x: 53.5, y: 50), .primary)
 
       switch state {
-      case .connected: link(from: 66, to: 250, Color.link)
-      case .connecting: link(from: 66, to: 250, .secondary, dash: dots)
-      case .pairing: link(from: 66, to: 250, Color.link, dash: dots)
+      case .connected: link(from: 66, to: end, Color.link)
+      case .connecting: link(from: 66, to: end, .secondary, dash: dots)
+      case .pairing: link(from: 66, to: end, Color.link, dash: dots)
       case .transferring(let direction, let percent):
-        link(from: 66, to: 250, Color.link)
+        link(from: 66, to: end, Color.link)
         // The line is narrower than the way, so that the tile covers neither device. Without motion it stays in the middle.
         let way = reduceMotion ? 0.5 : percent.map { CGFloat($0) / 100 } ?? 0.5
-        tile(at: 82 + 152 * (direction == .toDevice ? way : 1 - way))
+        tile(at: 82 + (end - 98) * (direction == .toDevice ? way : 1 - way))
       case .dropping:
-        link(from: 66, to: 248, Color.link)
-        line(CGPoint(x: 236, y: 21), CGPoint(x: 248, y: 32), Color.link)
-        line(CGPoint(x: 236, y: 43), CGPoint(x: 248, y: 32), Color.link)
+        link(from: 66, to: end - 2, Color.link)
+        line(CGPoint(x: end - 14, y: 21), CGPoint(x: end - 2, y: 32), Color.link)
+        line(CGPoint(x: end - 14, y: 43), CGPoint(x: end - 2, y: 32), Color.link)
       case .brokenNearMac:
         link(from: 66, to: 83, .secondary, dash: dots)
         cross(at: 102)
-        link(from: 120, to: 250, .secondary, dash: dots)
+        link(from: 120, to: end, .secondary, dash: dots)
       case .brokenNearPhone:
-        link(from: 66, to: 196, .secondary)
-        cross(at: 214)
-        link(from: 233, to: 250, .secondary, dash: dots)
+        link(from: 66, to: end - 54, .secondary)
+        cross(at: end - 36)
+        link(from: end - 17, to: end, .secondary, dash: dots)
       }
 
       if let battery, battery > 0 {
-        let height = 42 * CGFloat(battery) / 100
-        let level = CGRect(x: 266.5, y: 53 - height, width: 19, height: height)
+        let inside = screen.insetBy(dx: 4.5, dy: 4), height = inside.height * CGFloat(battery) / 100
+        let level = CGRect(x: inside.minX, y: inside.maxY - height, width: inside.width, height: height)
         context.fill(Path(roundedRect: level, cornerRadius: min(2.5, height / 2)), with: .style(Color.link))
       }
 
-      // The phone.
-      context.stroke(Path(roundedRect: CGRect(x: 262, y: 7, width: 28, height: 50), cornerRadius: 6), with: .style(.primary), lineWidth: 2.5)
+      // The other device.
+      context.stroke(Path(roundedRect: screen, cornerRadius: type == .phone || type == .tablet ? 6 : 4), with: .style(.primary), lineWidth: 2.5)
+      switch type {
+      case .phone, .tablet: break
+      case .laptop: line(CGPoint(x: 242.5, y: 50), CGPoint(x: 293.5, y: 50), .primary)
+      case .desktop, .unknown:
+        line(CGPoint(x: screen.midX, y: 43), CGPoint(x: screen.midX, y: 53), .primary)
+        line(CGPoint(x: screen.midX - 11, y: 54), CGPoint(x: screen.midX + 11, y: 54), .primary)
+      case .tv:
+        for side in [-14.0, 14] { line(CGPoint(x: screen.midX + side, y: 43), CGPoint(x: screen.midX + side * 1.3, y: 51), .primary) }
+      }
     }
   }
 }

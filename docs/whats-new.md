@@ -1,5 +1,2 @@
-- Read and write your phone's text messages on the Mac, in a window of their own. Switch it on in Settings, under your device: "Text messages". On the phone, allow KDE Connect to read and send SMS, and to read contacts.
-- Names and pictures come from the phone's contacts. You can search, and see and save pictures.
-- A click on a text message's notification opens the conversation.
-- Messages and contacts stay in memory and are never saved on this Mac.
-- Text messages can't include pictures or go to groups yet, and RCS chats don't show up.
+- With more than one device paired, a click on the device's name in the panel opens a list of all of them, with their icon, status and battery level.
+- The panel shows whether a device is a phone, tablet, laptop, desktop computer or TV. The drawing at the top used to be a phone for all of them.

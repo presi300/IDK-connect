@@ -9,19 +9,8 @@ struct DeviceView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      LinkLineView(state: LinkLineState(device, transfers: transfers, copies: model.copies[device.id].flatMap { $0.isShown ? $0 : nil }, isDropping: model.isDraggingOver), battery: device.connection == .connected ? device.battery?.percent : nil)
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        VStack(alignment: .leading, spacing: 2) {
-          name
-          status
-        }
-        Spacer(minLength: 0)
-        VStack(alignment: .trailing, spacing: 2) {
-          if let battery = device.battery { batteryText(battery) }
-          if !device.signals.isEmpty { HStack(spacing: 8) { ForEach(Array(device.signals.prefix(2).enumerated()), id: \.offset) { SignalView(signal: $0.element) } } }
-        }
-        .fixedSize()
-      }
+      LinkLineView(state: LinkLineState(device, transfers: transfers, copies: model.copies[device.id].flatMap { $0.isShown ? $0 : nil }, isDropping: model.isDraggingOver), type: device.type, battery: device.connection == .connected ? device.battery?.percent : nil)
+      DeviceHeader(model: model, device: device)
       if let call = device.call { CallView(model: model, device: device, call: call) }
       if model.isMutedForCall { MutedView(model: model) }
       if let replacement = model.replacement, replacement.new.id == device.id { ReplaceView(model: model, old: replacement.old) }
@@ -51,51 +40,6 @@ struct DeviceView: View {
   }
 
   private var transfers: [Transfer] { model.transfers.filter { $0.deviceID == device.id } }
-
-  @ViewBuilder private var name: some View {
-    if model.pairedDevices.count > 1 {
-      Menu {
-        ForEach(model.pairedDevices) { other in
-          Toggle(other.name, isOn: Binding(get: { other.id == device.id }, set: { _ in model.selectedID = other.id }))
-        }
-      } label: {
-        HStack(spacing: 6) {
-          Text(device.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-          Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.quiet)
-        }
-      }
-      .menuStyle(.button).buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
-      .accessibilityLabel("Device: \(device.name)")
-    } else {
-      Text(device.name).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
-    }
-  }
-
-  @ViewBuilder private var status: some View {
-    switch device.connection {
-    case .connected: Text(model.isDraggingOver ? "Drop to send" : "Connected").foregroundStyle(Color.link)
-    case .connecting: Text("Connecting…").foregroundStyle(Color.quiet)
-    case .disconnected: Text(lastSeenText).foregroundStyle(Color.quiet)
-    }
-  }
-
-  private var lastSeenText: String {
-    guard let lastSeen = device.lastSeen else { return "Not connected" }
-    // "in 0 seconds" would be the answer for something that just happened.
-    guard Date.now.timeIntervalSince(lastSeen) >= 60 else { return "Not connected, last seen just now" }
-    let formatter = RelativeDateTimeFormatter()
-    formatter.unitsStyle = .short
-    return "Not connected, last seen \(formatter.localizedString(for: lastSeen, relativeTo: .now))"
-  }
-
-  private func batteryText(_ battery: BatteryLevel) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 4) {
-      Text("\(battery.percent)%").font(.system(size: 17)).monospacedDigit()
-      if battery.charging { Text("charging").font(.system(size: 12)).foregroundStyle(Color.quiet) }
-    }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Battery \(battery.percent)%\(battery.charging ? ", charging" : "")")
-  }
 
   @ViewBuilder private var result: some View {
     if let result = model.result { Text(result).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true) }
@@ -149,7 +93,7 @@ struct DeviceView: View {
 }
 
 /// A SIM's bars and kind of network.
-private struct SignalView: View {
+struct SignalView: View {
   let signal: MobileSignal
 
   var body: some View {
