@@ -421,7 +421,7 @@ struct ShowsFilesTests {
     #expect(model.fileProgress == 0.5)
     var other = FileCopy(name: "b.mp4", total: 30_000_000)
     model.show(other, from: "b")
-    try await app.soon("both together") { model.fileProgress == 0.125 }
+    try await app.soon("both devices together") { model.fileProgress == 0.125 }
     other.isOver = true
     model.show(other, from: "b")
     #expect(model.copies["b"] == nil) // It was stopped.
@@ -432,24 +432,29 @@ struct ShowsFilesTests {
     try await app.soon("gone") { model.copies.isEmpty && model.fileProgress == nil }
   }
 
-  @Test func theAnimationIsAboutOneFileAndTheBarAboutAll() {
+  /// Finder asks for the next file only when the last one is there, so how far all of them are can't be known.
+  @Test func eachFileFromFinderCountsByItself() {
+    let device = DeviceSnapshot(id: "a", name: "Phone", type: .phone, connection: .connected, pairing: .paired)
     var copies = FinderCopies(), first = FileCopy(name: "a", total: 100), second = FileCopy(name: "b", total: 300)
     first.bytes = 50
     copies.update(first)
-    #expect(copies.title == "Downloading a" && copies.fileFraction == 0.5 && copies.fraction == 0.5)
-    copies.update(second)
-    #expect(copies.title == "Downloading 1 of 2: a" && copies.fileFraction == 0.5 && copies.fraction == 0.125)
+    #expect(copies.title == "Downloading a" && copies.fraction == 0.5)
     first.bytes = 100
     first.isOver = true
     copies.update(first)
+    #expect(copies.title == "Downloading a" && copies.fraction == 1 && !copies.isActive)
+    copies.update(second)
+    #expect(copies.title == "Downloading file 2: b" && copies.fraction == 0)
     second.bytes = 60
     copies.update(second)
-    #expect(copies.title == "Downloading 2 of 2: b" && copies.fileFraction == 0.2 && copies.fraction == 0.4)
-    let device = DeviceSnapshot(id: "a", name: "Phone", type: .phone, connection: .connected, pairing: .paired)
+    #expect(copies.fraction == 0.2 && copies.bytes == 60 && copies.total == 300)
     #expect(LinkLineState(device, copies: copies) == .transferring(.fromDevice, percent: 20))
+    // One that is opened meanwhile has to wait for its turn.
+    copies.update(FileCopy(name: "c", total: 1000))
+    #expect(copies.title == "Downloading file 2: b" && copies.fraction == 0.2)
     second.isOver = true
-    copies.update(second) // stopped
-    #expect(copies.title == "Downloading a" && copies.fraction == 1 && !copies.isActive)
+    copies.update(second) // It was stopped.
+    #expect(copies.title == "Downloading file 2: c" && copies.fraction == 0)
   }
 
   @Test func onlyPairedDevicesWithTheSwitchOn() {

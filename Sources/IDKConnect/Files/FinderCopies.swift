@@ -2,7 +2,7 @@ import Foundation
 import KDEConnectKit
 
 /// The files that Finder gets from one device, from the first until none has been on its way for a moment.
-/// Finder asks for them one by one and never says how many there will be.
+/// Finder asks for the next one only when the last one is there, and never says how many there will be.
 struct FinderCopies: Equatable {
   let id = UUID()
   private(set) var files: [FileCopy] = []
@@ -31,12 +31,12 @@ struct FinderCopies: Equatable {
     }
   }
 
-  var bytes: Int64 { files.reduce(0) { $0 + min($1.bytes, $1.total) } }
-  var total: Int64 { files.reduce(0) { $0 + $1.total } }
+  // All about the current one. With the ones before it, a bar would be full after the first file and go back for the second.
+  var bytes: Int64 { current.map { min($0.bytes, $0.total) } ?? 0 }
+  var total: Int64 { current?.total ?? 0 }
   var fraction: Double { total > 0 ? Double(bytes) / Double(total) : 1 }
-  var fileFraction: Double { current.map { $0.total > 0 ? min(1, Double($0.bytes) / Double($0.total)) : 1 } ?? 1 }
   var title: String {
-    let name = current?.name ?? "", finished = files.count { $0.isOver }
-    return files.count == 1 ? "Downloading \(name)" : "Downloading \(min(finished + 1, files.count)) of \(files.count): \(name)"
+    let name = current?.name ?? "", finished = files.count { $0.isOver }, number = isActive ? finished + 1 : finished
+    return number > 1 ? "Downloading file \(number): \(name)" : "Downloading \(name)"
   }
 }
