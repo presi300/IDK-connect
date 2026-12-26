@@ -3,15 +3,13 @@
   <channel>
     <title>IDK Connect</title>
     <item>
-      <title>0.7</title>
-      <pubDate>Sat, 26 Dec 2026 00:36:14 +0000</pubDate>
-      <sparkle:version>7</sparkle:version>
-      <sparkle:shortVersionString>0.7</sparkle:shortVersionString>
+      <title>0.8</title>
+      <pubDate>Sat, 26 Dec 2026 12:10:26 +0000</pubDate>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>0.8</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="markdown"><![CDATA[- Your device now shows what is playing on this Mac, with title and artist, and whether it is paused. It works for any app that shows up in Control Center, including videos in a browser, and uses the same switch as controlling the Mac's media. If several apps have something to play, you see the one Control Center shows, because macOS lets other apps control only that one.
-- New: pause media during calls. What plays on the Mac pauses when your phone rings and goes on after the call. Turn it on in Settings, under your device.
-- IDK Connect now says "device" instead of "phone", because KDE Connect also runs on tablets and computers.]]></description>
-      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.7/IDK-Connect-0.7.dmg" type="application/octet-stream" sparkle:edSignature="r6rSD8uY5eXXdm2pE/D9qs6rB2nxP0YWGee6FGr2Z//wWNEsJmG2M1w8IupvnzEAq03wdK9MVlKl4O0jYDAGAg==" length="8245903"/>
+      <description sparkle:format="markdown"><![CDATA[- Your device now shows the cover of what is playing on this Mac, or the preview picture of a video in a browser.]]></description>
+      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.8/IDK-Connect-0.8.dmg" type="application/octet-stream" sparkle:edSignature="V9CP3G6IJGUUYzvVtlpssRFc9gi0xbp/INpMEqGzL1a7O1lIQb9f4T5zaKQ1D+gNzyrYNkbdGZpXwJPg371mCw==" length="8268314"/>
     </item>
   </channel>
 </rss>
