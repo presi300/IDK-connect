@@ -32,19 +32,28 @@ struct MacFinderDomains: FinderDomains {
     domain.isHidden = isHidden
     try? await NSFileProviderManager.add(domain)
   }
-  func remove(id: String) async throws {
+  func remove(id: String) async throws -> URL? {
     // An error here isn't the same as "not there".
-    guard let domain = try await NSFileProviderManager.domains().first(where: { $0.identifier.rawValue == id }) else { return }
-    try await NSFileProviderManager.remove(domain)
+    guard let domain = try await NSFileProviderManager.domains().first(where: { $0.identifier.rawValue == id }) else { return nil }
+    let kept = try await NSFileProviderManager.remove(domain, mode: .preserveDirtyUserData)
     if let left = try? await NSFileProviderManager.domains(), left.count == 1, left[0].identifier.rawValue == FinderBridge.helper { try? await NSFileProviderManager.remove(left[0]) }
+    return kept.flatMap { Self.hasFiles($0) ? $0 : nil }
+  }
+  /// An empty folder isn't worth a word. One that can't be read may be.
+  private static func hasFiles(_ folder: URL) -> Bool {
+    guard FileManager.default.fileExists(atPath: folder.path) else { return false }
+    guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil, let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey]) else { return true }
+    return all.contains { ($0 as? URL).map { $0.lastPathComponent != ".DS_Store" && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true } ?? false }
   }
   func all() async throws -> [String] { try await NSFileProviderManager.domains().map(\.identifier.rawValue).filter { $0 != FinderBridge.helper } }
   func isEnabled(id: String) async -> Bool { await domain(id)?.userEnabled ?? false }
   func signalChanges(id: String) async { try? await manager(id)?.signalEnumerator(for: .workingSet) }
+  /// Problems that may be gone when the device is back.
+  static let solved: [NSFileProviderError.Code] = [.serverUnreachable, .notAuthenticated, .cannotSynchronize, .insufficientQuota]
   func signalRecovery(id: String) async {
     guard let manager = await manager(id) else { return }
     // macOS waits longer and longer after errors, and doesn't ask at all after some, until it is told.
-    for code in [NSFileProviderError.Code.serverUnreachable, .notAuthenticated] { try? await manager.signalErrorResolved(NSFileProviderError(code)) }
+    for code in Self.solved { try? await manager.signalErrorResolved(NSFileProviderError(code)) }
     try? await manager.signalEnumerator(for: .workingSet)
   }
   func setAway(id: String, because reason: String?) async {

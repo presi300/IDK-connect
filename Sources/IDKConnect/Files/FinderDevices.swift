@@ -6,7 +6,8 @@ import Synchronization
 protocol FinderDomains: Sendable {
   /// Also gives a known one another name.
   func add(id: String, name: String) async throws
-  func remove(id: String) async throws
+  /// Changes that weren't sent stay on this Mac. Returns the folder they are in, if there are any.
+  func remove(id: String) async throws -> URL?
   func all() async throws -> [String]
   /// Whether the user has switched the extension on in System Settings.
   func isEnabled(id: String) async -> Bool
@@ -19,6 +20,20 @@ protocol FinderDomains: Sendable {
   func setAway(id: String, because reason: String?) async
   /// Lets the extension ask `source`, until the connection to it ends or this is cancelled.
   func serve(id: String, from source: any FinderSource, whenOpen: @Sendable () async -> Void) async throws
+}
+
+/// What the user should know about the files, besides what Finder says.
+enum FilesNotice: Hashable, Sendable {
+  /// Nobody has these but this Mac. The device's name may not be known any more.
+  case kept(device: String?, folder: URL)
+  case notMoved
+
+  var text: String {
+    switch self {
+    case .kept(let device, _): "Changes that weren't sent to \(device ?? "your device") are kept on this Mac."
+    case .notMoved: "Files can't be moved between storages. Copy them instead."
+    }
+  }
 }
 
 /// Keeps Finder's list of devices as the user wants it, and answers for each.
@@ -47,6 +62,7 @@ actor FinderDevices {
     let changed: @Sendable () async -> Void, recovered: @Sendable () async -> Void, refused: @Sendable (FilesProblem) async -> Void
     let listed: @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void
     let copying: @Sendable (FileCopy) -> Void
+    let event: @Sendable (FileEvent) async -> Void
   }
   typealias ShelfMaker = @Sendable (String, Signals) async throws -> Shelf
   /// Unless the device is `here`, macOS only shows what it knows already, and says why. If files are switched `off` there, it isn't shown at all.
@@ -71,19 +87,21 @@ actor FinderDevices {
   private let makeShelf: ShelfMaker
   private let onOff: @Sendable (_ id: String, _ isOff: Bool) async -> Void
   private let onCopy: @Sendable (_ id: String, FileCopy) -> Void
+  private let onNotice: @Sendable (FilesNotice) async -> Void
   private var shown: [String: Shown] = [:]
   private var removals: [String: Task<Void, Never>] = [:]
   private var hasCleared = false
 
   init(domains: any FinderDomains, clock: any Clock<Duration>, log: ConnectionLog? = nil,
        shelf: @escaping ShelfMaker, onOff: @escaping @Sendable (_ id: String, _ isOff: Bool) async -> Void = { _, _ in },
-       onCopy: @escaping @Sendable (_ id: String, FileCopy) -> Void = { _, _ in }) {
+       onCopy: @escaping @Sendable (_ id: String, FileCopy) -> Void = { _, _ in }, onNotice: @escaping @Sendable (FilesNotice) async -> Void = { _ in }) {
     self.domains = domains
     self.clock = clock
     self.log = log
     makeShelf = shelf
     self.onOff = onOff
     self.onCopy = onCopy
+    self.onNotice = onNotice
   }
 
   static func wanted(_ snapshot: ManagerSnapshot) -> [Device] {
@@ -141,13 +159,14 @@ actor FinderDevices {
 
   private func remove(_ id: String, _ old: Shown) {
     old.work?.cancel()
-    removals[id] = Task { [domains, earlier = removals[id]] in
+    removals[id] = Task { [domains, onNotice, earlier = removals[id]] in
       // Ends what is going on, so that nothing below waits for the device.
       await old.shelf.value.withLock { $0 }?.close()
       await earlier?.value
       await old.work?.value
       do {
-        try await domains.remove(id: id)
+        let kept = try await domains.remove(id: id)
+        if let kept { await onNotice(.kept(device: old.device.name, folder: kept)) }
         await old.shelf.value.withLock { $0 }?.discard()
       } catch {
         // Finder still has it, and the list says what its IDs mean.
@@ -155,7 +174,33 @@ actor FinderDevices {
       }
     }
   }
-  private func removeLeftover(_ id: String) async { if shown[id] == nil { try? await domains.remove(id: id) } }
+  private func removeLeftover(_ id: String) async {
+    guard shown[id] == nil, let kept = try? await domains.remove(id: id) else { return }
+    await onNotice(.kept(device: nil, folder: kept))
+  }
+
+  /// Never says anything about the files themselves.
+  private func note(_ event: FileEvent, _ name: String) async {
+    switch event {
+    case .canChange(true): await log?.add("files: the device can replace files in one step", device: name)
+    case .canChange(false): await log?.add("files: the device can't replace files in one step, so they stay read-only", device: name)
+    case .leftovers(let count): await log?.add("files: removed \(count) unfinished ones", device: name)
+    case .refused(let problem):
+      let reason = switch problem {
+      case .taken: "the name is taken"
+      case .changedMeanwhile: "it has changed on the device"
+      case .nameNotPossible: "the device can't have such a name"
+      case .otherStorage: "to another storage"
+      case .notAllowed: "not allowed"
+      case .notSent: "it didn't arrive whole"
+      case .full: "no room on the device"
+      case .gone, .parentGone: "it isn't there any more"
+      case .notEmpty: "the folder isn't empty"
+      }
+      await log?.add("files: a change was refused (\(reason))", device: name)
+      if problem == .otherStorage { await onNotice(.notMoved) }
+    }
+  }
 
   private func start(_ id: String) {
     guard let current = shown[id] else { return }
@@ -179,7 +224,7 @@ actor FinderDevices {
         if case .refused = problem { await self?.setTrouble(id, .forbidden) } else { await self?.setTrouble(id, .off) }
       }, listed: { [log] onDevice, inFinder in
         await log?.add("files: a large folder took \(onDevice.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) on the device and \(inFinder.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) in Finder", device: name)
-      }, copying: { [onCopy] in onCopy(id, $0) })) } catch {
+      }, copying: { [onCopy] in onCopy(id, $0) }, event: { [weak self] in await self?.note($0, name) })) } catch {
         await log?.add("files: can't keep a list of them", device: name)
         return
       }
@@ -274,7 +319,10 @@ actor FinderDevices {
 
   // MARK: The real thing
 
-  static func shelves(manager: ConnectionManager, doors: FileDoors, folder: URL) -> ShelfMaker {
+  /// Until the owner has tried changing files there, nothing else is changed.
+  private static let trialFolder = "IDK Test"
+
+  static func shelves(manager: ConnectionManager, doors: FileDoors, folder: URL, macName: String) -> ShelfMaker {
     { id, signals in
       let catalogFile = folder.appending(path: "\(id).sqlite"), catalog = try FileCatalog(file: catalogFile)
       guard let helper = Bundle.main.url(forResource: "ssh-password", withExtension: nil) else { throw CocoaError(.fileNoSuchFile) }
@@ -291,7 +339,7 @@ actor FinderDevices {
         let (device, host) = try await server()
         return try SSHChannel.open(host: host, offer: offer, certificateDER: device.certificateDER, tools: tools)
       }, clock: ContinuousClock())
-      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), macName: "Mac", only: "IDK Test", onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed, onCopy: signals.copying)
+      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), macName: macName, only: trialFolder, onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed, onCopy: signals.copying, onEvent: signals.event)
       return Shelf(source: service, connected: { await service.connected() }, tryAgain: { await service.tryAgain() }, ask: { await service.ask() }, serverStopped: { await files.serverStopped() }, close: { await files.close() }, discard: {
         await files.close()
         FileCatalog.remove(catalogFile)

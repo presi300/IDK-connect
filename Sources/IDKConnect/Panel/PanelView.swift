@@ -15,6 +15,17 @@ struct PanelView: View {
         }
         Divider()
       }
+      ForEach(model.filesNotices, id: \.self) { notice in
+        HStack(alignment: .top, spacing: 8) {
+          VStack(alignment: .leading, spacing: 8) {
+            WarningText(text: notice.text)
+            if case .kept(_, let folder) = notice { Button("Show in Finder") { model.showInFinder(folder) } }
+          }
+          Spacer(minLength: 0)
+          Button("Dismiss", systemImage: "xmark") { model.dismiss(notice) }.labelStyle(.iconOnly).buttonStyle(.borderless)
+        }
+        Divider()
+      }
       if model.hasSeenWelcome, let version = model.updates.available {
         HStack {
           Text("Version \(version) is available").fixedSize(horizontal: false, vertical: true)

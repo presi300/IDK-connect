@@ -119,6 +119,7 @@ import Observation
   private static let welcomeKey = "hasSeenWelcome"
   private static let addressesKey = "savedAddresses"
   private static let noticeKey = "pairingsWereLost"
+  private static let keptFilesKey = "keptFiles"
   private static let hiddenKey = "hiddenFromNewDevices"
   private static let commandsKey = "commands"
 
@@ -145,6 +146,7 @@ import Observation
     hasSeenWelcome = defaults.bool(forKey: Self.welcomeKey)
     savedAddresses = defaults.stringArray(forKey: Self.addressesKey) ?? []
     isVisible = !defaults.bool(forKey: Self.hiddenKey)
+    filesNotices = Self.keptFiles(in: defaults)
     if let saved = defaults.string(forKey: Self.commandsKey) { commands = (try? JSONDecoder().decode([MacCommand].self, from: Data(saved.utf8))) ?? [] }
     // The damaged file is moved away at once, so a later launch wouldn't know about it.
     if recoveredFrom != nil { defaults.set(true, forKey: Self.noticeKey) }
@@ -427,6 +429,26 @@ import Observation
   /// Keeps up with the transfers until cancelled.
   func followTransfers() async { for await transfers in transferrer.updates { show(transfers) } }
   func show(_ transfers: [Transfer]) { self.transfers = transfers }
+
+  /// Shown until the user closes them.
+  private(set) var filesNotices: [FilesNotice] = []
+  func show(_ notice: FilesNotice) {
+    guard !filesNotices.contains(notice) else { return }
+    filesNotices.append(notice)
+    saveKeptFiles()
+  }
+  func dismiss(_ notice: FilesNotice) {
+    filesNotices.removeAll { $0 == notice }
+    saveKeptFiles()
+  }
+  func showInFinder(_ folder: URL) { opener.reveal([folder]) }
+  private func saveKeptFiles() {
+    let kept = filesNotices.compactMap { notice -> [String]? in if case .kept(let device, let folder) = notice { [folder.path, device ?? ""] } else { nil } }
+    if kept.isEmpty { defaults.removeObject(forKey: Self.keptFilesKey) } else { defaults.set(kept, forKey: Self.keptFilesKey) }
+  }
+  static func keptFiles(in defaults: UserDefaults) -> [FilesNotice] {
+    (defaults.array(forKey: keptFilesKey) as? [[String]] ?? []).compactMap { $0.count == 2 ? .kept(device: $0[1].isEmpty ? nil : $0[1], folder: URL(filePath: $0[0])) : nil }
+  }
 
   func show(_ copy: FileCopy, from id: String) {
     let before = copies[id]

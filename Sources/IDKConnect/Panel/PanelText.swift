@@ -19,7 +19,7 @@ enum LinkLineState: Hashable {
       } else if let transfer = transfers.first(where: { $0.state == .running }) {
         self = .transferring(transfer.direction, percent: transfer.fileFraction.map { Int($0 * 100) })
       } else if let copies {
-        self = .transferring(.fromDevice, percent: Int(copies.fraction * 100))
+        self = .transferring(copies.isSending ? .toDevice : .fromDevice, percent: Int(copies.fraction * 100))
       } else {
         self = .connected(battery: device.battery?.percent)
       }

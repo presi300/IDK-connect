@@ -194,6 +194,7 @@ actor NoDiscovery: Discovery {
   let pasteboard = TestPasteboard()
   let opener = RecordingOpener()
   let login = FakeLoginItem()
+  let defaults = MemoryDefaults()
   let alarm = FakeAlarm()
   let slides = FakeSlides()
   let runner = RecordingRunner()
@@ -222,7 +223,7 @@ actor NoDiscovery: Discovery {
       identity: mac, inbox: FileInbox(incoming: folder.appending(path: "Incoming"), downloads: folder.appending(path: "Downloads")), ports: first...(first + 25),
       host: "127.0.0.1", timing: timing, connection: { manager }, onFinish: { await shares.finished($0) })
     features.sharing.withLock { [transfers] in $0 = (transfers, shares) }
-    model = AppModel(manager: manager, notifier: banners, defaults: MemoryDefaults(), permission: permission, pasteboard: pasteboard, clipboard: monitor, transfers: transfers, opener: opener, loginItem: login)
+    model = AppModel(manager: manager, notifier: banners, defaults: defaults, permission: permission, pasteboard: pasteboard, clipboard: monitor, transfers: transfers, opener: opener, loginItem: login)
     shares.model = model
     model.forgetNotifications = features.forgetNotifications
     model.alarm = alarm

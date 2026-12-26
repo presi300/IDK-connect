@@ -29,11 +29,15 @@ private actor FakeDomains: FinderDomains {
     }
     shown[id] = name
   }
-  func remove(id: String) throws {
+  func remove(id: String) throws -> URL? {
     log.append("remove \(id)")
     if keeps { throw Unknown() }
     shown[id] = nil
+    return kept[id]
   }
+  /// Changes that weren't sent, for each device.
+  var kept: [String: URL] = [:]
+  func keep(_ folder: URL, of id: String) { kept[id] = folder }
   func all() -> [String] { Array(shown.keys) }
   func isEnabled(id: String) -> Bool { enabled.contains(id) }
   func signalChanges(id: String) { log.append("signal \(id)") }
@@ -267,6 +271,41 @@ struct FinderDevicesTests {
     #expect(shelves.count("discard a") == 0 && shelves.count("close a") > 0)
   }
 
+  @Test func unsentChangesAreKept() async throws {
+    let domains = FakeDomains(shown: ["old": "Old"]), notices = Mutex<[FilesNotice]>([]), folder = URL(filePath: "/tmp/kept"), other = URL(filePath: "/tmp/other")
+    let devices = FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, signals in
+      shelves.signals.withLock { $0[id] = signals }
+      return shelves.make(id)
+    }, onNotice: { notice in notices.withLock { $0.append(notice) } })
+    await domains.keep(folder, of: "a")
+    await domains.keep(other, of: "old")
+    await devices.update([phone()])
+    try await soon("a leftover") { notices.withLock { $0 } == [.kept(device: nil, folder: other)] }
+    try await soon("made") { shelves.count("make a") == 1 }
+    await devices.update([])
+    try await soon("kept") { notices.withLock { $0.last } == .kept(device: "Phone", folder: folder) }
+  }
+
+  @Test func movingBetweenStoragesIsExplained() async throws {
+    let domains = FakeDomains(), notices = Mutex<[FilesNotice]>([]), log = ConnectionLog()
+    let devices = FinderDevices(domains: domains, clock: clock, log: log, shelf: { [shelves] id, signals in
+      shelves.signals.withLock { $0[id] = signals }
+      return shelves.make(id)
+    }, onNotice: { notice in notices.withLock { $0.append(notice) } })
+    await devices.update([phone()])
+    try await soon("made") { shelves.signals.withLock { $0["a"] } != nil }
+    let signals = try #require(shelves.signals.withLock { $0["a"] })
+    await signals.event(.refused(.otherStorage))
+    #expect(notices.withLock { $0 } == [.notMoved] && FilesNotice.notMoved.text == "Files can't be moved between storages. Copy them instead.")
+    await signals.event(.canChange(true))
+    await signals.event(.leftovers(2))
+    await signals.event(.refused(.taken(.init(id: "1", parent: "2", name: "secret.txt", kind: .file, size: 77_123, modified: 1))))
+    let text = await log.text()
+    #expect(text.contains("files: the device can replace files in one step") && text.contains("files: removed 2 unfinished ones") && text.contains("files: a change was refused (the name is taken)"))
+    #expect(!text.contains("secret") && !text.contains("77123"))
+    #expect(notices.withLock { $0.count } == 1)
+  }
+
   /// Its part for files is switched off there. Finder would load forever.
   @Test func hidesADeviceThatDoesntShare() async throws {
     let domains = FakeDomains(), off = Mutex<[Bool]>([])
@@ -458,6 +497,46 @@ struct ShowsFilesTests {
     second.isOver = true
     copies.update(second) // It was stopped.
     #expect(copies.title == "Downloading file 2: c" && copies.fraction == 0)
+  }
+
+  @Test func sendingAndGettingAreShownApart() {
+    let device = DeviceSnapshot(id: "a", name: "Phone", type: .phone, connection: .connected, pairing: .paired)
+    var copies = FinderCopies(), sent = FileCopy(name: "a.mp4", total: 100, isSending: true)
+    sent.bytes = 20
+    copies.update(sent)
+    #expect(copies.title == "Uploading a.mp4" && LinkLineState(device, copies: copies) == .transferring(.toDevice, percent: 20))
+    sent.bytes = 100
+    sent.isOver = true
+    copies.update(sent)
+    // The first one that comes from there, although another went there before.
+    copies.update(FileCopy(name: "b", total: 100))
+    #expect(copies.title == "Downloading b" && LinkLineState(device, copies: copies) == .transferring(.fromDevice, percent: 0))
+    var third = FinderCopies()
+    third.update(sent)
+    third.update(FileCopy(name: "c", total: 9, isSending: true))
+    #expect(third.title == "Uploading file 2: c")
+  }
+
+  /// macOS doesn't try these again by itself.
+  @Test func solvedProblemsAreTriedAgain() {
+    #expect(Set(MacFinderDomains.solved) == [.serverUnreachable, .notAuthenticated, .cannotSynchronize, .insufficientQuota])
+  }
+
+  @Test func theUserHearsOfUnsentChanges() {
+    let kept = FilesNotice.kept(device: "Phone", folder: URL(filePath: "/tmp/kept"))
+    #expect(kept.text == "Changes that weren't sent to Phone are kept on this Mac.")
+    #expect(FilesNotice.kept(device: nil, folder: URL(filePath: "/tmp/kept")).text == "Changes that weren't sent to your device are kept on this Mac.")
+    let model = app.model
+    #expect(model.filesNotices.isEmpty)
+    model.show(kept)
+    model.show(kept)
+    #expect(model.filesNotices == [kept])
+    // They would be hard to find otherwise, so it is still there after the next start.
+    #expect(AppModel.keptFiles(in: app.defaults) == [kept])
+    model.dismiss(kept)
+    #expect(model.filesNotices.isEmpty && AppModel.keptFiles(in: app.defaults).isEmpty)
+    model.show(.notMoved)
+    #expect(AppModel.keptFiles(in: app.defaults).isEmpty)
   }
 
   @Test func onlyPairedDevicesWithTheSwitchOn() {

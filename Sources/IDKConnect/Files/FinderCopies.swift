@@ -1,7 +1,7 @@
 import Foundation
 import KDEConnectKit
 
-/// The files that Finder gets from one device, from the first until none has been on its way for a moment.
+/// The files that Finder gets from one device or sends to it, from the first until none has been on its way for a moment.
 /// Finder asks for the next one only when the last one is there, and never says how many there will be.
 struct FinderCopies: Equatable {
   let id = UUID()
@@ -13,6 +13,9 @@ struct FinderCopies: Equatable {
   var isActive: Bool { files.contains { !$0.isOver } }
   /// The oldest on its way, or the last one that arrived.
   private var current: FileCopy? { files.first { !$0.isOver } ?? files.last }
+
+  /// Whether the current one goes to the device.
+  var isSending: Bool { current?.isSending ?? false }
 
   mutating func hasTakenAWhile() {
     isLong = true
@@ -36,7 +39,7 @@ struct FinderCopies: Equatable {
   var total: Int64 { current?.total ?? 0 }
   var fraction: Double { total > 0 ? Double(bytes) / Double(total) : 1 }
   var title: String {
-    let name = current?.name ?? "", finished = files.count { $0.isOver }, number = isActive ? finished + 1 : finished
-    return number > 1 ? "Downloading file \(number): \(name)" : "Downloading \(name)"
+    let name = current?.name ?? "", finished = files.count { $0.isOver && $0.isSending == isSending }, verb = isSending ? "Uploading" : "Downloading", number = isActive ? finished + 1 : finished
+    return number > 1 ? "\(verb) file \(number): \(name)" : "\(verb) \(name)"
   }
 }

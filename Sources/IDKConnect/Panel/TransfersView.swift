@@ -43,7 +43,7 @@ struct TransferView: View {
   private var showInFinder: some View { Button("Show in Finder") { model.open(.files(transfer.saved)) } }
 }
 
-/// What Finder is getting. Finder has the button that stops it.
+/// What Finder is getting or sending. Finder has the button that stops it.
 struct CopiesView: View {
   let copies: FinderCopies
 
