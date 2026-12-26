@@ -1,0 +1,198 @@
+import KDEConnectKit
+import SwiftUI
+
+struct ConversationView: View {
+  let model: MessagesModel
+  let target: MessageStore.Target
+  @State private var isAtEnd = true
+  /// While older ones come in above, what the user reads stays in its place.
+  @State private var isGrowingUp = false
+
+  private var conversation: MessageStore.Conversation? { if case .conversation(let id) = target { model.store.conversation(id) } else { nil } }
+  private var title: String {
+    switch target {
+    case .conversation: conversation.map(model.title) ?? ""
+    case .number(let number): model.name(for: number)
+    }
+  }
+  private var addresses: String {
+    switch target {
+    case .conversation: conversation?.addresses.joined(separator: ", ") ?? ""
+    case .number(let number): number
+    }
+  }
+  private var rows: [MessageRow] {
+    let isGroup = if case .group? = conversation?.people { true } else { false }
+    return MessageRow.all(conversation?.messages ?? [], model.outgoing(in: target), isGroup: isGroup, name: model.name)
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      header
+      Divider()
+      messages
+      Divider()
+      footer.padding(12)
+    }
+  }
+
+  private var header: some View {
+    VStack(alignment: .leading, spacing: 1) {
+      Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
+      if addresses != title { Text(addresses).font(.callout).foregroundStyle(Color.quiet).lineLimit(2).textSelection(.enabled) }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 16).padding(.vertical, 8)
+  }
+
+  private var messages: some View {
+    ScrollView {
+      LazyVStack(spacing: 6) {
+        if let conversation, conversation.isLoaded, conversation.hasOlder {
+          ProgressView().controlSize(.small).padding(8).accessibilityLabel("Loading older messages")
+            .task(id: conversation.messages.first?.id) {
+              isGrowingUp = true
+              await model.loadOlder()
+              try? await Task.sleep(for: .milliseconds(200))
+              isGrowingUp = false
+            }
+        }
+        ForEach(rows) { row in
+          switch row {
+          case .time(let date): Text(MessageText.long(date)).font(.caption).foregroundStyle(Color.quiet).padding(.top, 10)
+          case .message(let message, let sender): MessageBubble(message: message, sender: sender)
+          case .outgoing(let message): OutgoingBubble(model: model, message: message)
+          }
+        }
+      }
+      .padding(16)
+    }
+    .defaultScrollAnchor(.bottom)
+    .defaultScrollAnchor(.top, for: .alignment)
+    .defaultScrollAnchor(isAtEnd || isGrowingUp ? .bottom : .top, for: .sizeChanges)
+    .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 40 } action: { isAtEnd = $1 }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  @ViewBuilder private var footer: some View {
+    if case .conversation(let id) = target, model.failedPage == id {
+      HStack { note("\(model.deviceName) didn't answer."); Button("Try Again") { model.load() } }
+    } else if model.canWrite(to: target) {
+      MessageField(model: model, target: target)
+    } else {
+      switch conversation?.people {
+      case .group: note("Answer groups on the device.")
+      case .noReply: note("This sender can't be answered.")
+      default: if model.isLoading { ProgressView().controlSize(.small) } else { note(model.isConnected ? "It isn't clear who would get an answer." : "\(model.deviceName) isn't connected.") }
+      }
+    }
+  }
+  private func note(_ text: String) -> some View { Text(text).foregroundStyle(Color.quiet).frame(maxWidth: .infinity, alignment: .leading) }
+}
+
+/// Room on the other side, so that it is clear who wrote it.
+private struct Side<Content: View>: View {
+  let isMine: Bool
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    HStack(spacing: 0) {
+      if isMine { Spacer(minLength: 60) }
+      VStack(alignment: isMine ? .trailing : .leading, spacing: 3) { content }
+      if !isMine { Spacer(minLength: 60) }
+    }
+  }
+}
+private struct Balloon<Content: View>: View {
+  let isMine: Bool
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    content.padding(.horizontal, 12).padding(.vertical, 7)
+      .foregroundStyle(isMine ? AnyShapeStyle(Color.onLink) : AnyShapeStyle(.primary))
+      .tint(isMine ? Color.onLink : Color.link)
+      .background(isMine ? AnyShapeStyle(Color.link) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 14))
+  }
+}
+
+struct MessageBubble: View {
+  let message: TextMessage
+  let sender: String?
+  private var isMine: Bool { message.state != .received }
+
+  var body: some View {
+    Side(isMine: isMine) {
+      if let sender { Text(sender).font(.caption).foregroundStyle(Color.quiet).padding(.leading, 12).padding(.top, 4) }
+      ForEach(message.files, id: \.part) { file in
+        Balloon(isMine: isMine) { Label(MessageText.kind(file), systemImage: file.kind.hasPrefix("image/") ? "photo" : "doc") }
+      }
+      if !message.text.isEmpty { Balloon(isMine: isMine) { Text(MessageText.linked(message.text)).textSelection(.enabled) } }
+      switch message.state {
+      case .failed: WarningText(text: "Not sent").font(.caption)
+      case .sending: Text("Sending on the device…").font(.caption).foregroundStyle(Color.quiet)
+      default: EmptyView()
+      }
+    }
+    .help(message.date.formatted(date: .long, time: .shortened))
+  }
+}
+
+private struct OutgoingBubble: View {
+  let model: MessagesModel
+  let message: MessageStore.Outgoing
+  @State private var isAsking = false
+
+  var body: some View {
+    Side(isMine: true) {
+      Balloon(isMine: true) { Text(message.text).textSelection(.enabled) }.opacity(message.state == .sending ? 0.7 : 1)
+      switch message.state {
+      case .sending: Text("Sending…").font(.caption).foregroundStyle(Color.quiet)
+      case .notSent: problem("Not sent") { Button("Try Again") { model.sendAgain(message.id) }.disabled(!model.isConnected) }
+      case .unconfirmed: problem("Not confirmed. Check on the device before you send it again.") { Button("Send Again…") { isAsking = true }.disabled(!model.isConnected) }
+      }
+    }
+    .confirmationDialog("Send it again?", isPresented: $isAsking) {
+      Button("Send Again") { model.sendAgain(message.id) }
+    } message: { Text("If it did go out, \(model.name(for: message.address)) gets it twice.") }
+  }
+
+  private func problem(_ text: String, @ViewBuilder _ button: () -> some View) -> some View {
+    VStack(alignment: .trailing, spacing: 4) {
+      WarningText(text: text)
+      HStack { button(); Button("Remove") { model.discard(message.id) }.help("Takes it away here only") }.controlSize(.small)
+    }
+    .font(.caption)
+  }
+}
+
+struct MessageField: View {
+  let model: MessagesModel
+  let target: MessageStore.Target
+  @FocusState private var isFocused: Bool
+
+  private var text: String { model.drafts[target] ?? "" }
+  private var canSend: Bool { model.isConnected && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .bottom, spacing: 8) {
+        TextField("Message", text: Binding(get: { text }, set: { model.setDraft($0, for: target) }), axis: .vertical)
+          .textFieldStyle(.plain).lineLimit(1...6).focused($isFocused)
+          .padding(.horizontal, 12).padding(.vertical, 7)
+          .background(.quaternary, in: .rect(cornerRadius: 14))
+          .onSubmit(send)
+        Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 26)) }
+          .buttonStyle(.plain).foregroundStyle(canSend ? Color.link : Color.quiet).disabled(!canSend).accessibilityLabel("Send").help("Send")
+      }
+      if !model.isConnected { Text("\(model.deviceName) isn't connected.").font(.caption).foregroundStyle(Color.quiet) }
+      else if case let parts = MessageParts.count(text), parts > 1 { Text("Goes out as \(parts) messages").font(.caption).foregroundStyle(Color.quiet) }
+    }
+    .onAppear { isFocused = true }
+  }
+
+  private func send() {
+    guard canSend else { return }
+    model.sendDraft(to: target)
+    isFocused = true
+  }
+}

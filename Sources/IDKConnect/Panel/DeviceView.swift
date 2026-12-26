@@ -118,6 +118,10 @@ struct DeviceView: View {
         Button { model.follow(.showInFinder, for: device) } label: { Label("Show files", systemImage: "folder") }
           .buttonStyle(PanelButtonStyle()).help("Open the device's files in Finder")
       }
+      if device.settings.readsMessages {
+        Button { model.openMessages(device) } label: { Label("Messages", systemImage: "message") }
+          .buttonStyle(PanelButtonStyle()).help("Read and write the device's text messages")
+      }
       if device.abilities.contains(.control) {
         Button { model.controlPhone(device) } label: { Label("Control device", systemImage: "cursorarrow.motionlines") }
           .buttonStyle(PanelButtonStyle()).help("Use this Mac's trackpad and keyboard on the device")

@@ -183,6 +183,16 @@ struct DeviceSettingsView: View {
           }
           if let button = model.filesGuide(for: device)?.button { Button(button.title) { model.follow(button, for: device) } }
         }
+        if model.showsMessagesSwitch(for: device) {
+          Toggle(isOn: Binding(get: { device.settings.readsMessages }, set: { model.setReadsMessages($0, for: device) })) {
+            Text("Text messages")
+            Text("Read and write the device's text messages. They stay in memory and are never saved on this Mac.")
+          }
+          if device.settings.readsMessages, let messages = model.messages[device.id], let guide = messages.guide, guide != .asking {
+            Text(guide.line).foregroundStyle(Color.quiet)
+            if guide.canTryAgain { Button("Try Again") { messages.tryAgain() } }
+          }
+        }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
           Text("When the device's battery drops below 20%")

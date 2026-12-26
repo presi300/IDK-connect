@@ -29,6 +29,7 @@ enum IDKConnectApp {
   private var systemEvents: SystemEvents?
   private var settingsWindow: NSWindow?
   private var controlWindow: ControlWindow?
+  private var messagesWindows: [String: MessagesWindow] = [:]
   private var finderDevices: FinderDevices?
   /// A banner was clicked before there was a panel.
   private var wantsPanel = false
@@ -125,6 +126,14 @@ enum IDKConnectApp {
       }
       controlWindow?.show()
     }
+    model.openMessagesWindow = { [weak self] messages in
+      guard let self else { return }
+      let id = messages.deviceID
+      let window = messagesWindows[id] ?? MessagesWindow(model: messages) { [weak self] in self?.messagesWindows[id] = nil }
+      messagesWindows[id] = window
+      window.show()
+    }
+    model.closeMessagesWindow = { [weak self] in self?.messagesWindows[$0]?.window.close() }
     let ringWindow = RingWindow(model: model)
     self.ringWindow = ringWindow
     model.showRinging = { ringWindow.show() }
