@@ -60,7 +60,7 @@ actor FileChanger {
 
   func create(_ name: String, in folder: String, from file: FileHandle, modified: UInt32, progress: @escaping @Sendable (Int64) -> Void) async throws -> CatalogItem {
     let name = try Self.checked(name), place = try await place(of: folder)
-    let version = FileVersion(size: try file.seekToEnd(), modified: modified)
+    let version = FileVersion(size: try file.size(), modified: modified)
     return try await change { [self] client in
       try await checkFolder(client, folder, place)
       if let there = try await status(client, place.path + name) {
@@ -96,7 +96,7 @@ actor FileChanger {
   func replace(_ id: String, base: FileVersion, from file: FileHandle, modified: UInt32, progress: @escaping @Sendable (Int64) -> Void) async throws -> (item: CatalogItem, other: CatalogItem?) {
     let (item, name, place) = try await known(id)
     guard item.kind == .file else { throw ChangeProblem.notAllowed }
-    let version = FileVersion(size: try file.seekToEnd(), modified: modified), path = place.path + name
+    let version = FileVersion(size: try file.size(), modified: modified), path = place.path + name
     return try await change { [self] client in
       func now() async throws -> RemoteFile {
         guard let now = try await status(client, path), now.kind == .file else { throw ChangeProblem.gone(id) }
@@ -256,7 +256,7 @@ actor FileChanger {
       } catch SFTPError.failed where opened.isRaised { throw ChangeProblem.full }
       guard sent == version.size, try await status(client, path)?.size == sent else { throw ChangeProblem.notSent }
       // Some devices can't. Then it has the time when it was sent.
-      do { try await client.setTime(of: path, to: version.modified) } catch is SFTPError {}
+      if version.modified != 0 { do { try await client.setTime(of: path, to: version.modified) } catch is SFTPError {} }
       let result = try await work(path)
       try await catalog.forgetTemporary(path)
       return result
@@ -371,6 +371,14 @@ actor FileChanger {
   }
 }
 
+extension FileHandle {
+  /// Without moving the position, which the extension watches.
+  func size() throws -> UInt64 {
+    var info = stat()
+    guard fstat(fileDescriptor, &info) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+    return UInt64(max(0, info.st_size))
+  }
+}
 extension RemoteFile { var version: FileVersion { .init(size: size, modified: modified) } }
 
 private final class Raised: Sendable {

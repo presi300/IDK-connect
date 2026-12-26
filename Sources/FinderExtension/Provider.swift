@@ -1,7 +1,7 @@
 import FileProvider
 import FinderBridge
 
-/// Passes what Finder asks on to IDK Connect. It knows nothing itself, and it can't change anything.
+/// Passes what Finder asks on to IDK Connect. It knows nothing itself.
 @objc(IDKFileProvider) final class Provider: NSObject, NSFileProviderReplicatedExtension, NSFileProviderServicing {
   private let domain: NSFileProviderDomain
   private let bridge = BridgeService()
@@ -54,7 +54,7 @@ import FinderBridge
         completion.value(nil, nil, error)
       }
     }
-    progress.cancellationHandler = { bridge.ask({ $0.cancelDownload(token) }, orFail: { _ in }) }
+    progress.cancellationHandler = { bridge.ask({ $0.cancel(token) }, orFail: { _ in }) }
     bridge.ask({ app in
       app.item(id) { item, _ in if let item { progress.totalUnitCount = max(1, item.size) } }
       app.download(id, token: token, into: file) { item, error in
@@ -84,22 +84,96 @@ import FinderBridge
     return Progress()
   }
 
-  // MARK: Changes, which aren't possible yet
+  // MARK: Changes
 
   func createItem(basedOn template: NSFileProviderItem, fields: NSFileProviderItemFields, contents: URL?, options: NSFileProviderCreateItemOptions, request: NSFileProviderRequest,
                   completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, (any Error)?) -> Void) -> Progress {
-    completionHandler(nil, [], false, CocoaError(.featureUnsupported))
-    return Progress()
+    let completion = Handed(value: completionHandler), type = template.contentType ?? .data, isFolder = type.conforms(to: .directory)
+    guard !isHelper, !type.conforms(to: .symbolicLink), !Self.staysHere(template.filename) else {
+      completionHandler(nil, [], false, isHelper ? NSFileProviderError(.cannotSynchronize) : NSFileProviderError(.excludedFromSync))
+      return Progress()
+    }
+    let new = BridgeItem(id: "", parent: Item.id(template.parentItemIdentifier), name: template.filename, isFolder: isFolder, size: 0, modified: Self.seconds(template.contentModificationDate ?? nil))
+    return send(isFolder ? nil : contents) { app, token, file, once in
+      app.create(new, mayExist: options.contains(.mayAlreadyExist), token: token, from: file) { item, error in
+        once.run { completion.value(error == nil ? item.map(Item.init) : nil, [], false, error.map { Self.error($0, item) }) }
+      }
+    } orFail: { completion.value(nil, [], false, $0) }
   }
+
   func modifyItem(_ item: NSFileProviderItem, baseVersion: NSFileProviderItemVersion, changedFields: NSFileProviderItemFields, contents: URL?, options: NSFileProviderModifyItemOptions,
                   request: NSFileProviderRequest, completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, (any Error)?) -> Void) -> Progress {
-    completionHandler(nil, [], false, CocoaError(.featureUnsupported))
-    return Progress()
+    let completion = Handed(value: completionHandler), id = Item.id(item.itemIdentifier)
+    guard !isHelper, item.parentItemIdentifier != .trashContainer else {
+      completionHandler(nil, [], false, NSFileProviderError(.cannotSynchronize))
+      return Progress()
+    }
+    guard !changedFields.isDisjoint(with: [.contents, .filename, .parentItemIdentifier]) else {
+      // Tags and the like. The device has no place for them, and macOS keeps them if we say that they are still to be done.
+      bridge.ask({ app in app.item(id) { item, error in completion.value(item.map(Item.init), item == nil ? [] : changedFields, false, error.map { Self.error($0, nil) }) } }, orFail: { completion.value(nil, [], false, $0) })
+      return Progress()
+    }
+    let change = BridgeChange(base: String(data: baseVersion.contentVersion, encoding: .utf8), name: changedFields.contains(.filename) ? item.filename : nil,
+                              parent: changedFields.contains(.parentItemIdentifier) ? Item.id(item.parentItemIdentifier) : nil, modified: Self.seconds(item.contentModificationDate ?? nil))
+    return send(changedFields.contains(.contents) ? contents : nil) { app, token, file, once in
+      app.change(id, change, token: token, from: file) { item, mustFetch, error in
+        once.run { completion.value(error == nil ? item.map(Item.init) : nil, [], mustFetch, error.map { Self.error($0, item) }) }
+      }
+    } orFail: { completion.value(nil, [], false, $0) }
   }
+
   func deleteItem(identifier: NSFileProviderItemIdentifier, baseVersion: NSFileProviderItemVersion, options: NSFileProviderDeleteItemOptions, request: NSFileProviderRequest,
                   completionHandler: @escaping ((any Error)?) -> Void) -> Progress {
-    completionHandler(CocoaError(.featureUnsupported))
+    let completion = Handed(value: completionHandler), id = Item.id(identifier), base = String(data: baseVersion.contentVersion, encoding: .utf8)
+    guard !isHelper else {
+      completionHandler(NSFileProviderError(.cannotSynchronize))
+      return Progress()
+    }
+    bridge.ask({ app in app.remove(id, base: base, withContents: options.contains(.recursive)) { item, error in completion.value(error.map { Self.error($0, item) }) } }, orFail: { completion.value($0) })
     return Progress()
+  }
+
+  /// `work` gets a file to send, if there is one, and answers through `Once`.
+  private func send(_ contents: URL?, _ work: @escaping @Sendable (any FinderQuestions, _ token: String, FileHandle?, Once) -> Void, orFail fail: @escaping @Sendable (any Error) -> Void) -> Progress {
+    let progress = Progress(totalUnitCount: 100), token = UUID().uuidString, once = Once(), bridge = bridge
+    var file: FileHandle?
+    do {
+      if let contents {
+        file = try FileHandle(forReadingFrom: contents)
+        progress.totalUnitCount = max(1, Int64(try contents.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0))
+      }
+    } catch {
+      once.run { fail(error) }
+      return progress
+    }
+    // The app reads the same open file, so its position tells how far it is.
+    if let file {
+      Task {
+        while !once.isDone {
+          try? await Task.sleep(for: .milliseconds(500))
+          if let position = try? file.offset() { progress.completedUnitCount = min(Int64(position), progress.totalUnitCount) }
+        }
+      }
+    }
+    progress.cancellationHandler = { bridge.ask({ $0.cancel(token) }, orFail: { _ in }) }
+    bridge.ask({ [file] app in work(app, token, file, once) }, orFail: { error in once.run { fail(error) } })
+    return progress
+  }
+
+  /// What belongs to this Mac only, and unfinished files of ours.
+  private static func staysHere(_ name: String) -> Bool { name == ".DS_Store" || name.hasPrefix("._") || name.hasPrefix(".idk-connect-") }
+  private static func seconds(_ date: Date?) -> Int64 { date.map { Int64(max(0, min($0.timeIntervalSince1970, 4_294_967_295))) } ?? 0 }
+  /// Apple's errors carry the item in question, which can't come from the app.
+  private static func error(_ error: NSError, _ item: BridgeItem?) -> any Error {
+    guard error.domain == NSFileProviderErrorDomain else { return error }
+    switch (NSFileProviderError.Code(rawValue: error.code), item) {
+    case (.filenameCollision, let item?): return NSError.fileProviderErrorForCollision(with: Item(item))
+    case (.deletionRejected, let item?): return NSError.fileProviderErrorForRejectedDeletion(of: Item(item))
+    case (.noSuchItem, _):
+      if let id = error.userInfo[FinderBridge.missing] as? String { return NSError.fileProviderErrorForNonExistentItem(withIdentifier: Item.identifier(id)) }
+      return error
+    default: return error
+    }
   }
 }
 

@@ -359,7 +359,7 @@ public actor FileService {
 
   /// Tells how far a file is that goes to the device.
   private func sending<T>(_ name: String, _ file: FileHandle, _ work: (@escaping @Sendable (Int64) -> Void) async throws -> T) async throws -> T {
-    let copy = Mutex(FileCopy(name: name, total: Int64(clamping: try file.seekToEnd()), isSending: true))
+    let copy = Mutex(FileCopy(name: name, total: Int64(clamping: try file.size()), isSending: true))
     onCopy(copy.withLock { $0 })
     defer { onCopy(copy.withLock { $0.isOver = true; return $0 }) }
     return try await work { [onCopy] bytes in

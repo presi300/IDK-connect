@@ -10,7 +10,15 @@ import Synchronization
   func changes(since anchor: Int64, reply: @escaping @Sendable (BridgeChanges?, NSError?) -> Void)
   /// `token` is only for cancelling it.
   func download(_ id: String, token: String, into file: FileHandle, reply: @escaping @Sendable (BridgeItem?, NSError?) -> Void)
-  func cancelDownload(_ token: String)
+  /// Makes a file, or a folder if there is no file to send. Without an item and an error, the device doesn't have it, and macOS neither.
+  /// If something is in the way, that comes with the error.
+  func create(_ item: BridgeItem, mayExist: Bool, token: String, from file: FileHandle?, reply: @escaping @Sendable (BridgeItem?, NSError?) -> Void)
+  /// true: the device's contents are others than Finder's, which must get them.
+  func change(_ id: String, _ change: BridgeChange, token: String, from file: FileHandle?, reply: @escaping @Sendable (BridgeItem?, Bool, NSError?) -> Void)
+  /// If the item has changed meanwhile, it comes with the error.
+  func remove(_ id: String, base: String?, withContents: Bool, reply: @escaping @Sendable (BridgeItem?, NSError?) -> Void)
+  /// Ends getting or sending a file.
+  func cancel(_ token: String)
   func opened(_ id: String)
   func closed(_ id: String)
 }
@@ -23,7 +31,9 @@ import Synchronization
 
 public enum FinderBridge {
   /// Of what is said here. App and extension come together, but an old extension can still be running after an update.
-  public static let version = 1
+  public static let version = 2
+  /// In an error: the ID of the item that isn't there any more.
+  public static let missing = "IDKMissingItem"
   public static let serviceName = "dev.idkconnect.mac.files.service"
   public static let root = "root"
   /// The domain that is always empty and hidden.
@@ -42,10 +52,11 @@ public enum FinderBridge {
 
 /// Does only the first of several things.
 public final class Once: Sendable {
-  private let isDone = Mutex(false)
+  private let state = Mutex(false)
+  public var isDone: Bool { state.withLock { $0 } }
   public init() {}
   public func run(_ work: () -> Void) {
-    let isFirst = isDone.withLock { isDone in
+    let isFirst = state.withLock { isDone in
       defer { isDone = true }
       return !isDone
     }
@@ -57,14 +68,18 @@ public final class Once: Sendable {
 @objc(IDKBridgeItem) public final class BridgeItem: NSObject, NSSecureCoding, Sendable {
   public static let supportsSecureCoding = true
   public let id: String, parent: String, name: String, isFolder: Bool, size: Int64, modified: Int64
+  /// 0: only reading. 1: something can be put into it. 2: everything.
+  public let rights: Int
 
-  public init(id: String, parent: String, name: String, isFolder: Bool, size: Int64, modified: Int64) {
+  public init(id: String, parent: String, name: String, isFolder: Bool, size: Int64, modified: Int64, rights: Int = 0) {
+    self.rights = rights
     (self.id, self.parent, self.name, self.isFolder, self.size, self.modified) = (id, parent, name, isFolder, size, modified)
   }
   public init?(coder: NSCoder) {
     guard let id = coder.decodeObject(of: NSString.self, forKey: "id"), let parent = coder.decodeObject(of: NSString.self, forKey: "parent"),
           let name = coder.decodeObject(of: NSString.self, forKey: "name") else { return nil }
     (self.id, self.parent, self.name) = (id as String, parent as String, name as String)
+    rights = coder.decodeInteger(forKey: "rights")
     (isFolder, size, modified) = (coder.decodeBool(forKey: "isFolder"), coder.decodeInt64(forKey: "size"), coder.decodeInt64(forKey: "modified"))
   }
   public func encode(with coder: NSCoder) {
@@ -73,6 +88,26 @@ public final class Once: Sendable {
     coder.encode(name as NSString, forKey: "name")
     coder.encode(isFolder, forKey: "isFolder")
     coder.encode(size, forKey: "size")
+    coder.encode(rights, forKey: "rights")
+    coder.encode(modified, forKey: "modified")
+  }
+}
+
+/// What is different about an item. nil: as before.
+@objc(IDKBridgeChange) public final class BridgeChange: NSObject, NSSecureCoding, Sendable {
+  public static let supportsSecureCoding = true
+  /// The version that new contents were made from.
+  public let base: String?, name: String?, parent: String?, modified: Int64
+
+  public init(base: String?, name: String?, parent: String?, modified: Int64) { (self.base, self.name, self.parent, self.modified) = (base, name, parent, modified) }
+  public init?(coder: NSCoder) {
+    func text(_ key: String) -> String? { coder.decodeObject(of: NSString.self, forKey: key) as String? }
+    (base, name, parent, modified) = (text("base"), text("name"), text("parent"), coder.decodeInt64(forKey: "modified"))
+  }
+  public func encode(with coder: NSCoder) {
+    coder.encode(base as NSString?, forKey: "base")
+    coder.encode(name as NSString?, forKey: "name")
+    coder.encode(parent as NSString?, forKey: "parent")
     coder.encode(modified, forKey: "modified")
   }
 }

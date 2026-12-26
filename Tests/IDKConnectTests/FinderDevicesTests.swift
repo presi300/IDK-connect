@@ -67,6 +67,9 @@ private final class FakeShelves: Sendable {
   func count(_ entry: String) -> Int { notes.withLock { $0.filter { $0 == entry }.count } }
 }
 private struct NoFiles: FinderSource {
+  func create(_ new: NewItem, from file: FileHandle?) async throws -> CatalogItem? { nil }
+  func change(_ id: String, _ change: ItemChange, from file: FileHandle?) async throws -> (item: CatalogItem, mustFetch: Bool) { throw FilesProblem.notConnected }
+  func remove(_ id: String, base: FileVersion?, withContents: Bool) async throws {}
   func all(after: String?) async throws -> (items: [CatalogItem], next: String?) { ([], nil) }
   func item(_ id: String) async throws -> CatalogItem { throw SFTPError.noSuchFile }
   func children(of id: String, after: String?) async throws -> (items: [CatalogItem], next: String?) { ([], nil) }

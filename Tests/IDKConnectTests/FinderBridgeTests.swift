@@ -8,10 +8,12 @@ import Testing
 
 /// Plays a device's files.
 private final class FakeFiles: FinderSource {
+  let asked = Mutex<[String]>([])
   let problem = Mutex<(any Error)?>(nil), folders = Mutex<[String]>([]), isCancelled = Mutex(false)
   static let photo = CatalogItem(id: "7", parent: "root", name: "é / photo.jpg", kind: .file, size: 1 << 40, modified: .max)
-  static let folder = CatalogItem(id: "8", parent: "7", name: "DCIM", kind: .folder, size: 0, modified: 0)
+  static let folder = CatalogItem(id: "8", parent: "7", name: "DCIM", kind: .folder, size: 0, modified: 0, rights: .all)
 
+  let refusal = Mutex<ChangeProblem?>(nil)
   private func check() throws { if let problem = problem.withLock({ $0 }) { throw problem } }
   func item(_ id: String) async throws -> CatalogItem {
     try check()
@@ -41,6 +43,34 @@ private final class FakeFiles: FinderSource {
     try file.write(contentsOf: Data("contents".utf8))
     return Self.photo
   }
+  func create(_ new: NewItem, from file: FileHandle?) async throws -> CatalogItem? {
+    try check()
+    if let refusal = refusal.withLock({ $0 }) { throw refusal }
+    asked.withLock { $0.append("create \(new.name) in \(new.parent) \(new.isFolder) \(new.modified) \(new.mayExist)") }
+    if new.name == "nothing" { return nil }
+    if new.name == "slow" {
+      do { try await Task.sleep(for: .seconds(30)) } catch {
+        isCancelled.withLock { $0 = true }
+        throw error
+      }
+    }
+    if let file { try read(file) }
+    return Self.folder
+  }
+  func change(_ id: String, _ change: ItemChange, from file: FileHandle?) async throws -> (item: CatalogItem, mustFetch: Bool) {
+    try check()
+    if let refusal = refusal.withLock({ $0 }) { throw refusal }
+    asked.withLock { $0.append("change \(id) \(change.base?.text ?? "-") \(change.name ?? "-") \(change.parent ?? "-") \(change.modified)") }
+    if let file { try read(file) }
+    return (Self.photo, true)
+  }
+  func remove(_ id: String, base: FileVersion?, withContents: Bool) async throws {
+    try check()
+    if let refusal = refusal.withLock({ $0 }) { throw refusal }
+    asked.withLock { $0.append("remove \(id) \(base?.text ?? "-") \(withContents)") }
+  }
+  /// Its first 5 bytes.
+  private func read(_ file: FileHandle) throws { let data = try file.read(upToCount: 5) ?? Data(); asked.withLock { $0.append(String(decoding: data, as: UTF8.self)) } }
   func folderOpened(_ id: String) async { folders.withLock { $0.append("+" + id) } }
   func folderClosed(_ id: String) async { folders.withLock { $0.append("-" + id) } }
 }
@@ -82,7 +112,7 @@ struct FinderBridgeTests {
   private let line = Line()
   private func same(_ item: BridgeItem?, _ other: CatalogItem) -> Bool {
     guard let item else { return false }
-    return item.id == other.id && item.parent == other.parent && item.name == other.name && item.isFolder == (other.kind == .folder) && item.size == Int64(other.size) && item.modified == Int64(other.modified)
+    return item.id == other.id && item.parent == other.parent && item.name == other.name && item.isFolder == (other.kind == .folder) && item.rights == other.rights.rawValue && item.size == Int64(other.size) && item.modified == Int64(other.modified)
   }
 
   @Test func itemsComeThroughWhole() async throws {
@@ -134,7 +164,7 @@ struct FinderBridgeTests {
     let file = try #require(FileHandle(forUpdatingAtPath: "/dev/null"))
     let app = line.connection.remoteObjectProxy as! any FinderQuestions, error = Mutex2()
     app.download("slow", token: "t", into: file) { _, problem in error.value.withLock { $0 = problem } }
-    app.cancelDownload("t")
+    app.cancel("t")
     try await eventually("cancelled") { error.value.withLock { $0 } != nil }
     #expect(error.value.withLock { $0?.domain == NSCocoaErrorDomain && $0?.code == NSUserCancelledError })
   }
@@ -148,6 +178,65 @@ struct FinderBridgeTests {
     }
     try await eventually("all") { line.files.folders.withLock { $0.count } == 40 }
     #expect(line.files.folders.withLock { $0 } == Array(repeating: ["+7", "-7"], count: 20).flatMap(\.self))
+  }
+
+  private func file(_ text: String) throws -> FileHandle {
+    let url = FileManager.default.temporaryDirectory.appending(path: "idkconnect-tests-\(UUID().uuidString)")
+    try Data(text.utf8).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try FileHandle(forReadingFrom: url)
+  }
+
+  @Test func newItemsComeThroughWhole() async throws {
+    let new = BridgeItem(id: "", parent: "7", name: "a", isFolder: false, size: 0, modified: 12), file = try file("contents")
+    let item: BridgeItem? = try await line.ask { app, reply in app.create(new, mayExist: true, token: "t", from: file) { item, _ in reply(item) } }
+    #expect(same(item, FakeFiles.folder) && line.files.asked.withLock { $0 } == ["create a in 7 false 12 true", "conte"])
+    // How far the app has read is seen here, too.
+    #expect(try file.offset() == 5)
+    let folder = BridgeItem(id: "", parent: "root", name: "nothing", isFolder: true, size: 0, modified: -5)
+    let nothing: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.create(folder, mayExist: false, token: "t", from: nil) { reply(($0, $1)) } }
+    #expect(nothing.0 == nil && nothing.1 == nil && line.files.asked.withLock { $0.last } == "create nothing in root true 0 false")
+  }
+
+  @Test func changesToItemsComeThroughWhole() async throws {
+    let file = try file("contents")
+    let all: (BridgeItem?, Bool) = try await line.ask { app, reply in
+      app.change("7", BridgeChange(base: "5 6", name: "b", parent: "8", modified: 1 << 40), token: "t", from: file) { item, mustFetch, _ in reply((item, mustFetch)) }
+    }
+    #expect(same(all.0, FakeFiles.photo) && all.1)
+    let _: Bool = try await line.ask { app, reply in app.change("7", BridgeChange(base: "folder", name: nil, parent: nil, modified: 0), token: "t", from: nil) { _, _, _ in reply(true) } }
+    let _: Bool = try await line.ask { app, reply in app.remove("7", base: "5 6", withContents: false) { _, _ in reply(true) } }
+    let _: Bool = try await line.ask { app, reply in app.remove("8", base: nil, withContents: true) { _, _ in reply(true) } }
+    #expect(line.files.asked.withLock { $0 } == ["change 7 5 6 b 8 \(UInt32.max)", "conte", "change 7 - - - 0", "remove 7 5 6 false", "remove 8 - true"])
+  }
+
+  @Test func sendingCanBeCancelled() async throws {
+    let app = line.connection.remoteObjectProxy as! any FinderQuestions, error = Mutex2()
+    app.create(BridgeItem(id: "", parent: "7", name: "slow", isFolder: false, size: 0, modified: 0), mayExist: false, token: "t", from: try file("a")) { _, problem in error.value.withLock { $0 = problem } }
+    app.cancel("t")
+    try await eventually("cancelled") { error.value.withLock { $0 } != nil }
+    #expect(error.value.withLock { $0?.code } == NSUserCancelledError && line.files.isCancelled.withLock { $0 })
+  }
+
+  private static let refusals: [(ChangeProblem, NSFileProviderError.Code, id: String?)] = [
+    (.taken(FakeFiles.photo), .filenameCollision, "7"), (.changedMeanwhile, .deletionRejected, "7"), (.nameNotPossible, .cannotSynchronize, nil), (.otherStorage, .cannotSynchronize, nil), (.notAllowed, .cannotSynchronize, nil),
+    (.notSent, .serverUnreachable, nil), (.full, .insufficientQuota, nil), (.notEmpty, .directoryNotEmpty, nil), (.gone("7"), .noSuchItem, nil), (.parentGone("8"), .noSuchItem, nil),
+  ]
+  @Test(arguments: 0..<10) func finderUnderstandsWhyNot(_ index: Int) async throws {
+    let (problem, code, id) = Self.refusals[index]
+    let new = BridgeItem(id: "", parent: "7", name: "a", isFolder: false, size: 0, modified: 12)
+    line.files.refusal.withLock { $0 = problem }
+    let created: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.create(new, mayExist: false, token: "t", from: nil) { reply(($0, $1)) } }
+    let changed: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.change("7", BridgeChange(base: nil, name: "a", parent: nil, modified: 0), token: "t", from: nil) { reply(($0, $2)) } }
+    let removed: (BridgeItem?, NSError?) = try await line.ask { app, reply in app.remove("7", base: nil, withContents: false) { reply(($0, $1)) } }
+    #expect(removed.0?.id == id)
+    for (_, error) in [created, changed, removed] {
+      #expect(error?.domain == NSFileProviderErrorDomain && error?.code == code.rawValue)
+      // Apple's errors need the item that is in the way, or the ID of the one that is missing.
+      if case .gone(let id) = problem { #expect(error?.userInfo[FinderBridge.missing] as? String == id) }
+      if case .parentGone(let id) = problem { #expect(error?.userInfo[FinderBridge.missing] as? String == id) }
+    }
+    if case .taken(let item) = problem { #expect(same(created.0, item) && same(changed.0, item)) }
   }
 
   private static let problems: [(any Error & Sendable, String, Int)] = [
