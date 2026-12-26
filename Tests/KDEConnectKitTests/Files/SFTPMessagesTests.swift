@@ -12,11 +12,27 @@ struct SFTPMessagesTests {
     #expect(SFTPRequest.readFolder([5]).encoded(id: 7) == [0, 0, 0, 10, 12, 0, 0, 0, 7, 0, 0, 0, 1, 5])
   }
 
+  /// What changes something, by draft-ietf-secsh-filexfer-02 and OpenSSH's additions to it.
+  @Test func writesWhatChangesSomething() {
+    func check(_ request: SFTPRequest, _ type: UInt8, _ body: [UInt8]) { #expect(request.encoded(id: 7) == UInt32(body.count + 5).bytes + [type, 0, 0, 0, 7] + body) }
+    let a: [UInt8] = [0, 0, 0, 2, 0x2F, 0x61], b: [UInt8] = [0, 0, 0, 2, 0x2F, 0x62], h: [UInt8] = [0, 0, 0, 1, 5]
+    check(.create([0x2F, 0x61]), 3, a + [0, 0, 0, 0x2A, 0, 0, 0, 0]) // write, create, and not if it exists
+    check(.write([5], offset: 0x1_0000_0002, [9, 8]), 6, h + [0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 2, 9, 8])
+    check(.setTime([0x2F, 0x61], 258), 9, a + [0, 0, 0, 8, 0, 0, 1, 2, 0, 0, 1, 2])
+    check(.remove([0x2F, 0x61]), 13, a)
+    check(.makeFolder([0x2F, 0x61]), 14, a + [0, 0, 0, 0])
+    check(.removeFolder([0x2F, 0x61]), 15, a)
+    check(.rename([0x2F, 0x61], to: [0x2F, 0x62]), 18, a + b)
+    check(.replace([0x2F, 0x61], with: [0x2F, 0x62]), 200, UInt32(24).bytes + Array("posix-rename@openssh.com".utf8) + b + a)
+    check(.sync([5]), 200, UInt32(17).bytes + Array("fsync@openssh.com".utf8) + h)
+  }
+
   /// size, owner, permissions, times
   private static let attributes: [UInt8] = [0, 0, 0, 0x0F, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0x81, 0xA4, 0, 0, 0, 1, 0, 0, 0, 9]
   private static let answers: [([UInt8], SFTPAnswer)] = [
     ([0, 0, 0, 5, 2, 0, 0, 0, 3], .version(3)),
-    ([0, 0, 0, 13, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0], .version(3)),
+    ([0, 0, 0, 13, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0], .version(3, extensions: [""])),
+    ([0, 0, 0, 24, 2, 0, 0, 0, 3, 0, 0, 0, 1, 0x61, 0, 0, 0, 1, 0x31, 0, 0, 0, 1, 0x62, 0, 0, 0, 0], .version(3, extensions: ["a", "b"])),
     ([0, 0, 0, 17, 101, 0, 0, 0, 7, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0], .status(id: 7, code: 2)),
     ([0, 0, 0, 9, 101, 0, 0, 0, 7, 0, 0, 0, 1], .status(id: 7, code: 1)),
     ([0, 0, 0, 10, 102, 0, 0, 0, 7, 0, 0, 0, 1, 5], .handle(id: 7, [5])),
@@ -36,6 +52,7 @@ struct SFTPMessagesTests {
   @Test(arguments: [
     [0xFF, 0xFF, 0xFF, 0xFF], [0, 4, 0, 1], [0, 0, 0, 0],
     [0, 0, 0, 5, 99, 0, 0, 0, 1], // unknown
+    [0, 0, 0, 10, 2, 0, 0, 0, 3, 0, 0, 0, 1, 0x61], // an addition without its value
     [0, 0, 0, 10, 103, 0, 0, 0, 7, 0xFF, 0xFF, 0xFF, 0xFF, 1], // more data than there is
     [0, 0, 0, 11, 103, 0, 0, 0, 7, 0, 0, 0, 1, 1, 1], // less than there is
     [0, 0, 0, 9, 104, 0, 0, 0, 7, 0xFF, 0xFF, 0xFF, 0xFF], // four billion names

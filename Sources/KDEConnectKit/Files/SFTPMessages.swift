@@ -23,10 +23,19 @@ public enum SFTPError: Error, Equatable, Sendable {
   case noSuchFile, noPermission, failed(UInt32), nonsense
 }
 
-/// What we ask, in version 3 of the protocol (draft-ietf-secsh-filexfer-02). Nothing here changes anything on the device.
+/// What we ask, in version 3 of the protocol (draft-ietf-secsh-filexfer-02), with two additions of OpenSSH.
 enum SFTPRequest: Equatable {
   case start
   case open([UInt8]), close([UInt8]), read([UInt8], offset: UInt64, length: UInt32), status([UInt8]), openFolder([UInt8]), readFolder([UInt8])
+  // What changes something:
+  /// Opens a new file for writing, and fails if there is one.
+  case create([UInt8])
+  case write([UInt8], offset: UInt64, [UInt8]), setTime([UInt8], UInt32), remove([UInt8]), makeFolder([UInt8]), removeFolder([UInt8])
+  /// `rename` fails if `to` exists. With `replace`, `with` takes its place in one step.
+  case rename([UInt8], to: [UInt8]), replace([UInt8], with: [UInt8])
+  case sync([UInt8])
+
+  static let replacing = "posix-rename@openssh.com", syncing = "fsync@openssh.com"
 
   func encoded(id: UInt32) -> [UInt8] {
     let (type, body): (UInt8, [UInt8]) = switch self {
@@ -37,6 +46,15 @@ enum SFTPRequest: Equatable {
     case .status(let path): (7, bytes(id) + text(path)) // of a link itself
     case .openFolder(let path): (11, bytes(id) + text(path))
     case .readFolder(let handle): (12, bytes(id) + text(handle))
+    case .create(let path): (3, bytes(id) + text(path) + bytes(0x2A as UInt32) + bytes(0 as UInt32)) // write, create, exclusive
+    case .write(let handle, let offset, let data): (6, bytes(id) + text(handle) + bytes(offset) + text(data))
+    case .setTime(let path, let seconds): (9, bytes(id) + text(path) + bytes(8 as UInt32) + bytes(seconds) + bytes(seconds)) // last read, last changed
+    case .remove(let path): (13, bytes(id) + text(path))
+    case .makeFolder(let path): (14, bytes(id) + text(path) + bytes(0 as UInt32))
+    case .removeFolder(let path): (15, bytes(id) + text(path))
+    case .rename(let path, let new): (18, bytes(id) + text(path) + text(new))
+    case .replace(let path, let new): (200, bytes(id) + text(Array(Self.replacing.utf8)) + text(new) + text(path))
+    case .sync(let handle): (200, bytes(id) + text(Array(Self.syncing.utf8)) + text(handle))
     }
     return bytes(UInt32(body.count + 1)) + [type] + body
   }
@@ -48,7 +66,8 @@ enum SFTPAnswer: Equatable {
   struct Attributes: Equatable {
     var kind = RemoteFile.Kind.other, size: UInt64 = 0, modified: UInt32 = 0
   }
-  case version(UInt32)
+  /// With the additions it can do.
+  case version(UInt32, extensions: Set<String> = [])
   case status(id: UInt32, code: UInt32), handle(id: UInt32, [UInt8]), data(id: UInt32, [UInt8]), names(id: UInt32, [RemoteFile]), attributes(id: UInt32, Attributes)
 }
 
@@ -111,7 +130,13 @@ struct SFTPDecoder {
     mutating func answer() throws -> SFTPAnswer {
       let type = try number(UInt8.self), id = try number(UInt32.self)
       switch type {
-      case 2: return .version(id)
+      case 2:
+        var extensions: Set<String> = []
+        while !rest.isEmpty {
+          extensions.insert(String(decoding: try text(), as: UTF8.self))
+          _ = try text()
+        }
+        return .version(id, extensions: extensions)
       case 101: return .status(id: id, code: try number())
       case 102: return .handle(id: id, try text())
       case 103:

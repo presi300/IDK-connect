@@ -15,9 +15,11 @@ final class LocalFolder: Sendable {
 
   func path(_ name: String = "") -> [UInt8] { Array((url.path + (name.isEmpty ? "" : "/" + name)).utf8) }
   func write(_ name: String, _ data: Data) throws { try data.write(to: url.appending(path: name)) }
-  func server() throws -> ProcessChannel { try ProcessChannel("/usr/libexec/sftp-server", ["-R"]) }
-  func client() async throws -> SFTPClient {
-    let client = SFTPClient(channel: try server(), clock: ContinuousClock())
+  func server(writable: Bool = false) throws -> ProcessChannel { try ProcessChannel("/usr/libexec/sftp-server", writable ? [] : ["-R"]) }
+  func read(_ name: String) throws -> Data { try Data(contentsOf: url.appending(path: name)) }
+  var names: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted() }
+  func client(writable: Bool = false) async throws -> SFTPClient {
+    let client = SFTPClient(channel: try server(writable: writable), clock: ContinuousClock())
     try await client.start()
     return client
   }
@@ -66,6 +68,139 @@ struct SFTPClientTests {
     try await client.list(path) { page in all.withLock { $0.0 += page; $0.1 += 1 } }
     let (files, pages) = all.withLock { $0 }
     return (files, pages)
+  }
+
+  /// Gives the contents in pieces.
+  private func pieces(_ data: [UInt8]) -> @Sendable () throws -> [UInt8] {
+    let left = Mutex(data[...])
+    return { left.withLock { left in
+      defer { left = left.dropFirst(32_768) }
+      return Array(left.prefix(32_768))
+    } }
+  }
+
+  // MARK: Changing something, against macOS's server
+
+  @Test(arguments: [0, 1, 32_768, 32_769, 5_000_000]) func writesAFile(_ size: Int) async throws {
+    let folder = try LocalFolder(), client = try await folder.client(writable: true), data = (0..<size).map { UInt8(truncatingIfNeeded: $0 &* 7) }, sent = Mutex<[Int64]>([])
+    #expect(await client.canReplace)
+    #expect(try await client.write(folder.path("a"), from: pieces(data), progress: { count in sent.withLock { $0.append(count) } }) == size)
+    #expect(try Array(folder.read("a")) == data)
+    #expect(sent.withLock { $0 } == sent.withLock { $0 }.sorted() && sent.withLock { $0.last ?? 0 } == size)
+    await client.close()
+  }
+
+  @Test func neverWritesOverAFile() async throws {
+    let folder = try LocalFolder(), client = try await folder.client(writable: true)
+    try folder.write("a", Data([1]))
+    await #expect(throws: SFTPError.failed(4)) { try await client.write(folder.path("a"), from: pieces([2, 3]), progress: { _ in }) }
+    #expect(try folder.read("a") == Data([1]))
+    await client.close()
+  }
+
+  @Test func aPlainRenameNeverReplaces() async throws {
+    let folder = try LocalFolder(), client = try await folder.client(writable: true)
+    try folder.write("a", Data([1]))
+    try folder.write("b", Data([2]))
+    await #expect(throws: SFTPError.failed(4)) { try await client.rename(folder.path("a"), to: folder.path("b")) }
+    #expect(try folder.read("a") == Data([1]) && folder.read("b") == Data([2]))
+    try await client.rename(folder.path("a"), to: folder.path("c"))
+    #expect(folder.names == ["b", "c"])
+    await client.close()
+  }
+
+  @Test func replacesInOneStep() async throws {
+    let folder = try LocalFolder(), client = try await folder.client(writable: true)
+    try folder.write("old", Data([1]))
+    try folder.write("new", Data([2]))
+    try await client.replace(folder.path("old"), with: folder.path("new"))
+    #expect(try folder.names == ["old"] && folder.read("old") == Data([2]))
+    await client.close()
+  }
+
+  @Test func foldersAndDeleting() async throws {
+    let folder = try LocalFolder(), client = try await folder.client(writable: true)
+    try await client.makeFolder(folder.path("d"))
+    try folder.write("d/a", Data())
+    await #expect(throws: SFTPError.failed(4)) { try await client.removeFolder(folder.path("d")) }
+    #expect(folder.names == ["d"])
+    try await client.remove(folder.path("d/a"))
+    await #expect(throws: SFTPError.noSuchFile) { try await client.remove(folder.path("d/a")) }
+    try await client.removeFolder(folder.path("d"))
+    #expect(folder.names.isEmpty)
+    await client.close()
+  }
+
+  @Test func setsTheTime() async throws {
+    let folder = try LocalFolder(), client = try await folder.client(writable: true)
+    try folder.write("a", Data([1]))
+    try await client.setTime(of: folder.path("a"), to: 1_700_000_000)
+    #expect(try await client.status(of: folder.path("a")).modified == 1_700_000_000)
+    await client.close()
+  }
+
+  // MARK: Changing something, against a server played by the test
+
+  private func writing(_ channel: FakeChannel, _ client: SFTPClient, _ count: Int) async throws -> Task<UInt64, any Error> {
+    let task = Task { try await client.write([0x2F], from: pieces([UInt8](repeating: 1, count: count)), progress: { _ in }) }
+    try await eventually("opened") { channel.requests(3).count == 1 }
+    channel.answerHandle(channel.requests(3)[0])
+    return task
+  }
+
+  @Test func aWriteThatFailsStopsTheRest() async throws {
+    let channel = FakeChannel(), client = try await channel.started(), task = try await writing(channel, client, 32_768 * 100)
+    try await eventually("sent ahead") { channel.requests(6).count == 8 }
+    for index in 0..<2 { channel.answerStatus(channel.requests(6)[index], 0) }
+    channel.answerStatus(channel.requests(6)[2], 4)
+    await #expect(throws: SFTPError.failed(4)) { try await task.value }
+    try await eventually("closed") { channel.requests(4).count == 1 }
+    #expect(channel.requests(6).count <= 12)
+    await client.close()
+  }
+
+  @Test func anErrorOnClosingCounts() async throws {
+    let channel = FakeChannel(), client = try await channel.started(), task = try await writing(channel, client, 5)
+    try await eventually("sent") { channel.requests(6).count == 1 }
+    channel.answerStatus(channel.requests(6)[0], 0)
+    try await eventually("closed") { channel.requests(4).count == 1 }
+    #expect(channel.requests(200).isEmpty) // It didn't say that it can.
+    channel.answerStatus(channel.requests(4)[0], 4)
+    await #expect(throws: SFTPError.failed(4)) { try await task.value }
+    await client.close()
+  }
+
+  @Test func cancellingAWriteClosesTheFile() async throws {
+    let channel = FakeChannel(), client = try await channel.started(), task = try await writing(channel, client, 32_768 * 100)
+    try await eventually("sent ahead") { channel.requests(6).count == 8 }
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+    try await eventually("closed") { channel.requests(4).count == 1 }
+    await client.close()
+  }
+
+  @Test func writesFurtherAheadWhileAnswersComeQuickly() async throws {
+    let clock = ManualClock(), channel = FakeChannel(), client = try await channel.started(clock), task = try await writing(channel, client, 32_768 * 400)
+    for index in 0..<200 {
+      try await eventually("sent more") { channel.requests(6).count > index }
+      clock.advance(by: .milliseconds(1))
+      channel.answerStatus(channel.requests(6)[index], 0)
+    }
+    try await eventually("ahead") { channel.requests(6).count == 264 }
+    task.cancel()
+    _ = await task.result
+    await client.close()
+  }
+
+  @Test func foldersDontWaitForUploads() async throws {
+    let channel = FakeChannel(), client = try await channel.started()
+    let files = (0..<6).map { _ in Task { try await client.write([0x2F], from: pieces([1]), progress: { _ in }) } }
+    try await eventually("three at a time") { channel.requests(3).count == 3 }
+    let folder = Task { try await names(client, [0x2F]) }
+    try await eventually("the folder") { channel.requests(11).count == 1 }
+    for task in files + [] { task.cancel() }
+    folder.cancel()
+    await client.close()
   }
 
   // MARK: Against macOS's server

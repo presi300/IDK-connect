@@ -1,4 +1,4 @@
-/// Reads folders and files over one connection. It can't change anything there.
+/// Reads and changes folders and files over one connection. What may be changed is for `FileChanger` to decide.
 public actor SFTPClient {
   private enum Slot {
     case waiting(CheckedContinuation<SFTPAnswer, any Error>?)
@@ -18,6 +18,7 @@ public actor SFTPClient {
   private var slots: [UInt32: Slot] = [:]
   private var version: CheckedContinuation<UInt32, any Error>?
   private var earlyVersion: UInt32?
+  private var extensions: Set<String> = []
   private var end: (any Error)?
   private var endings: [CheckedContinuation<Void, Never>] = []
   private var lastSign = Duration.zero
@@ -37,6 +38,8 @@ public actor SFTPClient {
   }
 
   public var isOpen: Bool { end == nil }
+  /// Whether a file can take the place of another in one step.
+  public var canReplace: Bool { extensions.contains(SFTPRequest.replacing) }
   /// Waits until it isn't open any more.
   func ended() async { if end == nil { await withCheckedContinuation { endings.append($0) } } }
 
@@ -121,9 +124,7 @@ public actor SFTPClient {
       }
       let first = asked.removeFirst()
       guard var data = try Self.data(try await answer(to: first.id), atMost: Self.piece) else { return total }
-      let wait = elapsed() - first.at
-      if data.count == Int(Self.piece), wait < .milliseconds(300) { ahead = min(ahead + 1, Self.mostAhead) }
-      if wait > .milliseconds(600) { ahead = max(ahead - 1, Self.leastAhead) }
+      if data.count == Int(Self.piece) { ahead = Self.ahead(ahead, after: elapsed() - first.at) }
       // It may send less than it was asked for. The rest is missing then, not over.
       while data.count < Int(Self.piece) {
         let rest = Self.piece - UInt32(data.count)
@@ -148,12 +149,60 @@ public actor SFTPClient {
     }
   }
 
-  private func withHandle<T: Sendable>(_ request: SFTPRequest, _ work: ([UInt8]) async throws -> T) async throws -> T {
+  // MARK: What changes something
+
+  /// Makes a new file. `next` gives up to 32768 bytes at a time, and none at the end. Returns how many were sent.
+  public func write(_ path: [UInt8], from next: @Sendable () throws -> [UInt8], progress: @Sendable (Int64) -> Void) async throws -> UInt64 {
+    try await downloads.use { try await all.use { try await withHandle(.create(path), closingMustWork: true) { handle in
+      var asked: [(id: UInt32, at: Duration, end: UInt64)] = [], sent: UInt64 = 0, ahead = Self.leastAhead, isAtEnd = false
+      defer { for (id, _, _) in asked { abandon(id) } }
+      while true {
+        while asked.count < ahead, !isAtEnd {
+          let data = try next()
+          guard !data.isEmpty else {
+            isAtEnd = true
+            break
+          }
+          let id = try await send(.write(handle, offset: sent, data))
+          sent += UInt64(data.count)
+          asked.append((id, elapsed(), sent))
+        }
+        if asked.isEmpty { break }
+        let first = asked.removeFirst()
+        try Self.check(try await answer(to: first.id))
+        ahead = Self.ahead(ahead, after: elapsed() - first.at)
+        progress(Int64(clamping: first.end))
+      }
+      // So that it is stored even if the phone runs out of power now. If that fails, it is as without it.
+      if extensions.contains(SFTPRequest.syncing) { _ = try await ask(.sync(handle)) }
+      return sent
+    } } }
+  }
+  public func setTime(of path: [UInt8], to seconds: UInt32) async throws { try await change(.setTime(path, seconds)) }
+  public func remove(_ path: [UInt8]) async throws { try await change(.remove(path)) }
+  public func makeFolder(_ path: [UInt8]) async throws { try await change(.makeFolder(path)) }
+  /// Only an empty one.
+  public func removeFolder(_ path: [UInt8]) async throws { try await change(.removeFolder(path)) }
+  /// Fails if `new` exists.
+  public func rename(_ path: [UInt8], to new: [UInt8]) async throws { try await change(.rename(path, to: new)) }
+  /// `new` takes the place of `path`, in one step.
+  public func replace(_ path: [UInt8], with new: [UInt8]) async throws { try await change(.replace(path, with: new)) }
+
+  private func change(_ request: SFTPRequest) async throws { try await all.use { try Self.check(try await ask(request)) } }
+  private static func check(_ answer: SFTPAnswer) throws { if case .status(_, code: 0) = answer {} else { throw problem(answer) } }
+
+  /// More on its way while answers come quickly, and less while they don't.
+  private static func ahead(_ ahead: Int, after wait: Duration) -> Int {
+    wait < .milliseconds(300) ? min(ahead + 1, mostAhead) : wait > .milliseconds(600) ? max(ahead - 1, leastAhead) : ahead
+  }
+
+  private func withHandle<T: Sendable>(_ request: SFTPRequest, closingMustWork: Bool = false, _ work: ([UInt8]) async throws -> T) async throws -> T {
     let answer = try await ask(request)
     guard case .handle(_, let handle) = answer else { throw Self.problem(answer) }
     do {
       let result = try await work(handle)
-      _ = try await ask(.close(handle))
+      let closed = try await ask(.close(handle))
+      if closingMustWork { try Self.check(closed) }
       return result
     } catch {
       forget(handle)
@@ -230,9 +279,10 @@ public actor SFTPClient {
     for answer in answers {
       let id: UInt32
       switch answer {
-      case .version(let number):
+      case .version(let number, let extensions):
         guard earlyVersion == nil else { throw SFTPError.nonsense }
         earlyVersion = number
+        self.extensions = extensions
         version?.resume(returning: number)
         version = nil
         continue

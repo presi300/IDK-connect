@@ -53,15 +53,17 @@ Not tried: macOS 15.
 - **Panel:** a button **Show files** while the device is connected and the switch is on. It opens the device in Finder. **[call]**
 - **Finder:** if the device has one storage, its folders are right there. If it has several, such as an SD card, there is a folder for each. **[call]**
 - **Device away:** Finder says "<device> isn't connected". What was already downloaded stays readable. Changes made meanwhile wait and are sent when it is back.
-- **Progress and errors** of copying are shown by Finder, not in the panel.
+- **Errors** of copying are shown by Finder. **Progress** is shown in the panel and on the icon, because Finder shows none. (Changed with the owner's approval on 2026-12-26.)
 
 ## Rules for files
 
 - Nothing is downloaded until it is opened or copied. Downloaded copies stay on the Mac until macOS needs the space or the user chooses Remove Download.
 - **Sending a file:** it goes to a hidden temporary name in the same folder, and gets its real name once it is complete and has the right size. So a lost connection never leaves half a file under the real name. Temporary names begin with `.idk-connect-` and an ID that the app has noted, and only noted ones are ever removed as leftovers. **[call]**
-- **Replacing a file:** the old one is never deleted first. If the phone's server can replace in one step, that is used. Otherwise the old file gets a temporary name, the new one takes its place, and only then the old one is deleted. If that breaks off, the old file gets its name back at the next connection. **[call]**
+- **Replacing a file:** the old one is never deleted first. The new one takes its place in one step. If the phone's server can't do that, the device stays read-only. (Changed with the owner's approval on 2026-12-26: a way around it was the riskiest part, and by its source the current app doesn't need it.)
+- **Between two storages,** such as an SD card, files can be copied but not moved. (Added with the owner's approval on 2026-12-26.)
 - **Changed on both sides:** before an existing file is replaced, its size and date on the phone are compared with those the Mac knew. If they differ, the phone's file stays, and the Mac's version is added beside it as "name (from <Mac>)". The phone tells dates only in whole seconds, so a change within the same second that keeps the size goes unnoticed. **[call]**
 - **Deleting is final,** since the phone offers no trash. Items don't allow trashing, so Finder should ask before deleting. This is to be checked in the trial before deleting is released.
+- If a file has changed on the phone since the Mac last saw it, it isn't deleted and comes back in Finder. (Added with the owner's approval on 2026-12-26.)
 - A folder is deleted with what is in it only if the user deletes that folder.
 - Finder's own files (`.DS_Store`, names beginning with `._`) aren't sent to the phone.
 - Names that the phone can't store are refused with a reason, not changed.
