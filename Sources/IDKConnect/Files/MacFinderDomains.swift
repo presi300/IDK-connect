@@ -47,6 +47,12 @@ struct MacFinderDomains: FinderDomains {
   }
   func all() async throws -> [String] { try await NSFileProviderManager.domains().map(\.identifier.rawValue).filter { $0 != FinderBridge.helper } }
   func isEnabled(id: String) async -> Bool { await domain(id)?.userEnabled ?? false }
+  func waitUntilOff(id: String) async {
+    while (try? await Task.sleep(for: .seconds(3))) != nil {
+      // An error isn't an answer.
+      if let domain = await domain(id), !domain.userEnabled { return }
+    }
+  }
   func signalChanges(id: String) async { try? await manager(id)?.signalEnumerator(for: .workingSet) }
   /// Problems that may be gone when the device is back.
   static let solved: [NSFileProviderError.Code] = [.serverUnreachable, .notAuthenticated, .cannotSynchronize, .insufficientQuota]

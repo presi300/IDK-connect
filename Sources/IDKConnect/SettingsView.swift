@@ -58,7 +58,7 @@ struct GeneralSettingsView: View {
       Section {
         Toggle(isOn: $model.opensAtLogin) {
           Text("Open at login")
-          if !model.canOpenAtLogin { Text("Move IDK Connect to your Applications folder first.") }
+          if !model.canOpenAtLogin { Text("This works only if IDK Connect is in your Applications folder. This copy isn't.") }
         }
         .disabled(!model.canOpenAtLogin)
         if model.loginState == .needsApproval {

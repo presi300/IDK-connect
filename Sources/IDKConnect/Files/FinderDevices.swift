@@ -11,6 +11,8 @@ protocol FinderDomains: Sendable {
   func all() async throws -> [String]
   /// Whether the user has switched the extension on in System Settings.
   func isEnabled(id: String) async -> Bool
+  /// Returns once it is switched off, or this is cancelled. macOS doesn't end `serve` then.
+  func waitUntilOff(id: String) async
   func signalChanges(id: String) async
   /// What failed before can be tried again.
   func signalRecovery(id: String) async
@@ -320,6 +322,8 @@ actor FinderDevices {
           }
         }
       case .gone:
+        // Nobody looks at the switch until the device is back.
+        note(id) { $0.extensionIsOff = false }
         await shelf.close()
         await domains.setAway(id: id, because: "\(name) isn’t connected.")
       }
@@ -332,22 +336,35 @@ actor FinderDevices {
   }
 
   private func keepServing(_ id: String, _ name: String, _ shelf: Shelf) async {
-    var pause = Duration.seconds(1), hasAsked = false
+    var pause = Duration.seconds(1), hasAsked = false, wasOn = false
     while !Task.isCancelled {
       guard await domains.isEnabled(id: id) else {
         if !hasAsked { await log?.add("files: the extension is switched off in System Settings", device: name) }
         hasAsked = true
         note(id) { ($0.extensionIsOff, $0.isServed) = (true, false) }
+        // macOS leaves it in Finder, where nothing would work. If it was never on, it may have to be there to be switched on.
+        if wasOn, !Task.isCancelled { await domains.setHidden(id: id, true) }
         try? await clock.sleep(for: .seconds(2))
         continue
       }
       note(id) { $0.extensionIsOff = false }
+      if wasOn, hasAsked, !Task.isCancelled { await domains.setHidden(id: id, false) }
+      (wasOn, hasAsked) = (true, false)
       let hasWorked = Mutex(false)
-      do { try await domains.serve(id: id, from: shelf.source) { [domains, weak self] in
-        hasWorked.withLock { $0 = true }
-        await self?.note(id) { $0.isServed = true }
-        await domains.signalRecovery(id: id)
-      } } catch {
+      let serve = Task { [domains] in
+        try await domains.serve(id: id, from: shelf.source) { [weak self] in
+          hasWorked.withLock { $0 = true }
+          await self?.note(id) { $0.isServed = true }
+          await domains.signalRecovery(id: id)
+        }
+      }
+      let watch = Task { [domains] in
+        await domains.waitUntilOff(id: id)
+        serve.cancel()
+      }
+      let result = await withTaskCancellationHandler { await serve.result } onCancel: { serve.cancel() }
+      watch.cancel()
+      if case .failure(let error) = result, !serve.isCancelled {
         await log?.add("files: can't reach the extension (\((error as NSError).domain) \((error as NSError).code))", device: name)
       }
       if Task.isCancelled { return }

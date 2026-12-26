@@ -229,6 +229,7 @@ Known and left for later:
 - G8: Tags and other things that the device can't keep are answered as "still pending", so macOS keeps them on the Mac.
 - G9: If a folder is deleted on the Mac, files that were added to it on the device meanwhile go too.
 - G10: The phone gives its reason for refusing only as text in its own language. So Settings says what usually helps, and quotes the phone beside it - cost: a wrong hint if the reason is another one.
+- G11: **[seen]** When the extension is switched off in System Settings, macOS 26 keeps its line to the app open and leaves the device in Finder. So the app looks at the switch every 3 seconds, and hides the device while it is off. Not before it was ever on: whether a hidden one can still be switched on isn't known.
 
 Known and left for later:
 

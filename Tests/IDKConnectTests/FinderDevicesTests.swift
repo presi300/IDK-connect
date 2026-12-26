@@ -20,6 +20,7 @@ private actor FakeDomains: FinderDomains {
   func keep(_ keeps: Bool) { self.keeps = keeps }
   func refuse(_ times: Int) { refusals = times }
   func enable(_ id: String) { enabled.insert(id) }
+  func disable(_ id: String) { enabled.remove(id) }
 
   func add(id: String, name: String) throws {
     log.append("add \(id)")
@@ -40,6 +41,7 @@ private actor FakeDomains: FinderDomains {
   func keep(_ folder: URL, of id: String) { kept[id] = folder }
   func all() -> [String] { Array(shown.keys) }
   func isEnabled(id: String) -> Bool { enabled.contains(id) }
+  func waitUntilOff(id: String) async { while enabled.contains(id), (try? await Task.sleep(for: .milliseconds(2))) != nil {} }
   func signalChanges(id: String) { log.append("signal \(id)") }
   func signalRecovery(id: String) { log.append("recovered \(id)") }
   func setHidden(id: String, _ isHidden: Bool) { if isHidden { hidden.insert(id) } else { hidden.remove(id) } }
@@ -366,6 +368,8 @@ struct FinderDevicesTests {
     func isNow(_ wanted: FilesFacts?) async throws { try await soon("\(String(describing: wanted))") { facts.withLock { $0 } == wanted } }
     await devices.update([phone()])
     try await isNow(FilesFacts(extensionIsOff: true))
+    // Not hidden: it may have to be there to be switched on for the first time.
+    #expect(await domains.isPlain("a"))
     await domains.enable("a")
     try await isNow(FilesFacts(isServed: true))
     let signals = try #require(shelves.signals.withLock { $0["a"] })
@@ -381,6 +385,29 @@ struct FinderDevicesTests {
     try await isNow(FilesFacts(isServed: true, canChange: false))
     await devices.update([])
     try await isNow(nil)
+  }
+
+  /// macOS keeps the line to the extension open when it is switched off, and its files in Finder.
+  @Test func noticesTheExtensionBeingSwitchedOff() async throws {
+    let domains = FakeDomains(), facts = Mutex<FilesFacts?>(nil)
+    let devices = FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, _ in shelves.make(id) }, onFacts: { _, new in facts.withLock { $0 = new } })
+    await domains.enable("a")
+    await devices.update([phone()])
+    try await soon("served") { await domains.isServing("a") && facts.withLock { $0 } == FilesFacts(isServed: true) }
+    await domains.disable("a")
+    try await soon("said") { facts.withLock { $0 } == FilesFacts(extensionIsOff: true) }
+    try await soon("not in Finder") { await domains.hidden == ["a"] }
+    #expect(await !domains.isServing("a"))
+    #expect(await domains.count("remove a") == 0)
+    await domains.enable("a")
+    try await soon("back") { await domains.isServing("a", times: 2) }
+    #expect(await domains.isPlain("a"))
+    try await soon("said that too") { facts.withLock { $0 } == FilesFacts(isServed: true) }
+    // Away, nobody looks at the switch, so nothing is said about it.
+    await domains.disable("a")
+    try await soon("off again") { facts.withLock { $0?.extensionIsOff } == true }
+    await devices.update([phone(connected: false)])
+    try await soon("away") { facts.withLock { $0?.extensionIsOff } == false }
   }
 
   @Test func saysThatMacOSRefuses() async throws {
