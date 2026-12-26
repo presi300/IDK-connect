@@ -18,6 +18,9 @@ func sms(_ id: Int64 = 1, in conversation: Int64 = 7, at date: Int64 = 1_700_000
 }
 
 @Suite struct TextMessageTests {
+  @Test func brokenDates() {
+    for date in [Int64.max, .min, -1, 9_000_000_000_000] { #expect(TextMessage.all(in: smsPacket([smsItem(1, at: date), smsItem(2)])).map(\.id.number) == [2]) }
+  }
   @Test func readsEverything() {
     let message = sms(5, from: ["+359888123456", "Bank"], text: "Hi\nthere")
     #expect(message.id == .init(conversation: 7, number: 5, time: 1_700_000_000_123))

@@ -16,7 +16,8 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
   return TextMessage.all(in: Packet(type: "kdeconnect.sms.messages", body: ["version": .int(2), "messages": .array([.object(item)])]))[0]
 }
 
-@MainActor @Suite struct MessagesViewTests {
+/// One at a time: focus belongs to the whole app.
+@MainActor @Suite(.serialized) struct MessagesViewTests {
   @Test func timesInTheList() throws {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
@@ -69,7 +70,7 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
     let model = MessagesModel(deviceID: "a", deviceName: "Phone") { _, _, _ in }
     model.connected(MessagesLine(page: { _, before in Array(all.filter { $0.id.time <= before ?? .max }.suffix(50)) }, file: { _ in [] }, askAgain: {}))
     model.handle(.messages([all.last!]))
-    model.select(.conversation(7))
+    model.select(.conversation(7), toWrite: true)
     let window = MessagesWindow(model: model).window
     let content = try #require(window.contentView)
     func views<V: NSView>(_ type: V.Type, in view: NSView) -> [V] { (view as? V).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) } }
@@ -118,6 +119,12 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
       content.layoutSubtreeIfNeeded()
     }
     for id in 200...203 as ClosedRange<Int64> { try await arrive(id) }
+    // Several at once.
+    for id in 300...305 as ClosedRange<Int64> {
+      model.handle(.messages([text(id, at: base + 203_000 + id, "New\nand\ntall")]))
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try await soon("at the end") { abs(fromTheEnd()) < 60 }
     #expect(abs(fromTheEnd()) < 60, "\(fromTheEnd())")
     let place = try #require(scroll()).contentView
     place.scroll(to: NSPoint(x: 0, y: place.bounds.minY - 400))
@@ -131,11 +138,83 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
     let view = try #require(scroll())
     view.contentView.scroll(to: .zero)
     view.reflectScrolledClipView(view.contentView)
-    try await soon("older ones") { (model.store.conversation(7)?.messages.count ?? 0) >= 104 }
+    try await soon("older ones") { (model.store.conversation(7)?.messages.count ?? 0) >= 110 }
     try await Task.sleep(for: .milliseconds(400))
     content.layoutSubtreeIfNeeded()
     #expect(view.contentView.bounds.minY > 500, "\(view.contentView.bounds.minY) of \(view.documentView?.frame.height ?? 0)")
-    #expect(model.store.conversation(7)?.messages.count == 104)
+    #expect(model.store.conversation(7)?.messages.count == 110)
+  }
+
+  /// What the user types must stay where they type it, whatever arrives.
+  @Test func nothingTakesTheCursorAway() async throws {
+    let base: Int64 = 1_700_000_000_123, page = [text(1, at: base, "Hello")]
+    let model = MessagesModel(deviceID: "a", deviceName: "Phone") { _, _, _ in }
+    model.connected(MessagesLine(page: { id, _ in
+      try await Task.sleep(for: .milliseconds(300))
+      return id == 7 ? page : [text(1, in: 20, at: Packet.currentID(), type: 2, from: ["0888999999"], "Hi")]
+    }, file: { _ in [] }, askAgain: {}))
+    model.handle(.messages(page))
+    let window = MessagesWindow(model: model).window, content = try #require(window.contentView)
+    func fields() -> [NSTextField] {
+      func all(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? view.subviews.flatMap(all) }
+      return all(content)
+    }
+    func soon(_ what: Comment, _ condition: () -> Bool) async throws {
+      for _ in 0..<1000 { content.layoutSubtreeIfNeeded(); if condition() { return }; try await Task.sleep(for: .milliseconds(10)) }
+      try #require(Bool(false), what)
+    }
+    func field(_ hint: String) -> NSTextField? { fields().first { $0.placeholderString == hint || ($0.placeholderAttributedString?.string == hint) } }
+    func isTyping(in hint: String) -> Bool { field(hint).map { $0.currentEditor() != nil && window.firstResponder === $0.currentEditor() } ?? false }
+
+    // Into the search, while a conversation is still loading.
+    model.select(.conversation(7), toWrite: true)
+    try await soon("search") { field("Search") != nil }
+    let find = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                             characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
+    #expect(window.performKeyEquivalent(with: find))
+    try await soon("in the search") { isTyping(in: "Search") }
+    try await soon("the cursor stays") { model.wantsCursor == nil }
+    try await soon("loaded") { field("Message") != nil }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(isTyping(in: "Search"), "\(window.firstResponder as Any) \(fields().map { ($0.placeholderString, $0.currentEditor() != nil) })")
+
+    // On in the same field, when a new conversation gets its place on the device.
+    model.startNew(to: "0888999999")
+    try await soon("the field") { field("Message") != nil }
+    if !isTyping(in: "Message") { window.makeFirstResponder(field("Message")) }
+    model.setDraft("Hi", for: .number("0888999999"))
+    model.sendDraft(to: .number("0888999999"))
+    try await soon("empty") { field("Message")?.stringValue == "" }
+    let editor = try #require(field("Message")?.currentEditor())
+    editor.insertText("more")
+    try await soon("typed") { model.drafts[.number("0888999999")] == "more" }
+    model.handle(.messages([text(1, in: 20, at: Packet.currentID(), type: 2, from: ["0888999999"], "Hi")]))
+    try await soon("moved") { model.selection == .conversation(20) }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(isTyping(in: "Message") && field("Message")?.currentEditor()?.selectedRange == NSRange(location: 4, length: 0))
+    field("Message")?.currentEditor()?.insertText("!")
+    try await soon("on") { model.drafts == [.conversation(20): "more!"] }
+
+    // To someone else.
+    model.isWritingNew = true
+    try await soon("to whom") { field("Number") != nil }
+    if !isTyping(in: "Number") { window.makeFirstResponder(field("Number")) }
+    model.handle(.messages([text(2, in: 20, at: Packet.currentID(), from: ["0888999999"], "Yes?")]))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(isTyping(in: "Number"))
+  }
+
+  @Test func choosingAContactWithTheKeys() {
+    var choice = NewMessageChoice()
+    #expect(choice.pick(of: 0) == nil && choice.pick(of: 1) == 0 && choice.pick(of: 3) == nil, "never a guess")
+    choice.move(1, of: 3)
+    #expect(choice.pick(of: 3) == 0)
+    choice.move(1, of: 3); choice.move(1, of: 3); choice.move(1, of: 3)
+    #expect(choice.pick(of: 3) == 2)
+    choice.move(-1, of: 3)
+    #expect(choice.pick(of: 3) == 1 && choice.pick(of: 1) == 0)
+    choice.reset()
+    #expect(choice.pick(of: 3) == nil)
   }
 
   @Test func theWindowIsNeverKept() {

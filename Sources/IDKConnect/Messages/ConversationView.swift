@@ -6,10 +6,18 @@ struct ConversationView: View {
   let target: MessageStore.Target
   @State private var isAtEnd = true
   @State private var isAtTop = false
+  /// On the way to a new message. The next one can come before it is in sight.
+  @State private var isFollowing = false
   /// The row at the top. SwiftUI keeps it in its place when older ones come in above.
   @State private var topRow: String?
 
-  private var conversation: MessageStore.Conversation? { if case .conversation(let id) = target { model.store.conversation(id) } else { nil } }
+  private var conversation: MessageStore.Conversation? {
+    switch target {
+    case .conversation(let id): model.store.conversation(id)
+    // It may have its place on the device already.
+    case .number(let number): model.store.started(to: number).flatMap(model.store.conversation)
+    }
+  }
   private var title: String {
     switch target {
     case .conversation: conversation.map(model.title) ?? ""
@@ -49,7 +57,9 @@ struct ConversationView: View {
   private var messages: some View {
     ScrollView {
       LazyVStack(spacing: 6) {
-        if let conversation, conversation.isLoaded, conversation.hasOlder {
+        if let conversation, conversation.isLoaded, conversation.hasOlder, model.isConnected, model.olderFailed {
+          Button("Load Older Messages") { Task { await model.loadOlder() } }.padding(8)
+        } else if let conversation, conversation.isLoaded, conversation.hasOlder, model.isConnected {
           ProgressView().controlSize(.small).padding(8).accessibilityLabel("Loading older messages")
             .task(id: isAtTop ? conversation.messages.first?.id : nil) {
               guard isAtTop, let first = conversation.messages.first else { return }
@@ -73,12 +83,13 @@ struct ConversationView: View {
       guard let last = rows.last else { return }
       // What the user just sent is always shown, and new messages if the end was in sight.
       let isMine = if case .outgoing = last { true } else { false }
-      guard isAtEnd || isMine else { return }
+      guard isAtEnd || isMine || isFollowing else { return }
+      isFollowing = true
       topRow = last.id
       // Only once, not whenever something changes from now on.
       Task {
         try? await Task.sleep(for: .milliseconds(50))
-        if topRow == last.id { topRow = nil }
+        if topRow == last.id { (topRow, isFollowing) = (nil, false) }
       }
     }
     .defaultScrollAnchor(.bottom)
@@ -108,12 +119,15 @@ struct ConversationView: View {
 /// Room on the other side, so that it is clear who wrote it.
 private struct Side<Content: View>: View {
   let isMine: Bool
+  /// For VoiceOver, which can't tell from the place and color.
+  let writer: String
   @ViewBuilder let content: Content
 
   var body: some View {
     HStack(spacing: 0) {
       if isMine { Spacer(minLength: 60) }
       VStack(alignment: isMine ? .trailing : .leading, spacing: 3) { content }
+        .accessibilityElement(children: .contain).accessibilityLabel(writer)
       if !isMine { Spacer(minLength: 60) }
     }
   }
@@ -137,7 +151,7 @@ struct MessageBubble: View {
   private var isMine: Bool { message.state != .received }
 
   var body: some View {
-    Side(isMine: isMine) {
+    Side(isMine: isMine, writer: isMine ? "You" : message.addresses.first.map(model.name) ?? "Unknown") {
       if let sender { Text(sender).font(.caption).foregroundStyle(Color.quiet).padding(.leading, 12).padding(.top, 4) }
       ForEach(message.files, id: \.part) { file in
         FileBubble(model: model, message: message, file: file, isMine: isMine)
@@ -227,7 +241,7 @@ private struct OutgoingBubble: View {
   @State private var isAsking = false
 
   var body: some View {
-    Side(isMine: true) {
+    Side(isMine: true, writer: "You") {
       Balloon(isMine: true) { Text(message.text).textSelection(.enabled) }.opacity(message.state == .sending ? 0.7 : 1)
       switch message.state {
       case .sending: Text("Sending…").font(.caption).foregroundStyle(Color.quiet)
@@ -271,7 +285,16 @@ struct MessageField: View {
       if !model.isConnected { Text("\(model.deviceName) isn't connected.").font(.caption).foregroundStyle(Color.quiet) }
       else if case let parts = MessageParts.count(text), parts > 1 { Text("Goes out as \(parts) messages").font(.caption).foregroundStyle(Color.quiet) }
     }
-    .onAppear { isFocused = true }
+    .onAppear(perform: takeCursor)
+    .onChange(of: model.wantsCursor) { takeCursor() }
+  }
+
+  private func takeCursor() {
+    guard model.wantsCursor == target else { return }
+    model.cursorIsElsewhere()
+    isFocused = true
+    // macOS selects all of a draft, and the next letter would replace it.
+    Task { (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil) }
   }
 
   private func send() {

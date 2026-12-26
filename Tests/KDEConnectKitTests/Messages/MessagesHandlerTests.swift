@@ -121,6 +121,24 @@ private final class Line: Sendable {
     try await line.until { $0.messages.count == 3 }
   }
 
+  /// The list's packet for this conversation comes first, and the page a good while later.
+  @Test func aSlowPage() async throws {
+    let line = Line { _ in [] }
+    await line.connect()
+    let page = Task { try await line.handler.page(of: 7, before: nil) }
+    while line.sent("sms.request_conversation").isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    await line.handler.receive(smsPacket([smsItem(50, at: base + 50)]))
+    try await Task.sleep(for: .milliseconds(300))
+    await line.handler.receive(smsPacket((1...50).map { smsItem($0, at: base + $0) }))
+    #expect(try await page.value.count == 50)
+  }
+  @Test func noTwoAnswersAreTheSame() async throws {
+    let count = Mutex(Int64(0))
+    let line = Line { $0.type.hasSuffix("request_conversation") ? [smsPacket([smsItem(count.withLock { $0 += 1; return $0 })])] : [] }
+    await line.connect()
+    await #expect(throws: MessagesError.silent) { try await line.handler.page(of: 7, before: nil) }
+  }
+
   @Test func aShortConversation() async throws {
     let line = Line { $0.type.hasSuffix("request_conversation") ? [smsPacket($0.int("threadID") == 7 ? [smsItem(1)] : [])] : [] }
     await line.connect()

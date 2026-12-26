@@ -10,7 +10,7 @@ struct MessagesView: View {
     } detail: {
       if let viewed = model.viewed { PictureView(model: model, viewed: viewed) }
       else if model.isWritingNew { NewMessageView(model: model) }
-      else if let target = model.selection { ConversationView(model: model, target: target).id(target) }
+      else if let target = model.selection { ConversationView(model: model, target: target).id(model.place) }
       else { Text("Choose a conversation").foregroundStyle(Color.quiet) }
     }
     .toolbar {
@@ -28,7 +28,7 @@ struct ConversationList: View {
   @FocusState private var isSearchFocused: Bool
 
   var body: some View {
-    List(selection: Binding(get: { model.isWritingNew ? nil : model.selection }, set: { if let new = $0 { model.select(new) } })) {
+    List(selection: Binding(get: { model.isWritingNew ? nil : model.selection }, set: { if let new = $0 { model.select(new, toWrite: Self.isClick) } })) {
       if !model.isSearching { ForEach(model.newNumbers, id: \.self) { number in
         ConversationRow(pictures: [ContactPicture(name: model.name(for: number), image: model.picture(for: number))], title: model.name(for: number), text: model.outgoing(in: .number(number)).last?.text ?? "", time: "", isUnread: false, hasProblem: model.hasProblem(.number(number)))
           .tag(MessageStore.Target.number(number))
@@ -45,11 +45,15 @@ struct ConversationList: View {
     .safeAreaInset(edge: .bottom) { if let guide = model.guide { GuideBar(guide: guide) { model.tryAgain() } } }
   }
 
+  /// With the arrow keys, the user is still choosing.
+  private static var isClick: Bool { [.leftMouseDown, .leftMouseUp].contains(NSApp.currentEvent?.type) }
+
   private var search: some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 5) {
         Image(systemName: "magnifyingglass").foregroundStyle(Color.quiet).accessibilityHidden(true)
         TextField("Search", text: $model.searchText).textFieldStyle(.plain).focused($isSearchFocused).onExitCommand { model.searchText = "" }
+          .onChange(of: isSearchFocused) { if isSearchFocused { model.cursorIsElsewhere() } }
         if !model.searchText.isEmpty {
           Button { model.searchText = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(Color.quiet).accessibilityLabel("Clear search")
         }

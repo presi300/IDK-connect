@@ -234,14 +234,23 @@ public actor MessagesHandler: FeatureHandler {
   public func page(of conversation: Int64, before: Int64?) async throws -> [TextMessage] {
     var body: [String: JSONValue] = ["threadID": .int(conversation), "numberToRequest": .int(Int64(Self.pageSize))]
     if let before { body["rangeStartTimestamp"] = .int(before) }
-    let reply = try await ask(Packet(type: "kdeconnect.sms.request_conversation", body: body), kind: "kdeconnect.sms.messages", within: times.answer) { packet in
-      let messages = TextMessage.all(in: packet)
-      guard messages.allSatisfy({ $0.id.conversation == conversation && $0.id.time <= before ?? .max }) else { return .no }
-      // A few of them can also be new ones, which the device sends by itself.
-      return messages.count > 3 ? .yes : .maybe
+    // A few of them can also be new ones or part of the list, which the device sends by itself. The same few twice are all there are.
+    var few: Set<TextMessage.ID>?
+    for _ in 0..<3 {
+      let last = few
+      let reply = try await ask(Packet(type: "kdeconnect.sms.request_conversation", body: body), kind: "kdeconnect.sms.messages", within: times.answer) { packet in
+        let messages = TextMessage.all(in: packet)
+        guard messages.allSatisfy({ $0.id.conversation == conversation && $0.id.time <= before ?? .max }) else { return .no }
+        return messages.count > 3 || Set(messages.map(\.id)) == last ? .yes : .maybe
+      }
+      let messages = TextMessage.all(in: reply), ids = Set(messages.map(\.id))
+      if messages.count > 3 || ids == last {
+        await flush()
+        return messages
+      }
+      few = ids
     }
-    await flush()
-    return TextMessage.all(in: reply)
+    throw MessagesError.silent
   }
 
   public func file(_ file: TextMessage.File) async throws -> [UInt8] {

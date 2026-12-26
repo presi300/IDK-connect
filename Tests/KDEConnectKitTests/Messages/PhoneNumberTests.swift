@@ -3,7 +3,7 @@ import Testing
 
 @Suite struct PhoneNumberTests {
   @Test(arguments: [("0888 123 456", "+359 888-123-456"), ("0888123456", "00359888123456"), ("+359888123456", "00359 888 123 456"), ("112", "1 1 2"),
-                    ("(0888) 123.456", "0888123456"), ("Bank", "Bank"), ("888123456", "+359888123456")])
+                    ("(0888) 123.456", "0888123456"), ("Bank", "Bank"), ("888123456", "+359888123456"), ("12345678", "+4712345678")])
   func same(a: String, b: String) {
     #expect(PhoneNumber.isSame(a, b))
     #expect(PhoneNumber.isSame(b, a))

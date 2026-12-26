@@ -30,6 +30,9 @@ public struct TextMessage: Sendable, Equatable, Identifiable {
   /// The device knows the time of an MMS only to the second.
   public var isCertainlySMS: Bool { id.time % 1000 != 0 }
 
+  /// Until the year 2100. Anything else is broken, and would stay at the end of its conversation for good.
+  private static let times: Range<Int64> = 0..<4_102_444_800_000
+
   /// What can't be read is left out.
   public static func all(in packet: Packet) -> [TextMessage] {
     guard packet.int("version") == 2, case .array(let items)? = packet.body["messages"] else { return [] }
@@ -37,7 +40,7 @@ public struct TextMessage: Sendable, Equatable, Identifiable {
   }
 
   private init?(_ item: JSONValue) {
-    guard let number = item.number("_id"), let conversation = item.number("thread_id"), let time = item.number("date") else { return nil }
+    guard let number = item.number("_id"), let conversation = item.number("thread_id"), let time = item.number("date"), Self.times.contains(time) else { return nil }
     id = ID(conversation: conversation, number: number, time: time)
     addresses = item.list("addresses").compactMap { $0.text("address") }.filter { !$0.isEmpty }
     text = item.text("body") ?? ""

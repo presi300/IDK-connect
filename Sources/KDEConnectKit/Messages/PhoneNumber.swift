@@ -8,7 +8,9 @@ public enum PhoneNumber {
     guard a.hasPrefix("+") != b.hasPrefix("+") else { return false }
     let (long, short) = a.hasPrefix("+") ? (a.dropFirst(), b) : (b.dropFirst(), a)
     let local = short.hasPrefix("0") ? short.dropFirst() : Substring(short)
-    return local.count >= 7 && long.count > local.count && isDigits(long) && isDigits(local) && long.suffix(9) == local.suffix(9)
+    // Whole numbers are that short in some countries.
+    let end = min(9, local.count)
+    return end >= 8 && long.count > local.count && isDigits(long) && isDigits(local) && long.suffix(end) == local.suffix(end)
   }
 
   /// Whether it is written the same, apart from blanks and signs.

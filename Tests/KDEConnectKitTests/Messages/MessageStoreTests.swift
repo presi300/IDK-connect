@@ -110,6 +110,36 @@ private let now = Date(timeIntervalSince1970: 1_700_000_100)
   }
 }
 
+@Suite struct MessageStoreGapTests {
+  var store = MessageStore()
+  private func some(_ numbers: ClosedRange<Int64>) -> [TextMessage] { numbers.map { sms($0, at: base + $0 * 1000) } }
+  var numbers: [Int64] { store.conversation(7)?.messages.map(\.id.number) ?? [] }
+
+  /// More came while the device was away than fits into one page. What lies between can only be had from the new end on.
+  @Test mutating func aGapIsNotHidden() {
+    store.addPage(some(1...10), of: 7, before: nil, asked: 10)
+    store.addPage(some(1...1), of: 7, before: base + 1000, asked: 10)
+    #expect(store.conversation(7)?.hasOlder == false)
+    store.connectionEnded()
+    store.add(some(40...40))
+    store.addPage(some(31...40), of: 7, before: nil, asked: 10)
+    #expect(numbers == Array(31...40) && store.conversation(7)?.hasOlder == true)
+  }
+  @Test mutating func withoutAGapAllStays() {
+    store.addPage(some(1...10), of: 7, before: nil, asked: 10)
+    store.addPage(some(1...1), of: 7, before: base + 1000, asked: 10)
+    store.connectionEnded()
+    store.addPage(some(6...15), of: 7, before: nil, asked: 10)
+    #expect(numbers == Array(1...15) && store.conversation(7)?.hasOlder == false)
+  }
+  @Test mutating func theEndWasWrong() {
+    store.addPage(some(40...40), of: 7, before: nil, asked: 10)
+    #expect(store.conversation(7)?.hasOlder == false)
+    store.addPage(some(31...40), of: 7, before: nil, asked: 10)
+    #expect(store.conversation(7)?.hasOlder == true)
+  }
+}
+
 @Suite struct MessageStorePeopleTests {
   var store = MessageStore()
   mutating func check(_ messages: [TextMessage], _ expected: MessageStore.People, _ location: SourceLocation = #_sourceLocation) {
@@ -247,6 +277,35 @@ private let now = Date(timeIntervalSince1970: 1_700_000_100)
     // The list is still coming in.
     store.add([sms(1, in: 21, at: base - 5_000_000, type: 2, from: ["+359888999999"], text: "Hi")])
     #expect(store.outgoing.count == 1)
+  }
+  /// It went out from the phone a few minutes ago, to the same number written in another way, and the phone tells it again.
+  @Test mutating func whatWasKnownBeforeConfirmsNothing() {
+    let old = sms(3, at: base + 60_000, type: 2, text: "OK")
+    store.add([old])
+    _ = store.begin("OK", to: .number("0888123456"), now: now)
+    store.add([old])
+    store.addPage([sms(1), old], of: 7, before: nil, asked: 50)
+    #expect(store.outgoing.map(\.state) == [.sending])
+    // Nor one from before that wasn't loaded yet.
+    store.add([sms(4, at: base + 50_000, type: 2, text: "OK")])
+    #expect(store.outgoing.map(\.state) == [.sending])
+    store.add([sms(5, at: later, type: 2, text: "OK")])
+    #expect(store.outgoing.isEmpty)
+  }
+  @Test mutating func aDateFarInTheFuture() {
+    store.add([sms(3, at: base + 1_000_000_000_000, type: 1, text: "Broken")])
+    _ = store.begin("Hi", to: .conversation(7), now: now)
+    store.add([sms(4, at: later, type: 2, text: "Hi")])
+    #expect(store.outgoing.isEmpty)
+  }
+  @Test mutating func theSecondOfTwoIsFaster() throws {
+    let first = try send("OK", to: .conversation(7))
+    _ = try send("OK", to: .conversation(7))
+    store.add([sms(3, at: later, type: 4, text: "OK")])
+    store.add([sms(4, at: later + 5, type: 2, text: "OK")])
+    #expect(store.outgoing.map(\.id) == [first.id])
+    store.add([sms(3, at: later, type: 2, text: "OK")])
+    #expect(store.outgoing.isEmpty)
   }
   @Test mutating func theClockOfTheDeviceMayDiffer() {
     _ = store.begin("Hi", to: .conversation(7), now: now.addingTimeInterval(300))

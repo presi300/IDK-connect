@@ -186,7 +186,34 @@ private func message(_ id: Int64, in conversation: Int64 = 7, at time: Int64, ty
     let new = message(1, in: 20, at: Packet.currentID(), type: 2, from: "+359888999999", "Hi")
     bench.pages.withLock { $0[20] = [new] }
     model.handle(.messages([new]))
-    #expect(model.selection == .conversation(20) && model.drafts == [.conversation(20): "more"] && model.newNumbers.isEmpty)
+    try await bench.soon("loaded") { model.selection == .conversation(20) }
+    #expect(model.drafts == [.conversation(20): "more"] && model.newNumbers.isEmpty)
+  }
+  /// The first message to a new number is confirmed while the user writes to someone else, or looks at something else.
+  @Test func confirmedWhileWritingToSomeoneElse() async throws {
+    try await bench.open()
+    let target = MessageStore.Target.number("0888999999"), new = message(1, in: 20, at: Packet.currentID(), type: 2, from: "0888999999", "Hi")
+    model.startNew(to: "0888999999")
+    model.setDraft("Hi", for: target)
+    model.sendDraft(to: target)
+    model.setDraft("more", for: target)
+    model.setDraft("from before", for: .conversation(20))
+    model.isWritingNew = true
+    let place = model.place
+    bench.pages.withLock { $0[20] = [new] }
+    model.handle(.messages([new]))
+    try await bench.soon("moved") { model.selection == .conversation(20) }
+    #expect(model.isWritingNew && model.place == place)
+    #expect(model.drafts == [.conversation(20): "from before\nmore"], "nothing typed is lost")
+  }
+  @Test func onlyWhatIsSeenIsRead() async throws {
+    try await bench.open()
+    model.isInFront = true
+    model.isWritingNew = true
+    model.handle(.messages([message(2, at: base + 100, unread: true)]))
+    #expect(model.store.conversation(7)?.isUnread == true)
+    model.isWritingNew = false
+    #expect(model.store.conversation(7)?.isUnread == false)
   }
   @Test func theUserIsSomewhereElseByThen() async throws {
     try await bench.open()
@@ -351,6 +378,47 @@ private func message(_ id: Int64, in conversation: Int64 = 7, at time: Int64, ty
     try await app.soon("off") { app.model.snapshot.devices.first { $0.id == id }?.settings.readsMessages == false }
     await click("Are you there?")
     #expect(opened.last == "panel" && opened.count == 4)
+    await app.stop(phone)
+  }
+
+  /// The click started the app, which knows no device yet.
+  @Test func aClickBeforeAnything() async throws {
+    let phone = try phone(), messages = SimulatedMessages(phone)
+    await messages.add("Hi", in: 8, from: ["+359888000000"], at: Packet.currentID())
+    await messages.start()
+    _ = try await phone.start()
+    let id = await phone.identity.id
+    var opened: [String] = []
+    app.model.openPanel = { opened.append("panel") }
+    app.model.openMessagesWindow = { _ in opened.append("messages") }
+    app.model.patience.list = .seconds(4)
+    let click = Task { await app.model.respond(to: BannerResponse(device: id, notification: "n", title: "Ann", text: "Hi", replyID: nil, choice: .open, shownAt: .now)) }
+    try await Task.sleep(for: .milliseconds(50))
+    try await app.start(phone, settings: on)
+    await click.value
+    #expect(opened == ["messages"])
+    await app.stop(phone)
+  }
+
+  /// Another app's notification must open the panel at once, also after a new connection and while the device is away.
+  @Test func otherClicksDoNotWait() async throws {
+    let phone = try phone(), messages = SimulatedMessages(phone)
+    await messages.add("Hello", in: 7, from: ["+359888123456"], at: base)
+    await messages.start()
+    _ = try await phone.start()
+    try await app.start(phone, settings: on)
+    let id = await phone.identity.id
+    var opened = 0
+    app.model.openPanel = { opened += 1 }
+    app.model.patience.list = .seconds(4)
+    try await app.soon("the list") { app.model.messages[id]?.hasList == true }
+    func click() async -> Duration { await ContinuousClock().measure { await app.model.respond(to: BannerResponse(device: id, notification: "n", title: "Chat", text: "Other", replyID: nil, choice: .open, shownAt: .now)) } }
+    await phone.disconnect()
+    try await app.soon("away") { app.model.messages[id]?.isConnected == false }
+    let away = await click()
+    try await app.connect(phone)
+    let back = await click()
+    #expect(away < .seconds(1) && back < .seconds(1) && opened == 2)
     await app.stop(phone)
   }
 

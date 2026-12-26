@@ -1,4 +1,4 @@
-- Read and write your phone's text messages on the Mac, in a window of their own. Switch it on in Settings, under your device: "Text messages". The phone asks you to allow it once.
+- Read and write your phone's text messages on the Mac, in a window of their own. Switch it on in Settings, under your device: "Text messages". On the phone, allow KDE Connect to read and send SMS, and to read contacts.
 - Names and pictures come from the phone's contacts. You can search, and see and save pictures.
 - A click on a text message's notification opens the conversation.
 - Messages and contacts stay in memory and are never saved on this Mac.

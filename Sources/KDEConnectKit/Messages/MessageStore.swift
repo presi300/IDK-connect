@@ -35,8 +35,8 @@ public struct MessageStore: Sendable {
     public internal(set) var state = OutgoingState.sending
     /// The device's copy, which isn't shown as long as this is.
     var copy: TextMessage.ID?
-    /// A message that is older can't be this one.
-    let earliest: Int64
+    /// A message that is older, or was known by then, can't be this one.
+    let earliest: Int64, since: Int
     public var isOnDevice: Bool { copy != nil }
   }
 
@@ -44,6 +44,8 @@ public struct MessageStore: Sendable {
     var messages: [TextMessage.ID: (message: TextMessage, stamp: Int, came: Date)] = [:]
     var hasOlder = true, isLoaded = false
     var openedUpTo = Int64.min
+    /// The newest one when the connection ended. More can have come since than is known.
+    var seam: Int64?
   }
 
   private var known: [Int64: Known] = [:]
@@ -80,11 +82,20 @@ public struct MessageStore: Sendable {
     var conversation = known[id] ?? Known()
     let ids = Set(page.map(\.id)), isEnd = page.count < asked
     let oldest = isEnd ? Int64.min : page.map(\.id.time).min() ?? .min
-    let isNews = page.contains { conversation.messages[$0.id] == nil }
+    let isNews = page.contains { conversation.messages[$0.id] == nil }, oldestKnown = conversation.messages.keys.map(\.time).min() ?? .max
     conversation.messages = conversation.messages.filter { key, value in
       ids.contains(key) || key.time < oldest || key.time > before ?? .max || value.stamp > since
     }
     if isEnd || (before != nil && !isNews) { conversation.hasOlder = false }
+    if before == nil {
+      if !isEnd {
+        // Something is missing in between, and is only asked for from the oldest one on.
+        let isGap = conversation.seam.map { oldest > $0 } ?? false
+        if isGap { conversation.messages = conversation.messages.filter { $0.key.time >= oldest } }
+        if isGap || oldest < oldestKnown { conversation.hasOlder = true }
+      }
+      conversation.seam = nil
+    }
     conversation.isLoaded = true
     known[id] = conversation
     stamp += 1
@@ -191,20 +202,23 @@ public struct MessageStore: Sendable {
   /// nil if there is nothing to send, or it isn't certain to whom.
   public mutating func begin(_ text: String, to target: Target, now: Date = .now) -> Outgoing? {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-    var address: String, sim: Int64?, newest = Int64.min
+    var address: String, sim: Int64?, before: [TextMessage] = []
+    let time = Int64(now.timeIntervalSince1970 * 1000), tolerance: Int64 = 600_000
     switch target {
     case .number(let number):
       guard PhoneNumber.canBeWrittenTo(number) else { return nil }
       address = number
+      before = shown.values.filter { $0.addresses.count == 1 && PhoneNumber.isSame($0.addresses[0], number) }.flatMap(\.messages)
     case .conversation(let id):
       guard let conversation = shown[id], case .one(let number) = conversation.people else { return nil }
       address = number
       sim = conversation.messages.last { $0.sim != nil }?.sim
-      newest = conversation.time
+      before = conversation.messages
     }
     // Both clocks may differ a little.
-    let earliest = max(newest == .min ? newest : newest + 1, Int64((now.timeIntervalSince1970 - 600) * 1000))
-    let new = Outgoing(id: UUID(), target: target, address: address, text: text, sim: sim, earliest: earliest)
+    let newest = before.lazy.map(\.id.time).filter { $0 <= time + tolerance }.max() ?? 0
+    let earliest = max(newest + 1, time - tolerance)
+    let new = Outgoing(id: UUID(), target: target, address: address, text: text, sim: sim, earliest: earliest, since: stamp)
     outgoing.append(new)
     return new
   }
@@ -213,7 +227,10 @@ public struct MessageStore: Sendable {
   public mutating func fail(_ id: UUID, certainly: Bool) { change(id, to: certainly ? .notSent : .unconfirmed) }
   /// It took too long.
   public mutating func expire(_ id: UUID) { change(id, to: .unconfirmed) }
-  public mutating func connectionEnded() { for message in outgoing { change(message.id, to: .unconfirmed) } }
+  public mutating func connectionEnded() {
+    for message in outgoing { change(message.id, to: .unconfirmed) }
+    for (id, conversation) in known where conversation.seam == nil { known[id]?.seam = conversation.messages.keys.map(\.time).max() }
+  }
 
   private mutating func change(_ id: UUID, to state: OutgoingState) {
     guard let index = outgoing.firstIndex(where: { $0.id == id }), outgoing[index].state == .sending else { return }
@@ -232,16 +249,18 @@ public struct MessageStore: Sendable {
   private mutating func match(_ message: TextMessage) {
     guard [.sent, .sending, .failed].contains(message.state), !claimed.contains(message.id) else { return }
     if let index = outgoing.firstIndex(where: { $0.copy == message.id }) { return follow(message, at: index) }
-    let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let index = outgoing.firstIndex(where: { mine in
-      guard message.id.time >= mine.earliest, mine.state != .notSent, mine.text.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return false }
+    let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines), seen = known[message.id.conversation]?.messages[message.id]?.stamp ?? stamp
+    let fitting = outgoing.indices.filter { index in
+      let mine = outgoing[index]
+      guard message.id.time >= mine.earliest, seen > mine.since, mine.state != .notSent, mine.text.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return false }
       // A second one can only be the same if it was given a new number once it was sent.
       if mine.copy != nil, message.state != .sent { return false }
       switch mine.target {
       case .conversation(let id): return id == message.id.conversation
       case .number(let number): return message.addresses.count == 1 && PhoneNumber.isSame(message.addresses[0], number)
       }
-    }) else { return }
+    }
+    guard let index = fitting.first(where: { outgoing[$0].copy == nil }) ?? fitting.first else { return }
     if let old = outgoing[index].copy {
       known[old.conversation]?.messages[old] = nil
       claimed.insert(old)

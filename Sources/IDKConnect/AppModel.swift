@@ -680,15 +680,18 @@ import Observation
   private func open(_ response: BannerResponse) async {
     selectedID = response.device
     let conversation = { [self] in messages[response.device]?.store.conversation(of: response.text, shownAt: response.shownAt) }
-    if readsMessages(response.device) {
-      // The click may have started the app, before the device has sent its list.
-      await wait(for: patience.list) { conversation() != nil || !readsMessages(response.device) || messages[response.device]?.hasList == true }
+    // The click may have started the app, before it knows the device and has its list. At any other time the panel must open at once.
+    let isStarting = ContinuousClock.now - began < .seconds(15)
+    await wait(for: patience.list) {
+      guard let device = snapshot.devices.first(where: { $0.id == response.device }) else { return !isStarting }
+      return conversation() != nil || !device.settings.readsMessages || messages[device.id]?.hasList == true || (device.connection != .connected && !isStarting)
     }
     guard readsMessages(response.device), let model = messages[response.device], let id = conversation() else { return openPanel() }
     closePanel()
-    model.select(.conversation(id))
+    model.select(.conversation(id), toWrite: true)
     openMessagesWindow(model)
   }
+  @ObservationIgnored private let began = ContinuousClock.now
   private func readsMessages(_ id: String) -> Bool { snapshot.devices.first { $0.id == id }?.settings.readsMessages == true }
 
   /// What was being typed is kept when its notification goes away.

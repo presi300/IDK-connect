@@ -31,7 +31,16 @@ struct MessagesLine: Sendable {
   private(set) var failedPage: Int64?
   private(set) var isLoadingOlder = false
   private(set) var drafts: [Target: String] = [:]
-  var isWritingNew = false { didSet { if isWritingNew { viewed = nil } } }
+  var isWritingNew = false {
+    didSet {
+      if isWritingNew { (viewed, wantsCursor) = (nil, nil) } else if oldValue { markRead() }
+    }
+  }
+  /// Changes when the user goes to another conversation, but not when a new one gets its place on the device.
+  private(set) var place = 0
+  /// Where the cursor goes as soon as there is a field. Only the user decides that, never something that arrives.
+  private(set) var wantsCursor: Target?
+  private(set) var olderFailed = false
   var searchText = ""
   /// Whether the user is looking at the window.
   var isInFront = false { didSet { if isInFront { markRead() } } }
@@ -40,6 +49,7 @@ struct MessagesLine: Sendable {
   /// Whether the device has told all it has, or nothing at all.
   private(set) var hasList = false
   private var contactsSilent = false
+  @ObservationIgnored private var needsReload = false
   @ObservationIgnored private var fresh: Set<Int64> = []
   @ObservationIgnored private let send: Send
   @ObservationIgnored var times = Times()
@@ -63,8 +73,7 @@ struct MessagesLine: Sendable {
 
   func connected(_ line: MessagesLine) {
     self.line = line
-    (isSilent, contactsSilent, fresh, hasList) = (false, false, [], false)
-    reloadSelection()
+    (isSilent, contactsSilent, fresh, needsReload, olderFailed) = (false, false, [], true, false)
   }
 
   func handle(_ event: MessagesEvent) {
@@ -74,6 +83,11 @@ struct MessagesLine: Sendable {
       isSilent = false
       store.add(messages)
       afterChange()
+      // Not sooner: before it has started, the device answers that there is nothing.
+      if needsReload {
+        needsReload = false
+        reloadSelection()
+      }
     case .listEnded:
       hasList = true
       reloadSelection()
@@ -101,7 +115,7 @@ struct MessagesLine: Sendable {
     markRead()
   }
 
-  private func markRead() { if isInFront, case .conversation(let id)? = selection { store.open(id) } }
+  private func markRead() { if isInFront, !isWritingNew, viewed == nil, case .conversation(let id)? = selection { store.open(id) } }
 
   // MARK: Conversations
 
@@ -134,12 +148,16 @@ struct MessagesLine: Sendable {
     store.conversations.first { $0.addresses.count == 1 && PhoneNumber.isEqual($0.addresses[0], number) }?.id
   }
 
-  func select(_ target: Target?) {
+  /// `toWrite` puts the cursor into the field.
+  func select(_ target: Target?, toWrite: Bool = false) {
     guard let target else { selection = nil; return }
     isWritingNew = false
+    wantsCursor = toWrite ? target : nil
     if selection != target {
       viewed = nil
       selection = target
+      place += 1
+      olderFailed = false
       failedPage = nil
     }
     markRead()
@@ -149,8 +167,9 @@ struct MessagesLine: Sendable {
   func startNew(to number: String) {
     let number = number.trimmingCharacters(in: .whitespaces)
     guard PhoneNumber.canBeWrittenTo(number) else { return }
-    select(conversation(with: number).map(Target.conversation) ?? .number(number))
+    select(conversation(with: number).map(Target.conversation) ?? .number(number), toWrite: true)
   }
+  func cursorIsElsewhere() { wantsCursor = nil }
 
   private func reloadSelection() {
     if case .conversation(let id)? = selection { fresh.remove(id) }
@@ -159,10 +178,12 @@ struct MessagesLine: Sendable {
 
   /// Gets the newest messages, once for each connection.
   func load() {
-    guard case .conversation(let id)? = selection, let line, !fresh.contains(id) else { return }
+    if case .conversation(let id)? = selection { load(id) }
+  }
+  private func load(_ id: Int64) {
+    guard let line, !fresh.contains(id) else { return }
     fresh.insert(id)
-    failedPage = nil
-    isLoading = true
+    if selection == .conversation(id) { (failedPage, isLoading) = (nil, true) }
     let stamp = store.stamp
     Task {
       let page = try? await line.page(id, nil)
@@ -181,10 +202,13 @@ struct MessagesLine: Sendable {
   func loadOlder() async {
     guard case .conversation(let id)? = selection, let line, !isLoadingOlder, let conversation = store.conversation(id), conversation.isLoaded, conversation.hasOlder,
           let oldest = conversation.messages.first?.id.time else { return }
-    isLoadingOlder = true
+    (isLoadingOlder, olderFailed) = (true, false)
     defer { isLoadingOlder = false }
     let stamp = store.stamp
-    guard let page = try? await line.page(id, oldest), isConnected else { return }
+    guard let page = try? await line.page(id, oldest), isConnected else {
+      if selection == .conversation(id) { olderFailed = true }
+      return
+    }
     store.addPage(page, of: id, before: oldest, asked: MessagesHandler.pageSize, since: stamp)
   }
 
@@ -248,7 +272,10 @@ struct MessagesLine: Sendable {
     guard viewed?.id == id else { return }
     if let image { viewed?.image = image } else { fileStates[id] = .failed("This picture can't be shown here. You can save it.") }
   }
-  func closeViewer() { viewed = nil }
+  func closeViewer() {
+    viewed = nil
+    markRead()
+  }
 
   func save(_ file: TextMessage.File, of message: TextMessage) async {
     let id = FileID(message: message.id, part: file.part)
@@ -342,13 +369,13 @@ struct MessagesLine: Sendable {
     afterChange()
   }
 
-  /// A new conversation has its place on the device now.
+  /// A new conversation has its place on the device now. The user may be typing, there or elsewhere, and must not notice.
   private func follow() {
-    guard case .number(let number)? = selection, let id = conversationStarted(with: number) else { return }
-    if let draft = drafts.removeValue(forKey: .number(number)) { drafts[.conversation(id)] = draft }
-    select(.conversation(id))
-  }
-  private func conversationStarted(with number: String) -> Int64? {
-    store.started(to: number)
+    guard case .number(let number)? = selection, let id = store.started(to: number) else { return }
+    // Before that, it isn't known whether it can be written to, and the field would go away for a moment.
+    guard store.conversation(id)?.isLoaded == true else { return load(id) }
+    if let draft = drafts.removeValue(forKey: .number(number)) { drafts[.conversation(id)] = [drafts[.conversation(id)], draft].compactMap { $0 }.joined(separator: "\n") }
+    if wantsCursor == selection { wantsCursor = .conversation(id) }
+    selection = .conversation(id)
   }
 }
