@@ -38,20 +38,25 @@ import FinderBridge
     timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
     let look = Handed(value: { if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int64 { progress.completedUnitCount = min(size, progress.totalUnitCount) } })
     timer.setEventHandler { look.value() }
-    let ticking = Handed(value: timer)
+    // If the app goes away, each question to it fails on its own.
+    let ticking = Handed(value: timer), once = Once()
     let fail = { @Sendable (error: any Error) in
-      ticking.value.cancel()
-      try? FileManager.default.removeItem(at: url)
-      completion.value(nil, nil, error)
+      once.run {
+        ticking.value.cancel()
+        try? FileManager.default.removeItem(at: url)
+        completion.value(nil, nil, error)
+      }
     }
     progress.cancellationHandler = { bridge.ask({ $0.cancelDownload(token) }, orFail: { _ in }) }
     bridge.ask({ app in
       app.item(id) { item, _ in if let item { progress.totalUnitCount = max(1, item.size) } }
       app.download(id, token: token, into: file) { item, error in
         guard let item else { return fail(error ?? NSFileProviderError(.serverUnreachable) as NSError) }
-        ticking.value.cancel()
-        progress.completedUnitCount = progress.totalUnitCount
-        completion.value(url, Item(item), nil)
+        once.run {
+          ticking.value.cancel()
+          progress.completedUnitCount = progress.totalUnitCount
+          completion.value(url, Item(item), nil)
+        }
       }
     }, orFail: fail)
     timer.resume()

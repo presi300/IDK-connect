@@ -48,7 +48,8 @@ final class BridgeService: NSObject, NSFileProviderServiceSource, NSXPCListenerD
       let waiters = state.withLock { state in
         state.app = app
         defer { state.waiters = [:] }
-        return state.waiters.values
+        // In the order they came: a folder must not be closed before it was opened.
+        return state.waiters.sorted { $0.key < $1.key }.map(\.value)
       }
       for waiter in waiters { waiter(app.value) }
     }

@@ -10,13 +10,14 @@ private actor FakeDomains: FinderDomains {
   struct Unknown: Error {}
   var shown: [String: String] = [:]
   var log: [String] = []
-  var refusals = 0
+  var refusals = 0, keeps = false
   var enabled: Set<String> = []
   var away: [String: String] = [:]
   private var serving: [String: CheckedContinuation<Void, Never>] = [:]
   private(set) var sources: [String: any FinderSource] = [:]
 
   init(shown: [String: String] = [:]) { self.shown = shown }
+  func keep(_ keeps: Bool) { self.keeps = keeps }
   func refuse(_ times: Int) { refusals = times }
   func enable(_ id: String) { enabled.insert(id) }
 
@@ -28,13 +29,15 @@ private actor FakeDomains: FinderDomains {
     }
     shown[id] = name
   }
-  func remove(id: String) {
+  func remove(id: String) throws {
     log.append("remove \(id)")
+    if keeps { throw Unknown() }
     shown[id] = nil
   }
   func all() -> [String] { Array(shown.keys) }
   func isEnabled(id: String) -> Bool { enabled.contains(id) }
   func signalChanges(id: String) { log.append("signal \(id)") }
+  func signalRecovery(id: String) { log.append("recovered \(id)") }
   func setAway(id: String, because reason: String?) { away[id] = reason }
   func serve(id: String, from source: any FinderSource, whenOpen: @Sendable () async -> Void) async throws {
     log.append("serve \(id)")
@@ -56,12 +59,13 @@ private final class FakeShelves: Sendable {
   let notes = Mutex<[String]>([])
   func make(_ id: String) -> FinderDevices.Shelf {
     note("make \(id)")
-    return .init(source: NoFiles(), connected: { [self] in note("connected \(id)") }, close: { [self] in note("close \(id)") }, discard: { [self] in note("discard \(id)") })
+    return .init(source: NoFiles(), connected: { [self] in note("connected \(id)") }, tryAgain: { [self] in note("try \(id)") }, serverStopped: { [self] in note("stopped \(id)") }, close: { [self] in note("close \(id)") }, discard: { [self] in note("discard \(id)") })
   }
   private func note(_ text: String) { notes.withLock { $0.append(text) } }
   func count(_ entry: String) -> Int { notes.withLock { $0.filter { $0 == entry }.count } }
 }
 private struct NoFiles: FinderSource {
+  func all(after: String?) async throws -> (items: [CatalogItem], next: String?) { ([], nil) }
   func item(_ id: String) async throws -> CatalogItem { throw SFTPError.noSuchFile }
   func children(of id: String, after: String?) async throws -> (items: [CatalogItem], next: String?) { ([], nil) }
   func now() async throws -> Int64 { 0 }
@@ -86,7 +90,7 @@ private final class HastyClock: Clock, Sendable {
 
 struct FinderDevicesTests {
   private let shelves = FakeShelves(), clock = HastyClock()
-  private func devices(_ domains: FakeDomains) -> FinderDevices { FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, _ in shelves.make(id) }) }
+  private func devices(_ domains: FakeDomains) -> FinderDevices { FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, _, _ in shelves.make(id) }) }
   private func phone(_ id: String = "a", name: String = "Phone", connected: Bool = true) -> FinderDevices.Device { .init(id: id, name: name, isConnected: connected) }
   private func soon(_ what: Comment, _ condition: () async throws -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(5)
@@ -206,8 +210,53 @@ struct FinderDevicesTests {
     await devices.update([phone(), phone("b")])
     try await soon("made") { shelves.count("make a") == 1 && shelves.count("make b") == 1 }
     await devices.serverStopped("a")
-    #expect(shelves.count("close a") == 1 && shelves.count("close b") == 0)
+    #expect(shelves.count("stopped a") == 1 && shelves.count("stopped b") == 0 && shelves.count("close a") == 0)
     await devices.serverStopped("unknown")
+  }
+
+  /// Without the device there is nothing to answer, and the log would fill up.
+  @Test func servesOnlyWhileTheDeviceIsThere() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("a")
+    await devices.update([phone(connected: false)])
+    try await soon("away") { await domains.away["a"] != nil }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(await domains.count("serve a") == 0)
+    await devices.update([phone()])
+    try await soon("served") { await domains.isServing("a") }
+    await devices.update([phone(connected: false)])
+    try await soon("ended") { await !domains.isServing("a") }
+    try await soon("away again") { await domains.away["a"] != nil }
+    await devices.update([phone()])
+    try await soon("served again") { await domains.isServing("a", times: 2) }
+    // At once, not after a pause.
+    #expect(clock.sleeps.withLock { $0.isEmpty })
+    // What failed meanwhile can be tried again.
+    #expect(await domains.count("recovered a") == 2)
+  }
+
+  /// The device counts as connected a moment before it can be asked.
+  @Test func looksAgainOnceItCanBeAsked() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await devices.update([phone()])
+    try await soon("looked") { shelves.count("connected a") == 1 }
+    await devices.canBeAsked("a")
+    try await soon("again") { shelves.count("connected a") == 2 }
+    await devices.canBeAsked("unknown")
+    await devices.tryAgain()
+    #expect(shelves.count("try a") == 1)
+  }
+
+  /// As long as Finder has the device, its IDs must keep their meaning.
+  @Test func keepsTheListIfFinderKeepsTheDevice() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await devices.update([phone()])
+    try await soon("shown") { await domains.shown.count == 1 }
+    await domains.keep(true)
+    await devices.update([])
+    try await soon("tried") { await domains.count("remove a") == 1 }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(shelves.count("discard a") == 0 && shelves.count("close a") > 0)
   }
 
   @Test func oneDeviceDoesntHoldUpAnother() async throws {

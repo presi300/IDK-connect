@@ -57,6 +57,13 @@ public actor DeviceFiles {
     await client?.close()
   }
 
+  /// What was open is dead. One that is being opened isn't: the device says this as it connects, before it answers us.
+  public func serverStopped() async {
+    let client = current?.client
+    current = nil
+    await client?.close()
+  }
+
   private func connection() async throws -> (value: Connection, isFresh: Bool) {
     if let current {
       if await current.client.isOpen { return (current, false) }

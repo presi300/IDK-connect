@@ -6,7 +6,7 @@ import Testing
 /// A folder on this Mac plays the device.
 private final class Setup: Sendable {
   private final class Notes: Sendable {
-    let offers = Mutex(0), changes = Mutex(0), problem = Mutex<FilesProblem?>(nil)
+    let offers = Mutex(0), changes = Mutex(0), recoveries = Mutex(0), storages = Mutex<[String]>([]), problem = Mutex<FilesProblem?>(nil)
   }
   private let notes = Notes()
   let device: LocalFolder, work: LocalFolder, clock = ManualClock(), files: DeviceFiles, catalog: FileCatalog, service: FileService
@@ -18,12 +18,16 @@ private final class Setup: Sendable {
     files = DeviceFiles(offer: {
       notes.offers.withLock { $0 += 1 }
       if let problem = notes.problem.withLock({ $0 }) { throw problem }
-      return try FileServerOffer(Packet(type: "kdeconnect.sftp", body: ["port": .int(1740), "user": .string("u"), "password": .string("p"), "path": .string(device.url.path)]))
+      return try FileServerOffer(Packet(type: "kdeconnect.sftp", body: ["port": .int(1740), "user": .string("u"), "password": .string("p"), "path": .string(device.url.path)].merging(notes.storages.withLock {
+        $0.isEmpty ? [:] : ["multiPaths": .array($0.map { .string(device.url.path + "/" + $0) }), "pathNames": .array($0.map { .string($0) })]
+      }, uniquingKeysWith: { $1 })))
     }, open: { _ in try device.server() }, clock: ContinuousClock())
-    service = FileService(files: files, catalog: catalog, clock: clock) { notes.changes.withLock { $0 += 1 } }
+    service = FileService(files: files, catalog: catalog, clock: clock, onChange: { notes.changes.withLock { $0 += 1 } }, onRecover: { notes.recoveries.withLock { $0 += 1 } })
   }
   var offers: Int { notes.offers.withLock { $0 } }
   var changes: Int { notes.changes.withLock { $0 } }
+  var recoveries: Int { notes.recoveries.withLock { $0 } }
+  func offerStorages(_ names: [String]) { notes.storages.withLock { $0 = names } }
   func fail(_ problem: FilesProblem?) { notes.problem.withLock { $0 = problem } }
 
   func ids(_ folder: String = FileCatalog.root) async throws -> [String: String] {
@@ -118,6 +122,7 @@ struct FileServiceTests {
   @Test func afterAProblemItWaitsForTheDevice() async throws {
     _ = try await setup.ids()
     await setup.service.folderOpened(FileCatalog.root)
+    try await setup.clock.waitForSleeper(.seconds(10))
     await setup.files.close()
     setup.fail(.refused("No permission"))
     for _ in 0..<3 {
@@ -137,6 +142,28 @@ struct FileServiceTests {
     await setup.files.close()
   }
 
+  /// Finder keeps what it knows of a folder, so it doesn't ask for the list again.
+  @Test func openingAFolderAgainLooksAtOnce() async throws {
+    try setup.makeFolder("folder")
+    let id = try #require(try await setup.ids()["folder"])
+    try setup.device.write("folder/new", Data())
+    await setup.service.folderOpened(id)
+    try await eventually("noticed") { setup.changes == 1 }
+    await setup.files.close()
+    setup.fail(.refused("No permission"))
+    try await setup.clock.waitForSleeper(.seconds(10))
+    setup.clock.advance(by: .seconds(10))
+    try await eventually("asked") { setup.offers == 2 }
+    try await setup.clock.waitForSleeper(.seconds(10))
+    await setup.service.folderClosed(id)
+    setup.fail(nil)
+    try setup.device.write("folder/newer", Data())
+    await setup.service.folderOpened(id)
+    try await eventually("noticed again") { setup.changes == 2 && setup.offers == 3 }
+    await setup.service.folderClosed(id)
+    await setup.files.close()
+  }
+
   @Test func afterReconnectingItLooksAgainWhereFinderHasBeen() async throws {
     try setup.makeFolder("seen")
     try setup.makeFolder("never")
@@ -150,6 +177,55 @@ struct FileServiceTests {
     // The folders themselves have another date.
     #expect(try await Set(setup.service.changes(since: anchor)?.changes.changed.map(\.name) ?? []) == ["seen", "never", "new"])
     #expect(try await setup.catalog.children(of: ids["never"]!, after: nil, limit: 9).isEmpty)
+    await setup.files.close()
+  }
+
+  /// The usual first use: the phone says no, the user allows it there, and comes back.
+  @Test func tellsWhenItWorksAgain() async throws {
+    setup.fail(.refused("No permission"))
+    await #expect(throws: FilesProblem.self) { try await setup.ids() }
+    await setup.service.folderOpened(FileCatalog.root)
+    try await setup.clock.waitForSleeper(.seconds(10))
+    await setup.service.tryAgain()
+    #expect(setup.recoveries == 0)
+    setup.fail(nil)
+    try setup.device.write("a", Data())
+    await setup.service.tryAgain()
+    #expect(setup.recoveries == 1 && setup.changes == 1)
+    let offers = setup.offers
+    await setup.service.tryAgain()
+    #expect(setup.recoveries == 1 && setup.offers == offers)
+    await setup.service.folderClosed(FileCatalog.root)
+    await setup.files.close()
+  }
+
+  /// "The server isn't running" comes with each connection, maybe after we have asked for it already.
+  @Test func theServersFirstWordsDontStopTheLook() async throws {
+    _ = try await setup.ids()
+    try setup.device.write("new", Data())
+    await setup.files.close()
+    let look = Task { await setup.service.connected() }
+    while !look.isCancelled, setup.changes == 0 {
+      if await setup.files.isOpening { await setup.files.serverStopped() }
+      await Task.yield()
+      if setup.changes == 1 { break }
+    }
+    await look.value
+    #expect(setup.changes == 1)
+    await setup.files.close()
+  }
+
+  @Test func aNewCardIsTold() async throws {
+    try setup.makeFolder("Internal")
+    try setup.makeFolder("Card")
+    setup.offerStorages(["Internal"])
+    _ = try await setup.ids()
+    #expect(setup.changes == 0)
+    await setup.files.close()
+    setup.offerStorages(["Internal", "Card"])
+    await setup.service.connected()
+    #expect(setup.changes == 1)
+    #expect(try await Set(setup.ids().keys) == ["Internal", "Card"])
     await setup.files.close()
   }
 

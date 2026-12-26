@@ -138,6 +138,7 @@ enum IDKConnectApp {
     updater = SparkleUpdater.start(for: model.updates, isInApplications: MacLoginItem().isInApplications)
     statusItem = StatusItem(model: model) {
       Task { await manager.handle(.userOpenedPanel) }
+      Task { await self.finderDevices?.tryAgain() }
       model.checkClipboardAccess()
       Task { model.notificationsAllowed = await notifier.isAllowed() }
     }
@@ -158,6 +159,7 @@ enum IDKConnectApp {
       let finderDevices = FinderDevices(domains: MacFinderDomains(), clock: ContinuousClock(), log: log, shelf: FinderDevices.shelves(
         manager: manager, doors: features.fileDoors, folder: directory.appending(path: "Files")))
       self?.finderDevices = finderDevices
+      features.fileDoors.onReady.withLock { $0 = { await finderDevices.canBeAsked($0) } }
       features.fileDoors.onStop.withLock { $0 = { await finderDevices.serverStopped($0) } }
       Task { for await snapshot in await manager.snapshots { await finderDevices.update(FinderDevices.wanted(snapshot)) } }
       let systemEvents = SystemEvents { await manager.handle($0) }

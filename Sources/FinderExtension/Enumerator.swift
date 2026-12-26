@@ -13,10 +13,12 @@ final class FolderEnumerator: NSObject, NSFileProviderEnumerator, Sendable {
   }
   func invalidate() { bridge.ask({ [id] in $0.closed(id) }, orFail: { _ in }) }
 
-  func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
+  func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) { Self.list(id, bridge, observer, page) }
+
+  static func list(_ id: String, _ bridge: BridgeService, _ observer: any NSFileProviderEnumerationObserver, _ page: NSFileProviderPage) {
     let observer = Handed(value: observer), isFirst = page == NSFileProviderPage.initialPageSortedByName as NSFileProviderPage || page == NSFileProviderPage.initialPageSortedByDate as NSFileProviderPage
     let after = isFirst ? nil : String(decoding: page.rawValue, as: UTF8.self)
-    bridge.ask({ [id] app in
+    bridge.ask({ app in
       app.children(id, after: after) { items, next, error in
         if let error { return observer.value.finishEnumeratingWithError(error) }
         observer.value.didEnumerate(items.map(Item.init))
@@ -32,7 +34,10 @@ final class ChangeEnumerator: NSObject, NSFileProviderEnumerator, Sendable {
   init(_ bridge: BridgeService) { self.bridge = bridge }
   func invalidate() {}
 
-  func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) { observer.finishEnumerating(upTo: nil) }
+  func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
+    // macOS asks for this when it starts over, and takes what is missing here as gone.
+    FolderEnumerator.list(FinderBridge.everything, bridge, observer, page)
+  }
 
   func enumerateChanges(for observer: any NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
     let observer = Handed(value: observer)

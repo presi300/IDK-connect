@@ -70,9 +70,11 @@ public actor FileCatalog {
       try database.run("CREATE INDEX parents ON items (parent, id)")
       try database.run("CREATE INDEX changes ON items (changed)")
       try database.run("CREATE TABLE removed (id INTEGER PRIMARY KEY, changed INTEGER NOT NULL)")
+      try database.run("CREATE INDEX removals ON removed (changed)")
       try database.run("CREATE TABLE state (now INTEGER NOT NULL, oldest INTEGER NOT NULL)")
-      // The time, so that it is later than all that an earlier file ever counted.
-      let start = Int64(Date.now.timeIntervalSince1970 * 1000)
+      // The time, so that it is later than all that an earlier file ever counted. IDs too: Finder may still know the old ones.
+      let start = Int64(Date.now.timeIntervalSince1970 * 1_000_000)
+      try database.run("INSERT INTO sqlite_sequence (name, seq) VALUES ('items', ?)", .int(start))
       try database.run("INSERT INTO state VALUES (?, ?)", .int(start), .int(start))
       try database.run("PRAGMA user_version = \(version)")
     }
@@ -124,6 +126,13 @@ public actor FileCatalog {
       .map { item($0, hidden: hidden) }
   }
 
+  /// Everything that `changes` tells about, in pages.
+  public func all(after: String?, limit: Int) throws -> [CatalogItem] {
+    let hidden = try hidden()
+    return try database.rows("SELECT \(Self.columns) FROM items WHERE id > ? AND id != ? ORDER BY id LIMIT ?", .int(after.flatMap(Int64.init) ?? 0), .int(hidden ?? 0), .int(Int64(limit)), read: Entry.init)
+      .map { item($0, hidden: hidden) }
+  }
+
   /// nil for what isn't on the device, such as the root of several storages.
   public func path(of id: String) throws -> [UInt8]? {
     guard var number = try number(id), number != 0 else { return nil }
@@ -150,11 +159,13 @@ public actor FileCatalog {
 
   // MARK: Writing
 
-  public func setStorages(_ storages: [FileServerOffer.Storage]) throws {
+  /// Returns whether something is different from what was known. The first time, nothing was.
+  @discardableResult public func setStorages(_ storages: [FileServerOffer.Storage]) throws -> Bool {
     struct Known {
       let id: Int64, name: [UInt8], path: [UInt8]
     }
-    try database.transaction {
+    let start = try now()
+    let wasEmpty = try database.transaction {
       var known = try database.rows("SELECT id, name, path FROM items WHERE parent = 0") { Known(id: $0.int(0), name: $0.bytes(1), path: $0.bytes(2)) }
       let before = known
       for old in before where !storages.contains(where: { Array($0.path.utf8) == old.path }) {
@@ -172,7 +183,7 @@ public actor FileCatalog {
         }
       }
       // From one to several or back, the first one appears or goes, and what is in it moves.
-      guard before.count == 1 || storages.count == 1, isNew || before.count != storages.count else { return }
+      guard before.count == 1 || storages.count == 1, isNew || before.count != storages.count else { return before.isEmpty }
       for old in known where before.count != storages.count {
         if storages.count == 1 { try markRemoved(old.id) } else {
           try database.run("DELETE FROM removed WHERE id = ?", .int(old.id))
@@ -183,7 +194,9 @@ public actor FileCatalog {
         }
       }
       try forgetOld()
+      return before.isEmpty
     }
+    return try !wasEmpty && now() != start
   }
 
   /// `files` is everything that is in the folder now.
@@ -250,8 +263,10 @@ public actor FileCatalog {
     try database.run("UPDATE state SET now = now + 1")
     return try state().now
   }
+  /// Only removed files are ever forgotten, and with them how to tell what is different since then.
   private func forgetOld() throws {
-    try database.run("UPDATE state SET oldest = max(oldest, now - ?)", .int(Self.remembered))
-    try database.run("DELETE FROM removed WHERE changed <= (SELECT oldest FROM state)")
+    guard let last = try database.rows("SELECT changed FROM removed ORDER BY changed DESC LIMIT 1 OFFSET ?", .int(Self.remembered), read: { $0.int(0) }).first else { return }
+    try database.run("UPDATE state SET oldest = max(oldest, ?)", .int(last))
+    try database.run("DELETE FROM removed WHERE changed <= ?", .int(last))
   }
 }

@@ -8,6 +8,7 @@ public actor FileService {
   private let catalog: FileCatalog
   private let clock: any Clock<Duration>
   private let onChange: @Sendable () async -> Void
+  private let onRecover: @Sendable () async -> Void
   /// How often each folder is open, and what looks at it meanwhile.
   private var open: [String: (count: Int, watch: Task<Void, Never>)] = [:]
   /// Folders that were listed, the latest at the end.
@@ -15,13 +16,18 @@ public actor FileService {
   private var refreshing: [String: Task<Changes, any Error>] = [:]
   /// After a problem, only the user or a new connection makes us ask again.
   private var isWaiting = false
+  /// Whether the last request ended with a problem of the connection.
+  private var hasFailed = false
+  /// Goes up with each `connected`, so that an earlier one doesn't go on.
+  private var round = 0
 
-  /// `onChange` is called when `changes` has something new that Finder didn't ask for.
-  public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, onChange: @escaping @Sendable () async -> Void) {
+  /// `onChange` is called when `changes` has something new that Finder didn't ask for, `onRecover` when requests work again.
+  public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, onChange: @escaping @Sendable () async -> Void, onRecover: @escaping @Sendable () async -> Void = {}) {
     self.files = files
     self.catalog = catalog
     self.clock = clock
     self.onChange = onChange
+    self.onRecover = onRecover
   }
 
   // MARK: Folders
@@ -36,12 +42,21 @@ public actor FileService {
     if after == nil {
       _ = try await refresh(id)
       isWaiting = false
-      seen.removeAll { $0 == id }
-      seen.append(id)
-      if seen.count > Self.mostSeen { seen.removeFirst() }
+      remember(id)
     }
     let items = try await catalog.children(of: id, after: after, limit: Self.page)
     return (items, items.count == Self.page ? items.last?.id : nil)
+  }
+
+  /// Everything that is known, without asking the device.
+  public func all(after: String?) async throws -> (items: [CatalogItem], next: String?) {
+    let items = try await catalog.all(after: after, limit: Self.page)
+    return (items, items.count == Self.page ? items.last?.id : nil)
+  }
+  private func remember(_ id: String) {
+    seen.removeAll { $0 == id }
+    seen.append(id)
+    if seen.count > Self.mostSeen { seen.removeFirst() }
   }
 
   public func changes(since anchor: Int64) async throws -> (changes: Changes, now: Int64, isMore: Bool)? { try await catalog.changes(since: anchor) }
@@ -50,13 +65,32 @@ public actor FileService {
   /// Those who ask for the same folder at the same time get the same answer.
   private func refresh(_ id: String) async throws -> Changes {
     if let running = refreshing[id] { return try await running.value }
-    let task = Task { try await look(into: id) }
+    let task = Task {
+      do {
+        let changes = try await look(into: id)
+        await worked()
+        return changes
+      } catch {
+        failed(error)
+        throw error
+      }
+    }
     refreshing[id] = task
-    defer { refreshing[id] = nil }
+    defer { if refreshing[id] == task { refreshing[id] = nil } }
     return try await task.value
   }
+  private func failed(_ error: any Error) {
+    // A file that keeps changing says nothing about the connection.
+    if let problem = error as? FilesProblem, problem != .keepsChanging { hasFailed = true }
+  }
+  private func worked() async {
+    guard hasFailed else { return }
+    hasFailed = false
+    await onRecover()
+  }
   private func look(into id: String) async throws -> Changes {
-    try await catalog.setStorages(try await files.storages())
+    // Such as an SD card that was put in.
+    if try await catalog.setStorages(try await files.storages()) { await onChange() }
     guard let path = try await catalog.path(of: id) else {
       // Several storages, which we know already.
       if id == FileCatalog.root { return Changes() }
@@ -85,12 +119,13 @@ public actor FileService {
 
   /// The device doesn't tell what changes, so we look.
   public func folderOpened(_ id: String) {
-    if open[id] != nil {
-      open[id]?.count += 1
-      return
-    }
-    open[id] = (1, Task { [clock] in
-      while (try? await clock.sleep(for: Self.interval)) != nil { await lookAgain([id]) }
+    // Someone looks, so it is worth asking again. Finder itself doesn't: it shows what it knows already.
+    isWaiting = false
+    remember(id)
+    let earlier = open[id]
+    earlier?.watch.cancel()
+    open[id] = ((earlier?.count ?? 0) + 1, Task { [clock] in
+      repeat { await lookAgain([id]) } while (try? await clock.sleep(for: Self.interval)) != nil
     })
   }
   public func folderClosed(_ id: String) {
@@ -103,13 +138,21 @@ public actor FileService {
   /// The device is back.
   public func connected() async {
     isWaiting = false
+    round += 1
+    // They asked before that.
+    refreshing = [:]
     await lookAgain(seen.reversed())
   }
+  /// The user may have changed what was in the way.
+  public func tryAgain() async { if hasFailed { await connected() } }
 
   private func lookAgain(_ folders: [String]) async {
     var isNew = false
-    for id in folders where !isWaiting {
-      do { if try await !refresh(id).isEmpty { isNew = true } } catch is FilesProblem { isWaiting = true } catch { seen.removeAll { $0 == id } }
+    let started = round
+    for id in folders where !isWaiting && started == round && !Task.isCancelled {
+      do { if try await !refresh(id).isEmpty { isNew = true } } catch is FilesProblem {
+        if started == round { isWaiting = true }
+      } catch is CancellationError {} catch { seen.removeAll { $0 == id } }
     }
     if isNew { await onChange() }
   }
@@ -129,11 +172,15 @@ public actor FileService {
           let after = try await client.status(of: path)
           return before == after && size == after.size ? before : nil
         }
-        if let before, let item = try await catalog.update(id, with: before) { return item }
+        if let before, let item = try await catalog.update(id, with: before) {
+          await worked()
+          return item
+        }
       }
       throw FilesProblem.keepsChanging
     } catch {
       try? file.truncate(atOffset: 0)
+      failed(error)
       if case SFTPError.noSuchFile = error { await forget(id) }
       throw error
     }

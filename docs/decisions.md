@@ -196,6 +196,18 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - F3: At most 3 of the 4 places are for downloads, each with 8 questions ahead - a folder never waits for files, and 64 KB on the way would be slow on Wi-Fi - cost: 256 KB of memory per download.
 - F4: A connection counts as dead after 15 seconds without any sign of life, not per question - a slow one that works isn't cut.
 - F5: Each storage has an entry of its own, hidden while it is the only one - all IDs stay when an SD card comes.
-- F6: After a problem, folders are looked at again only when the user opens one or the phone reconnects - a phone that says no isn't asked every 10 seconds.
+- F6: After a problem, folders are looked at again only when the user opens a folder or the panel, or the phone reconnects - a phone that says no isn't asked every 10 seconds.
 - F7: The extension waits up to 5 seconds for the app - macOS starts and ends it as it likes.
 - F8: Devices are added to Finder only once the list of paired ones is loaded - before that all would be removed, with everything downloaded.
+- F9: File IDs start at the time the list was made - a new list never gives an old ID to another file, because Finder would open the wrong one.
+- F10: The extension is connected only while the device is - whether macOS would allow more isn't known, and trying every 30 seconds would fill the log.
+
+Known and left for later:
+
+- If the phone leaves during a download, the error can take about 25 seconds instead of 15: a connection that was open already is tried once more.
+- One question that the phone never answers while it answers others has no time limit. Cancelling works.
+- If macOS ends the extension during a download, the unfinished file stays in macOS's temporary folder.
+- Changes are refused with an error after which macOS may try again. Part 2 replaces that.
+- A paired phone that means harm could fill memory or disk with endless names or files.
+- After IDK Connect quits, Finder says that the server can't be reached, not that the device isn't connected.
+- If Finder doesn't let go of a device that was switched off, the list of its files stays on the Mac as well.

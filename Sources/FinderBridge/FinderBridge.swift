@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// What the extension asks the app, over the connection that the app opened. Every question gets one answer.
 @objc public protocol FinderQuestions {
@@ -25,6 +26,8 @@ public enum FinderBridge {
   public static let version = 1
   public static let serviceName = "dev.idkconnect.mac.files.service"
   public static let root = "root"
+  /// Asked for like a folder: all that is known, wherever it is.
+  public static let everything = "everything"
 
   public static func questions() -> NSXPCInterface {
     let interface = NSXPCInterface(with: FinderQuestions.self)
@@ -33,6 +36,19 @@ public enum FinderBridge {
     return interface
   }
   public static func service() -> NSXPCInterface { NSXPCInterface(with: FinderExtensionService.self) }
+}
+
+/// Does only the first of several things.
+public final class Once: Sendable {
+  private let isDone = Mutex(false)
+  public init() {}
+  public func run(_ work: () -> Void) {
+    let isFirst = isDone.withLock { isDone in
+      defer { isDone = true }
+      return !isDone
+    }
+    if isFirst { work() }
+  }
 }
 
 /// A file or folder on its way between the two.

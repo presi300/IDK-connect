@@ -132,7 +132,52 @@ struct FileCatalogTests {
     #expect(try await catalog.item("-1") == nil)
   }
 
+  /// Finder still knows the old ones, and must never get another file for them.
+  @Test func aReplacedCatalogHasOtherIDs() async throws {
+    let old = try await catalog()
+    try await old.update(FileCatalog.root, with: [remote("private.txt"), remote("holiday.jpg")])
+    let before = try await names(old)
+    FileCatalog.remove(file)
+    let new = try await catalog()
+    try await new.update(FileCatalog.root, with: [remote("holiday.jpg"), remote("other.pdf")])
+    #expect(try await Set(names(new).values).isDisjoint(with: before.values))
+    #expect(try await new.item(before["private.txt"]!) == nil)
+  }
+
   // MARK: Changes
+
+  @Test func everythingComesInPages() async throws {
+    let catalog = try await catalog()
+    try await catalog.update(FileCatalog.root, with: [remote("a", .folder), remote("b")])
+    try await catalog.update(try #require(try await names(catalog)["a"]), with: [remote("c")])
+    let first = try await catalog.all(after: nil, limit: 2)
+    #expect(first.map(\.name) == ["a", "b"] && first.allSatisfy { $0.parent == FileCatalog.root })
+    #expect(try await catalog.all(after: first[1].id, limit: 2).map(\.name) == ["c"])
+    // The storages are shown once there are two.
+    try await catalog.setStorages([inner, card])
+    #expect(try await catalog.all(after: nil, limit: 9).count == 5)
+  }
+
+  @Test func saysWhetherTheStoragesAreOthers() async throws {
+    let catalog = try FileCatalog(file: file)
+    #expect(try await !catalog.setStorages([inner]))
+    #expect(try await !catalog.setStorages([inner]))
+    #expect(try await catalog.setStorages([inner, card]))
+    #expect(try await !catalog.setStorages([inner, card]))
+    #expect(try await catalog.setStorages([inner]))
+  }
+
+  /// Starting over is expensive for Finder, and only needed when removed files were forgotten.
+  @Test func manyNewFilesDontExpireTheAnchor() async throws {
+    let catalog = try await catalog(), anchor = try await catalog.now()
+    try await catalog.update(FileCatalog.root, with: (0..<20_000).map { remote("\($0)") })
+    #expect(try await catalog.changes(since: anchor) != nil)
+    let full = try await catalog.now()
+    try await catalog.update(FileCatalog.root, with: [])
+    #expect(try await catalog.changes(since: anchor) == nil)
+    #expect(try await catalog.changes(since: full) == nil)
+    #expect(try await catalog.changes(since: catalog.now()) != nil)
+  }
 
   @Test func reportsEachItemOnceWithItsLatestState() async throws {
     let catalog = try await catalog(), start = try await catalog.now()
@@ -160,7 +205,7 @@ struct FileCatalogTests {
 
   @Test func tooOldAnchorsStartAgain() async throws {
     let catalog = try await catalog(), start = try await catalog.now()
-    for round in 0..<6 { try await catalog.update(FileCatalog.root, with: (0..<2000).map { remote("\($0)", size: UInt64(round)) }) }
+    for round in 0..<7 { try await catalog.update(FileCatalog.root, with: (0..<2000).map { remote("\(round) \($0)") }) }
     #expect(try await catalog.changes(since: start) == nil)
     #expect(try await catalog.changes(since: catalog.now() + 1) == nil)
     #expect(try await catalog.changes(since: catalog.now() - 100) != nil)

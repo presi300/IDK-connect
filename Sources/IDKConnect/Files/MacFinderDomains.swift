@@ -17,10 +17,20 @@ struct MacFinderDomains: FinderDomains {
     domain.supportsSyncingTrash = false
     try await NSFileProviderManager.add(domain)
   }
-  func remove(id: String) async throws { if let domain = await domain(id) { try await NSFileProviderManager.remove(domain) } }
+  func remove(id: String) async throws {
+    // An error here isn't the same as "not there".
+    guard let domain = try await NSFileProviderManager.domains().first(where: { $0.identifier.rawValue == id }) else { return }
+    try await NSFileProviderManager.remove(domain)
+  }
   func all() async throws -> [String] { try await NSFileProviderManager.domains().map(\.identifier.rawValue) }
   func isEnabled(id: String) async -> Bool { await domain(id)?.userEnabled ?? false }
   func signalChanges(id: String) async { try? await manager(id)?.signalEnumerator(for: .workingSet) }
+  func signalRecovery(id: String) async {
+    guard let manager = await manager(id) else { return }
+    // macOS waits longer and longer after errors, and doesn't ask at all after some, until it is told.
+    for code in [NSFileProviderError.Code.serverUnreachable, .notAuthenticated] { try? await manager.signalErrorResolved(NSFileProviderError(code)) }
+    try? await manager.signalEnumerator(for: .workingSet)
+  }
   func setAway(id: String, because reason: String?) async {
     guard let manager = await manager(id) else { return }
     if let reason { try? await manager.disconnect(reason: reason, options: .temporary) } else { try? await manager.reconnect() }
@@ -40,16 +50,15 @@ struct MacFinderDomains: FinderDomains {
       connection.value.invalidate()
       answers.end()
     }
-    let version = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, any Error>) in
-      let app = connection.value.remoteObjectProxyWithErrorHandler { continuation.resume(throwing: $0) } as? any FinderExtensionService
-      guard let app else { return continuation.resume(throwing: WrongVersion()) }
-      app.hello(version: FinderBridge.version) { continuation.resume(returning: $0) }
-    }
+    let version = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, any Error>) in
+        let app = connection.value.remoteObjectProxyWithErrorHandler { continuation.resume(throwing: $0) } as? any FinderExtensionService
+        guard let app else { return continuation.resume(throwing: WrongVersion()) }
+        app.hello(version: FinderBridge.version) { continuation.resume(returning: $0) }
+      }
+    } onCancel: { connection.value.invalidate() }
     guard version == FinderBridge.version else { throw WrongVersion() }
     await whenOpen()
-    // What failed while nobody answered can be tried again.
-    try? await manager.signalErrorResolved(NSFileProviderError(.serverUnreachable))
-    try? await manager.signalEnumerator(for: .workingSet)
     for await _ in ended {}
   }
 }

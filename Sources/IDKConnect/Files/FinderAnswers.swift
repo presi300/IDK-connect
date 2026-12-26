@@ -8,6 +8,8 @@ import Synchronization
 protocol FinderSource: Sendable {
   func item(_ id: String) async throws -> CatalogItem
   func children(of id: String, after: String?) async throws -> (items: [CatalogItem], next: String?)
+  /// Everything that is known, wherever it is.
+  func all(after: String?) async throws -> (items: [CatalogItem], next: String?)
   func now() async throws -> Int64
   func changes(since anchor: Int64) async throws -> (changes: Changes, now: Int64, isMore: Bool)?
   func download(_ id: String, into file: FileHandle) async throws -> CatalogItem
@@ -58,7 +60,7 @@ final class FinderAnswers: NSObject, FinderQuestions, Sendable {
   func children(_ id: String, after: String?, reply: @escaping @Sendable ([BridgeItem], String?, NSError?) -> Void) {
     Task { [source] in
       do {
-        let (items, next) = try await source.children(of: id, after: after)
+        let (items, next) = id == FinderBridge.everything ? try await source.all(after: after) : try await source.children(of: id, after: after)
         reply(items.map(BridgeItem.init), next, nil)
       } catch { reply([], nil, Self.finderError(error)) }
     }

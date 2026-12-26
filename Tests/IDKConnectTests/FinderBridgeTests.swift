@@ -21,6 +21,7 @@ private final class FakeFiles: FinderSource {
     try check()
     return after == nil ? ([Self.photo, Self.folder], "8") : ([], nil)
   }
+  func all(after: String?) async throws -> (items: [CatalogItem], next: String?) { after == nil ? ([Self.folder], "8") : ([Self.photo], nil) }
   func now() async throws -> Int64 { 1 << 41 }
   func changes(since anchor: Int64) async throws -> (changes: Changes, now: Int64, isMore: Bool)? {
     try check()
@@ -94,6 +95,21 @@ struct FinderBridgeTests {
     #expect(first.0.count == 2 && same(first.0[0], FakeFiles.photo) && same(first.0[1], FakeFiles.folder) && first.1 == "8")
     let second: ([BridgeItem], String?) = try await line.ask { app, reply in app.children("root", after: "8") { items, next, _ in reply((items, next)) } }
     #expect(second.0.isEmpty && second.1 == nil)
+  }
+
+  @Test func everythingThatIsKnownComesInPages() async throws {
+    let line = Line()
+    let first: ([BridgeItem], String?, NSError?) = try await line.ask { app, reply in app.children(FinderBridge.everything, after: nil) { reply(($0, $1, $2)) } }
+    #expect(first.0.map(\.id) == ["8"] && first.1 == "8" && first.2 == nil)
+    let second: ([BridgeItem], String?, NSError?) = try await line.ask { app, reply in app.children(FinderBridge.everything, after: "8") { reply(($0, $1, $2)) } }
+    #expect(second.0.map(\.id) == ["7"] && second.1 == nil)
+  }
+
+  /// macOS may not get two answers to one question.
+  @Test func onlyTheFirstAnswerCounts() {
+    let once = Once(), count = Mutex(0)
+    for _ in 0..<3 { once.run { count.withLock { $0 += 1 } } }
+    #expect(count.withLock { $0 } == 1)
   }
 
   @Test func changesComeThroughWhole() async throws {
