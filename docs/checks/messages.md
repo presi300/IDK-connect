@@ -33,4 +33,6 @@ First trial, 2026-12-26: the owner reported "seems to work" for reading and send
 
 Later on 2026-12-26 the owner reported "appears to work at a glance, though I cannot test it fully atm". The first trial was still running then, so 0.10 itself is untested on a real phone.
 
-0.10, 2026-12-26: the owner found that the search field moved under the title bar when nothing was found. Cause: a line of text that insisted on its height. The hints below the list and in the picture view did the same. Fixed, with tests in the real window. The other checks are still open.
+0.10, 2026-12-26: the owner found that the search field moved under the title bar when nothing was found. Cause: a line of text that insisted on its height. The hints below the list and in the picture view did the same. Fixed, with tests in the real window.
+
+0.10 with that fix, 2026-12-26: the owner reported "all seems to work", after being asked for the checks above. They were not reported one by one, so the boxes stay open.
