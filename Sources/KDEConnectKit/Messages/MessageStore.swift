@@ -1,0 +1,229 @@
+import Foundation
+
+/// The conversations of one device, and what is being sent there. Only in memory.
+public struct MessageStore: Sendable {
+  static let mostConversations = 5000, mostMessages = 5000
+
+  public struct Conversation: Sendable, Identifiable, Equatable {
+    public let id: Int64
+    /// Oldest first, without drafts.
+    public internal(set) var messages: [TextMessage] = []
+    public internal(set) var hasOlder = true
+    /// Whether more is known than its newest message.
+    public internal(set) var isLoaded = false
+    public internal(set) var isUnread = false
+    public internal(set) var people = People.unknown
+    /// For its title, which is needed before it is certain who belongs to it.
+    public internal(set) var addresses: [String] = []
+    public internal(set) var time: Int64 = 0
+  }
+  public enum People: Sendable, Equatable {
+    case one(String), group([String])
+    /// A name in place of a number.
+    case noReply(String)
+    case unknown
+  }
+  public enum Target: Hashable, Sendable { case conversation(Int64), number(String) }
+  public enum OutgoingState: Sendable, Equatable { case sending, notSent, unconfirmed }
+  /// Sent from here, and not yet seen among the device's messages.
+  public struct Outgoing: Sendable, Identifiable, Equatable {
+    public let id: UUID
+    public let target: Target
+    public let address: String
+    public let text: String
+    public let sim: Int64?
+    public internal(set) var state = OutgoingState.sending
+    /// The device's copy, which isn't shown as long as this is.
+    var copy: TextMessage.ID?
+    /// A message that is older can't be this one.
+    let earliest: Int64
+    public var isOnDevice: Bool { copy != nil }
+  }
+
+  private struct Known: Sendable {
+    var messages: [TextMessage.ID: (message: TextMessage, stamp: Int)] = [:]
+    var hasOlder = true, isLoaded = false
+    var openedUpTo = Int64.min
+  }
+
+  private var known: [Int64: Known] = [:]
+  private var shown: [Int64: Conversation] = [:]
+  private var claimed: Set<TextMessage.ID> = []
+  private var started: [UUID: Int64] = [:]
+  /// Newest first.
+  public private(set) var conversations: [Conversation] = []
+  public private(set) var outgoing: [Outgoing] = []
+  /// Grows with everything that comes. Remember it when asking for a page.
+  public private(set) var stamp = 0
+
+  public init() {}
+
+  public func conversation(_ id: Int64) -> Conversation? { shown[id] }
+  /// Where a message to a number has turned up.
+  public func conversation(startedBy id: UUID) -> Int64? { started[id] }
+
+  // MARK: What the device has
+
+  /// What came by itself, or as part of the list.
+  public mutating func add(_ messages: [TextMessage]) {
+    stamp += 1
+    for message in messages { insert(message) }
+    finish(Set(messages.map(\.id.conversation)))
+  }
+
+  /// `before` and `asked` are what was asked for, and `since` the stamp at that moment. What was known by then and is missing in the answer was deleted.
+  public mutating func addPage(_ messages: [TextMessage], of id: Int64, before: Int64?, asked: Int, since: Int = .max) {
+    let page = messages.filter { $0.id.conversation == id }
+    var conversation = known[id] ?? Known()
+    let ids = Set(page.map(\.id)), isEnd = page.count < asked
+    let oldest = isEnd ? Int64.min : page.map(\.id.time).min() ?? .min
+    let isNews = page.contains { conversation.messages[$0.id] == nil }
+    conversation.messages = conversation.messages.filter { key, value in
+      ids.contains(key) || key.time < oldest || key.time > before ?? .max || value.stamp > since
+    }
+    if isEnd || (before != nil && !isNews) { conversation.hasOlder = false }
+    conversation.isLoaded = true
+    known[id] = conversation
+    stamp += 1
+    for message in page { insert(message) }
+    finish([id])
+  }
+
+  private mutating func insert(_ message: TextMessage) {
+    let old = known[message.id.conversation]?.messages[message.id]
+    known[message.id.conversation, default: Known()].messages[message.id] = (message, old?.stamp ?? stamp)
+    match(message)
+  }
+
+  private mutating func finish(_ ids: Set<Int64>) {
+    for id in ids { show(id) }
+    if known.count > Self.mostConversations {
+      for conversation in shown.values.sorted(by: { ($0.time, $0.id) > ($1.time, $1.id) }).dropFirst(Self.mostConversations) {
+        known[conversation.id] = nil
+        shown[conversation.id] = nil
+      }
+    }
+    conversations = shown.values.sorted { ($0.time, $0.id) > ($1.time, $1.id) }
+  }
+
+  private mutating func show(_ id: Int64) {
+    guard var from = known[id], !from.messages.isEmpty else {
+      known[id] = nil
+      shown[id] = nil
+      return
+    }
+    var all = from.messages.values.map(\.message).sorted { ($0.id.time, $0.id.number) < ($1.id.time, $1.id.number) }
+    if all.count > Self.mostMessages {
+      for message in all.dropLast(Self.mostMessages) { from.messages[message.id] = nil }
+      all.removeFirst(all.count - Self.mostMessages)
+      from.hasOlder = false
+      known[id] = from
+    }
+    let hidden = Set(outgoing.compactMap(\.copy))
+    let (people, addresses) = Self.people(in: all)
+    let newest = all.last { $0.state == .received }
+    shown[id] = Conversation(
+      id: id, messages: all.filter { $0.state != .draft && !hidden.contains($0.id) }, hasOlder: from.hasOlder, isLoaded: from.isLoaded,
+      isUnread: newest.map { $0.isUnread && $0.id.time > from.openedUpTo } ?? false, people: from.isLoaded ? people : .unknown, addresses: addresses, time: all.last?.id.time ?? 0)
+  }
+
+  /// A picture from one person can also list the user's own number. An SMS has one address, so it tells for certain.
+  private static func people(in messages: [TextMessage]) -> (People, [String]) {
+    var different: [String] = []
+    for address in messages.reversed().filter({ $0.isCertainlySMS && $0.addresses.count == 1 }).map({ $0.addresses[0] })
+    where !different.contains(where: { PhoneNumber.isSame($0, address) }) { different.append(address) }
+    if different.isEmpty {
+      let largest = messages.reversed().max { $0.addresses.count < $1.addresses.count }?.addresses ?? []
+      different = largest.isEmpty ? [] : largest.count > 1 ? largest : [largest[0]]
+    }
+    switch different.count {
+    case 0: return (.unknown, [])
+    case 1: return (PhoneNumber.canBeWrittenTo(different[0]) ? .one(different[0]) : .noReply(different[0]), different)
+    default: return (.group(different), different)
+    }
+  }
+
+  /// The user has seen it here. The device can't be told.
+  public mutating func open(_ id: Int64) {
+    guard let newest = shown[id]?.time, known[id]?.openedUpTo != newest else { return }
+    known[id]?.openedUpTo = newest
+    finish([id])
+  }
+
+  public mutating func removeAll() { self = MessageStore() }
+
+  // MARK: Sending
+
+  /// nil if there is nothing to send, or it isn't certain to whom.
+  public mutating func begin(_ text: String, to target: Target, now: Date = .now) -> Outgoing? {
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    var address: String, sim: Int64?, newest = Int64.min
+    switch target {
+    case .number(let number):
+      guard PhoneNumber.canBeWrittenTo(number) else { return nil }
+      address = number
+    case .conversation(let id):
+      guard let conversation = shown[id], case .one(let number) = conversation.people else { return nil }
+      address = number
+      sim = conversation.messages.last { $0.sim != nil }?.sim
+      newest = conversation.time
+    }
+    // Both clocks may differ a little.
+    let earliest = max(newest == .min ? newest : newest + 1, Int64((now.timeIntervalSince1970 - 600) * 1000))
+    let new = Outgoing(id: UUID(), target: target, address: address, text: text, sim: sim, earliest: earliest)
+    outgoing.append(new)
+    return new
+  }
+
+  /// `certainly`: nothing has left this Mac.
+  public mutating func fail(_ id: UUID, certainly: Bool) { change(id, to: certainly ? .notSent : .unconfirmed) }
+  /// It took too long.
+  public mutating func expire(_ id: UUID) { change(id, to: .unconfirmed) }
+  public mutating func connectionEnded() { for message in outgoing { change(message.id, to: .unconfirmed) } }
+
+  private mutating func change(_ id: UUID, to state: OutgoingState) {
+    guard let index = outgoing.firstIndex(where: { $0.id == id }), outgoing[index].state == .sending else { return }
+    outgoing[index].state = state
+  }
+
+  public mutating func discard(_ id: UUID) {
+    guard let index = outgoing.firstIndex(where: { $0.id == id }) else { return }
+    if let copy = outgoing.remove(at: index).copy {
+      claimed.insert(copy)
+      finish([copy.conversation])
+    }
+  }
+
+  /// Whether this message is one of ours. Equal ones are taken in the order they were sent.
+  private mutating func match(_ message: TextMessage) {
+    guard [.sent, .sending, .failed].contains(message.state), !claimed.contains(message.id) else { return }
+    if let index = outgoing.firstIndex(where: { $0.copy == message.id }) { return follow(message, at: index) }
+    let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let index = outgoing.firstIndex(where: { mine in
+      guard message.id.time >= mine.earliest, mine.state != .notSent, mine.text.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return false }
+      // A second one can only be the same if it was given a new number once it was sent.
+      if mine.copy != nil, message.state != .sent { return false }
+      switch mine.target {
+      case .conversation(let id): return id == message.id.conversation
+      case .number(let number): return message.addresses.count == 1 && PhoneNumber.isSame(message.addresses[0], number)
+      }
+    }) else { return }
+    if let old = outgoing[index].copy {
+      known[old.conversation]?.messages[old] = nil
+      claimed.insert(old)
+    }
+    outgoing[index].copy = message.id
+    if case .number = outgoing[index].target { started[outgoing[index].id] = message.id.conversation }
+    follow(message, at: index)
+  }
+
+  private mutating func follow(_ message: TextMessage, at index: Int) {
+    switch message.state {
+    case .sent:
+      claimed.insert(message.id)
+      outgoing.remove(at: index)
+    case .failed: outgoing[index].state = .notSent
+    default: break
+    }
+  }
+}
