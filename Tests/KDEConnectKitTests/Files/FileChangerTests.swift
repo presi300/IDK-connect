@@ -347,4 +347,204 @@ struct FileChangerTests {
     #expect(try await setup.catalog.temporaries().isEmpty)
     await setup.files.close()
   }
+
+  // MARK: Renaming and moving
+
+  @Test func renamesAndMovesKeepingTheID() async throws {
+    let setup = try await Setup()
+    try setup.makeFolder("d")
+    try setup.makeFolder("e/inner")
+    try setup.make("a", old)
+    let ids = try await setup.look()
+    let renamed = try await setup.changer.move(ids["a"]!, to: nil, as: "b")
+    #expect(renamed.id == ids["a"] && renamed.name == "b" && renamed.parent == FileCatalog.root)
+    let both = try await setup.changer.move(ids["a"]!, to: ids["d"]!, as: "c")
+    #expect(both.id == ids["a"] && both.name == "c" && both.parent == ids["d"])
+    #expect(try setup.device.read("d/c") == old)
+    let folder = try await setup.changer.move(ids["e"]!, to: ids["d"]!, as: nil)
+    #expect(folder.id == ids["e"] && folder.kind == .folder && folder.parent == ids["d"])
+    #expect(setup.device.names == ["d"])
+    #expect(try await setup.look(ids["e"]!).keys.sorted() == ["inner"])
+    // As it is already.
+    #expect(try await setup.changer.move(ids["a"]!, to: ids["d"]!, as: "c") == both)
+    await setup.files.close()
+  }
+
+  @Test func movingOntoATakenNameIsACollision() async throws {
+    let setup = try await Setup()
+    try setup.make("a", old)
+    try setup.make("b", Data([9]))
+    let ids = try await setup.look(), problem = await #expect(throws: ChangeProblem.self) { try await setup.changer.move(ids["a"]!, to: nil, as: "b") }
+    guard case .taken(let item) = problem else { Issue.record("not a collision"); return }
+    #expect(item.id == ids["b"])
+    #expect(try setup.device.read("a") == old && setup.device.read("b") == Data([9]))
+    for name in ["", "..", "x/y", ".idk-connect-1"] { await #expect(throws: ChangeProblem.nameNotPossible) { try await setup.changer.move(ids["a"]!, to: nil, as: name) } }
+    await setup.files.close()
+  }
+
+  @Test func changesOnlyUpperAndLowerCase() async throws {
+    let setup = try await Setup()
+    try setup.make("photo.jpg", old)
+    try setup.makeFolder("dir")
+    let ids = try await setup.look()
+    #expect(try await setup.changer.move(ids["photo.jpg"]!, to: nil, as: "Photo.jpg").name == "Photo.jpg")
+    #expect(try await setup.changer.move(ids["dir"]!, to: nil, as: "DIR").id == ids["dir"])
+    #expect(setup.device.names.sorted() == ["DIR", "Photo.jpg"])
+    #expect(try setup.device.read("Photo.jpg") == old)
+    #expect(try await setup.look() == ["Photo.jpg": ids["photo.jpg"]!, "DIR": ids["dir"]!])
+    await setup.files.close()
+  }
+
+  @Test(arguments: ["b", "A"], [true, false]) func movingAgainFindsItDone(_ name: String, deviceGotIt: Bool) async throws {
+    var request = 1
+    while true {
+      let setup = try await Setup(), broken = BreakingServer.Break(request: request, deviceGotIt: deviceGotIt)
+      try setup.make("a", old)
+      let id = try await setup.catalog.put(.init(name: [0x61], kind: .file, size: 3, modified: 1_600_000_000), in: FileCatalog.root).id
+      setup.behave { BreakingServer($0, breaking: broken) }
+      do { _ = try await setup.changer.move(id, to: nil, as: name) } catch { #expect(setup.servers[0].hasBroken, "\(error)") }
+      // It is always there, and never hidden.
+      #expect(setup.device.names.count == 1 && !setup.device.names[0].hasPrefix("."), "request \(request)")
+      let isOver = !setup.servers[0].hasBroken
+      let item = try await setup.changer.move(id, to: nil, as: name)
+      #expect(item.id == id && item.name == name && setup.device.names == [name], "request \(request)")
+      #expect(try setup.device.read(name) == old)
+      await setup.files.close()
+      if isOver { break }
+      request += 1
+    }
+    #expect(request > 5)
+  }
+
+  @Test func movingBetweenStoragesIsRefused() async throws {
+    let setup = try await Setup()
+    try setup.makeFolder("one/d")
+    try setup.makeFolder("two")
+    try setup.make("one/a", old)
+    _ = try await setup.catalog.setStorages(["one", "two"].map { .init(path: setup.device.url.path + "/" + $0, name: $0) })
+    let storages = Dictionary(uniqueKeysWithValues: try await setup.catalog.children(of: FileCatalog.root, after: nil, limit: 9).map { ($0.name, $0.id) })
+    let ids = try await setup.look(storages["one"]!)
+    await #expect(throws: ChangeProblem.otherStorage) { try await setup.changer.move(ids["a"]!, to: storages["two"]!, as: nil) }
+    // Storages stay as they are, and nothing can be put beside them.
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(storages["one"]!, to: nil, as: "x") }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(storages["one"]!, to: storages["two"]!, as: nil) }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(ids["a"]!, to: FileCatalog.root, as: nil) }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.remove(storages["one"]!, base: nil, withContents: true) }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.remove(FileCatalog.root, base: nil, withContents: true) }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.create("x", in: FileCatalog.root, new) }
+    #expect(try setup.device.read("one/a") == old)
+    await setup.files.close()
+  }
+
+  @Test func aFolderCantMoveIntoItself() async throws {
+    let setup = try await Setup()
+    try setup.makeFolder("d/e")
+    let d = try #require(try await setup.look()["d"]), e = try #require(try await setup.look(d)["e"])
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(d, to: e, as: nil) }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(d, to: d, as: nil) }
+    await setup.files.close()
+  }
+
+  @Test func whatIsGoneCantBeMoved() async throws {
+    let setup = try await Setup()
+    try setup.make("a", old)
+    try setup.makeFolder("d")
+    let ids = try await setup.look()
+    try FileManager.default.removeItem(at: setup.device.url.appending(path: "d"))
+    await #expect(throws: ChangeProblem.parentGone(ids["d"]!)) { try await setup.changer.move(ids["a"]!, to: ids["d"]!, as: nil) }
+    try FileManager.default.removeItem(at: setup.device.url.appending(path: "a"))
+    await #expect(throws: ChangeProblem.gone(ids["a"]!)) { try await setup.changer.move(ids["a"]!, to: nil, as: "b") }
+    await setup.files.close()
+  }
+
+  // MARK: Deleting
+
+  @Test func deletesAFile() async throws {
+    let setup = try await Setup()
+    try setup.make("a", old)
+    try setup.make("b", old)
+    let ids = try await setup.look()
+    try await setup.changer.remove(ids["a"]!, base: oldVersion, withContents: false)
+    #expect(setup.device.names == ["b"])
+    #expect(try await setup.catalog.item(ids["a"]!) == nil)
+    // It is gone here, on the device, and in neither.
+    try FileManager.default.removeItem(at: setup.device.url.appending(path: "b"))
+    try await setup.changer.remove(ids["b"]!, base: oldVersion, withContents: false)
+    #expect(try await setup.catalog.item(ids["b"]!) == nil)
+    try await setup.changer.remove(ids["b"]!, base: oldVersion, withContents: false)
+    await setup.files.close()
+  }
+
+  @Test func aChangedFileIsntDeleted() async throws {
+    let setup = try await Setup()
+    try setup.make("a", old)
+    let id = try #require(try await setup.look()["a"])
+    try setup.make("a", Data([9]), modified: 1_650_000_000)
+    await #expect(throws: ChangeProblem.changedMeanwhile) { try await setup.changer.remove(id, base: oldVersion, withContents: false) }
+    #expect(try setup.device.read("a") == Data([9]))
+    #expect(try await setup.catalog.item(id)?.size == 1)
+    // A folder has taken its place.
+    try FileManager.default.removeItem(at: setup.device.url.appending(path: "a"))
+    try setup.makeFolder("a/b")
+    await #expect(throws: ChangeProblem.changedMeanwhile) { try await setup.changer.remove(id, base: nil, withContents: true) }
+    #expect(setup.device.names == ["a"])
+    await setup.files.close()
+  }
+
+  @Test func deletesAFolderWithEverythingInIt() async throws {
+    let setup = try await Setup()
+    try setup.makeFolder("d/one/two/three")
+    try setup.makeFolder("other")
+    try setup.make("other/keep", old)
+    for name in ["d/.hidden", "d/a", "d/one/b", "d/one/two/three/c"] { try setup.make(name, old) }
+    for name in ["d/link", "d/one/link"] { try FileManager.default.createSymbolicLink(at: setup.device.url.appending(path: name), withDestinationURL: setup.device.url.appending(path: "other")) }
+    let id = try #require(try await setup.look()["d"])
+    await #expect(throws: ChangeProblem.notEmpty) { try await setup.changer.remove(id, base: nil, withContents: false) }
+    #expect(try setup.device.read("d/one/two/three/c") == old)
+    try await setup.changer.remove(id, base: nil, withContents: true)
+    #expect(setup.device.names == ["other"])
+    #expect(try setup.device.read("other/keep") == old)
+    #expect(try await setup.catalog.item(id) == nil)
+    await setup.files.close()
+  }
+
+  /// A server that says "folder" for a link to one.
+  @Test func aLinkThatLooksLikeAFolderIsntFollowed() async throws {
+    let setup = try await Setup()
+    try setup.makeFolder("d")
+    try setup.makeFolder("other")
+    try setup.make("other/keep", old)
+    let id = try #require(try await setup.look()["d"])
+    try FileManager.default.createSymbolicLink(at: setup.device.url.appending(path: "d/link"), withDestinationURL: setup.device.url.appending(path: "other"))
+    await setup.files.close()
+    setup.behave { BreakingServer($0) { request, answer in
+      guard answer[0] == 104 else { return answer }
+      // 0xA000 is a link, and 0x4000 a folder.
+      var answer = answer
+      for index in 0..<answer.count - 3 where answer[index] == 0 && answer[index + 1] == 0 && answer[index + 2] & 0xF0 == 0xA0 { answer[index + 2] = 0x40 | answer[index + 2] & 0x0F }
+      return answer
+    } }
+    try await setup.changer.remove(id, base: nil, withContents: true)
+    #expect(try setup.device.names == ["other"] && setup.device.read("other/keep") == old)
+    await setup.files.close()
+  }
+
+  @Test func nothingOutsideTheTrialFolderIsMovedOrDeleted() async throws {
+    let setup = try await Setup(only: "IDK Test")
+    try setup.makeFolder("IDK Test")
+    try setup.make("a", old)
+    try setup.make("IDK Test/b", old)
+    let top = try await setup.look(), test = top["IDK Test"]!, b = try #require(try await setup.look(test)["b"])
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(top["a"]!, to: test, as: nil) }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(top["a"]!, to: nil, as: "c") }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(b, to: FileCatalog.root, as: nil) }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.move(test, to: nil, as: "c") }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.remove(top["a"]!, base: nil, withContents: true) }
+    await #expect(throws: ChangeProblem.notAllowed) { try await setup.changer.remove(test, base: nil, withContents: true) }
+    #expect(setup.changing.isEmpty)
+    _ = try await setup.changer.move(b, to: nil, as: "c")
+    try await setup.changer.remove(b, base: oldVersion, withContents: false)
+    #expect(setup.device.names == ["IDK Test", "a"])
+    await setup.files.close()
+  }
 }
