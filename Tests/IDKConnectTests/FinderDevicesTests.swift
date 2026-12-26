@@ -368,7 +368,6 @@ struct FinderDevicesTests {
     func isNow(_ wanted: FilesFacts?) async throws { try await soon("\(String(describing: wanted))") { facts.withLock { $0 } == wanted } }
     await devices.update([phone()])
     try await isNow(FilesFacts(extensionIsOff: true))
-    // Not hidden: it may have to be there to be switched on for the first time.
     #expect(await domains.isPlain("a"))
     await domains.enable("a")
     try await isNow(FilesFacts(isServed: true))
@@ -387,7 +386,7 @@ struct FinderDevicesTests {
     try await isNow(nil)
   }
 
-  /// macOS keeps the line to the extension open when it is switched off, and its files in Finder.
+  /// macOS keeps the line to the extension open when it is switched off.
   @Test func noticesTheExtensionBeingSwitchedOff() async throws {
     let domains = FakeDomains(), facts = Mutex<FilesFacts?>(nil)
     let devices = FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, _ in shelves.make(id) }, onFacts: { _, new in facts.withLock { $0 = new } })
@@ -396,8 +395,10 @@ struct FinderDevicesTests {
     try await soon("served") { await domains.isServing("a") && facts.withLock { $0 } == FilesFacts(isServed: true) }
     await domains.disable("a")
     try await soon("said") { facts.withLock { $0 } == FilesFacts(extensionIsOff: true) }
-    try await soon("not in Finder") { await domains.hidden == ["a"] }
-    #expect(await !domains.isServing("a"))
+    try await soon("ended") { await !domains.isServing("a") }
+    // System Settings has no switch for one that is hidden, so nobody could switch it on again.
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(await domains.hidden.isEmpty)
     #expect(await domains.count("remove a") == 0)
     await domains.enable("a")
     try await soon("back") { await domains.isServing("a", times: 2) }
@@ -408,6 +409,23 @@ struct FinderDevicesTests {
     try await soon("off again") { facts.withLock { $0?.extensionIsOff } == true }
     await devices.update([phone(connected: false)])
     try await soon("away") { facts.withLock { $0?.extensionIsOff } == false }
+  }
+
+  /// While it is hidden, System Settings has no switch, so the user isn't sent there.
+  @Test func theDevicesSwitchComesFirst() async throws {
+    let domains = FakeDomains(), facts = Mutex<FilesFacts?>(nil)
+    let devices = FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, signals in
+      shelves.signals.withLock { $0[id] = signals }
+      return shelves.make(id)
+    }, onFacts: { _, new in facts.withLock { $0 = new } })
+    await devices.update([phone()])
+    try await soon("off here") { facts.withLock { $0 } == FilesFacts(extensionIsOff: true) }
+    let signals = try #require(shelves.signals.withLock { $0["a"] })
+    await signals.refused(.noAnswer)
+    try await soon("off there") { facts.withLock { $0 } == FilesFacts(isOff: true) }
+    await signals.recovered()
+    try await soon("off here again") { facts.withLock { $0 } == FilesFacts(extensionIsOff: true) }
+    #expect(await domains.isPlain("a"))
   }
 
   @Test func saysThatMacOSRefuses() async throws {

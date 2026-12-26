@@ -38,6 +38,6 @@ Without the limit. Start with files that have a backup.
 | 19 | Change, rename and delete files outside `IDK Test`, for example in Download | works, without switching anything off and on | passed, as the owner reports (2026-12-26) |
 | 20 | Settings, under the device | "… is in Finder's sidebar", and Show in Finder opens it | passed, as the owner reports (2026-12-26) |
 | 21 | The panel while connected | Show files opens the device in Finder | passed, as the owner reports (2026-12-26) |
-| 22 | Switch IDK Connect off in System Settings, Login Items & Extensions | Settings says so, and Open Settings leads to the right page. The device leaves Finder within seconds, and is back after switching it on | failed at first: not noticed, and the device stayed in Finder (2026-12-26). Fixed, to be tried |
+| 22 | Switch IDK Connect off in System Settings, Login Items & Extensions | Settings says so, and Open Settings leads to the right page. The device stays in Finder. After switching it on, everything works again | failed at first: not noticed (2026-12-26). Then noticed, but the device was hidden, and with it the switch was gone from System Settings (2026-12-26). It isn't hidden any more, to be tried |
 | 23 | Switch the file plugin off on the phone | Settings says so, no Show files in the panel. After switching it on, Try Again brings it back at once | passed, as the owner reports (2026-12-26) |
 | 24 | Update from one test build to another with the app's updater | the extension's switch stays on, and the device stays in Finder | |

@@ -311,7 +311,8 @@ actor FinderDevices {
         await domains.setAway(id: id, because: state == .off ? "\(name): file access is off" : "\(name): allow file access there")
         note(id) { facts in
           facts.isOff = state == .off
-          if state == .off { facts.reason = nil }
+          // Hidden, it can't be switched on in System Settings anyway.
+          if state == .off { (facts.reason, facts.extensionIsOff) = (nil, false) }
         }
         // It doesn't say when it shares them again.
         asking = Task { [clock] in
@@ -336,7 +337,7 @@ actor FinderDevices {
   }
 
   private func keepServing(_ id: String, _ name: String, _ shelf: Shelf) async {
-    var pause = Duration.seconds(1), hasAsked = false, wasOn = false
+    var pause = Duration.seconds(1), hasAsked = false
     while !Task.isCancelled {
       let isEnabled = await domains.isEnabled(id: id)
       // The device may have left meanwhile. Then this answer is of no use, and would hide what is true now.
@@ -345,14 +346,12 @@ actor FinderDevices {
         note(id) { ($0.extensionIsOff, $0.isServed) = (true, false) }
         if !hasAsked { await log?.add("files: the extension is switched off in System Settings", device: name) }
         hasAsked = true
-        // macOS leaves it in Finder, where nothing would work. If it was never on, it may have to be there to be switched on.
-        if wasOn, !Task.isCancelled { await domains.setHidden(id: id, true) }
+        // It stays in Finder: System Settings has no switch for one that is hidden.
         try? await clock.sleep(for: .seconds(2))
         continue
       }
       note(id) { $0.extensionIsOff = false }
-      if wasOn, hasAsked, !Task.isCancelled { await domains.setHidden(id: id, false) }
-      (wasOn, hasAsked) = (true, false)
+      hasAsked = false
       let hasWorked = Mutex(false)
       let serve = Task { [domains] in
         try await domains.serve(id: id, from: shelf.source) { [weak self] in
