@@ -134,13 +134,14 @@ struct SFTPClientTests {
     let task = Task { try await names(client, [0x2F]) }
     try await eventually("opened") { channel.requests(11).count == 1 }
     channel.answerHandle(channel.requests(11)[0])
-    try await eventually("asked") { channel.requests(12).count == 1 }
+    // Several at once, because each answer has only some of the files.
+    try await eventually("asked") { channel.requests(12).count == 4 }
     let spellings = [Array("e\u{301}".utf8), Array("\u{E9}".utf8), [0xFF, 0xFE]]
     var body = Array(channel.requests(12)[0][5..<9]) + UInt32(3).bytes
     for name in spellings { body += UInt32(name.count).bytes + name + UInt32(0).bytes + [0, 0, 0, 4, 0, 0, 0x81, 0xA4] }
     channel.answer(104, body)
-    try await eventually("asked on") { channel.requests(12).count == 2 }
-    channel.answerStatus(channel.requests(12)[1], 1)
+    try await eventually("asked on") { channel.requests(12).count == 5 }
+    for request in channel.requests(12)[1...] { channel.answerStatus(request, 1) }
     try await eventually("closed") { channel.requests(4).count == 1 }
     channel.answerStatus(channel.requests(4)[0], 0)
     #expect(try await task.value.files.map(\.name) == spellings)

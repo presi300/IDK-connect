@@ -6,7 +6,7 @@ public actor SFTPClient {
     /// Nobody wants the answer any more.
     case abandoned
   }
-  private static let piece: UInt32 = 32_768, ahead = 8, mostFiles = 100_000
+  private static let piece: UInt32 = 32_768, ahead = 8, foldersAhead = 4, mostFiles = 100_000
   private static let patience = Duration.seconds(15)
 
   private let channel: any ByteChannel
@@ -19,6 +19,7 @@ public actor SFTPClient {
   private var version: CheckedContinuation<UInt32, any Error>?
   private var earlyVersion: UInt32?
   private var end: (any Error)?
+  private var endings: [CheckedContinuation<Void, Never>] = []
   private var lastSign = Duration.zero
   private var watch: Task<Void, Never>?
 
@@ -36,6 +37,8 @@ public actor SFTPClient {
   }
 
   public var isOpen: Bool { end == nil }
+  /// Waits until it isn't open any more.
+  func ended() async { if end == nil { await withCheckedContinuation { endings.append($0) } } }
 
   public func start() async throws {
     Task {
@@ -73,9 +76,12 @@ public actor SFTPClient {
   public func list(_ path: [UInt8], page: @Sendable ([RemoteFile]) async throws -> Void) async throws {
     try await all.use {
       try await withHandle(.openFolder(path)) { handle in
-        var count = 0
+        // Each answer has only some of the files, so waiting for one before asking for the next takes long.
+        var count = 0, asked: [UInt32] = []
+        defer { for id in asked { abandon(id) } }
         while true {
-          switch try await ask(.readFolder(handle)) {
+          while asked.count < Self.foldersAhead { asked.append(try await send(.readFolder(handle))) }
+          switch try await answer(to: asked.removeFirst()) {
           case .names(_, let files):
             count += max(1, files.count)
             guard count <= Self.mostFiles else { throw SFTPError.nonsense }
@@ -244,6 +250,8 @@ public actor SFTPClient {
   private func fail(_ error: any Error) async {
     guard end == nil else { return }
     end = error
+    for ending in endings { ending.resume() }
+    endings = []
     watch?.cancel()
     let left = slots
     slots = [:]

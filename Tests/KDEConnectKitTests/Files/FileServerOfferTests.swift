@@ -103,7 +103,7 @@ struct FileServerOfferTests {
     let offer = Task { try await handler.offer(within: .seconds(10)) }
     try await clock.waitForSleeper(.seconds(10))
     clock.advance(by: .seconds(10))
-    await #expect(throws: FilesProblem.timedOut) { try await offer.value }
+    await #expect(throws: FilesProblem.noAnswer) { try await offer.value }
     #expect(await handler.waiting == 0)
   }
 

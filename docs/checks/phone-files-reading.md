@@ -7,7 +7,10 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | Extension accepted without an Apple account, also from a download | yes | passed with a test app (2026-12-26) |
 | The extension's switch after an update that swaps the app in one step | stays on | passed with a test app (2026-12-26) |
 | Switch on in Settings, in System Settings and on the phone | the phone is in Finder's sidebar | |
-| The extension reaches the app | the folders of the phone are listed | |
+| The extension reaches the app | the folders of the phone are listed | passed, as the owner reports (2026-12-26) |
+| Switch the file plugin off on the phone | Finder says that files aren't shared | failed at first: folders loaded forever |
+| Switch it on again | files are back, at the latest after opening the panel | |
+| Name in the sidebar | the device's | failed at first: only "IDK Connect" |
 | Open a photo | opens | |
 | Open a PDF from another app's Open dialog | opens | |
 | Copy a video over 500 MB to the Mac | progress, whole file | |

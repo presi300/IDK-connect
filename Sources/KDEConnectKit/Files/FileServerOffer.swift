@@ -5,6 +5,8 @@ public enum FilesProblem: Error, Equatable, Sendable {
   case notOffered
   /// In the device's own words, such as a missing permission.
   case refused(String)
+  /// The device is connected, but says nothing. So it does when its part for files is switched off.
+  case noAnswer
   case badOffer, wrongKey, loginFailed, unreachable, lost, timedOut
   /// The file changed each time it was read.
   case keepsChanging

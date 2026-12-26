@@ -39,7 +39,7 @@ public actor FilesHandler: FeatureHandler {
     let id = nextID, isFirst = waiters.isEmpty
     let timer = Task { [clock] in
       try await clock.sleep(for: limit)
-      end(id, .failure(FilesProblem.timedOut))
+      end(id, .failure(FilesProblem.noAnswer))
     }
     defer { timer.cancel() }
     return try await withTaskCancellationHandler {

@@ -6,6 +6,9 @@ import Synchronization
 /// Finder itself, and the extension that runs on its behalf.
 struct MacFinderDomains: FinderDomains {
   struct WrongVersion: Error {}
+  /// An experiment, started with `-FinderNameTest YES`: with a single entry, Finder shows the app's name instead of the device's.
+  /// This one is hidden, and may be enough for macOS to count two. Without the option it is removed like any leftover.
+  private static let second = "naming", isTestingName = UserDefaults.standard.bool(forKey: "FinderNameTest")
   private struct Handed<T>: @unchecked Sendable { let value: T }
 
   private func domain(_ id: String) async -> NSFileProviderDomain? { (try? await NSFileProviderManager.domains())?.first { $0.identifier.rawValue == id } }
@@ -16,13 +19,17 @@ struct MacFinderDomains: FinderDomains {
     // The device has no trash.
     domain.supportsSyncingTrash = false
     try await NSFileProviderManager.add(domain)
+    guard Self.isTestingName else { return }
+    let second = NSFileProviderDomain(identifier: .init(Self.second), displayName: "Hidden")
+    second.isHidden = true
+    try? await NSFileProviderManager.add(second)
   }
   func remove(id: String) async throws {
     // An error here isn't the same as "not there".
     guard let domain = try await NSFileProviderManager.domains().first(where: { $0.identifier.rawValue == id }) else { return }
     try await NSFileProviderManager.remove(domain)
   }
-  func all() async throws -> [String] { try await NSFileProviderManager.domains().map(\.identifier.rawValue) }
+  func all() async throws -> [String] { try await NSFileProviderManager.domains().map(\.identifier.rawValue).filter { !Self.isTestingName || $0 != Self.second } }
   func isEnabled(id: String) async -> Bool { await domain(id)?.userEnabled ?? false }
   func signalChanges(id: String) async { try? await manager(id)?.signalEnumerator(for: .workingSet) }
   func signalRecovery(id: String) async {

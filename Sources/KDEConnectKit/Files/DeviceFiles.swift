@@ -9,6 +9,7 @@ public actor DeviceFiles {
   private let open: @Sendable (FileServerOffer) async throws -> any ByteChannel
   private let clock: any Clock<Duration>
   private var current: Connection?
+  private var onLost: (@Sendable () async -> Void)?
   private var opening: Task<Connection, any Error>?
   /// Goes up with each `close`, so that what was begun before doesn't go on.
   private var round = 0
@@ -20,6 +21,14 @@ public actor DeviceFiles {
     self.offer = offer
     self.open = open
     self.clock = clock
+  }
+
+  /// Called when an open connection ends that we didn't close.
+  func setOnLost(_ onLost: @escaping @Sendable () async -> Void) { self.onLost = onLost }
+  private func ended(_ client: SFTPClient) async {
+    guard current?.client === client else { return }
+    current = nil
+    await onLost?()
   }
 
   public func storages() async throws -> [FileServerOffer.Storage] { try await run { $0.storages } }
@@ -88,6 +97,12 @@ public actor DeviceFiles {
     if opening == task {
       opening = nil
       current = try? result.get()
+      if let client = current?.client {
+        Task { [weak self] in
+          await client.ended()
+          await self?.ended(client)
+        }
+      }
     }
     return (try result.get(), true)
   }

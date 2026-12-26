@@ -56,7 +56,7 @@ private actor FakeDomains: FinderDomains {
 }
 
 private final class FakeShelves: Sendable {
-  let notes = Mutex<[String]>([])
+  let notes = Mutex<[String]>([]), signals = Mutex<[String: FinderDevices.Signals]>([:])
   func make(_ id: String) -> FinderDevices.Shelf {
     note("make \(id)")
     return .init(source: NoFiles(), connected: { [self] in note("connected \(id)") }, tryAgain: { [self] in note("try \(id)") }, serverStopped: { [self] in note("stopped \(id)") }, close: { [self] in note("close \(id)") }, discard: { [self] in note("discard \(id)") })
@@ -90,7 +90,10 @@ private final class HastyClock: Clock, Sendable {
 
 struct FinderDevicesTests {
   private let shelves = FakeShelves(), clock = HastyClock()
-  private func devices(_ domains: FakeDomains) -> FinderDevices { FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, _, _ in shelves.make(id) }) }
+  private func devices(_ domains: FakeDomains) -> FinderDevices { FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, signals in
+    shelves.signals.withLock { $0[id] = signals }
+    return shelves.make(id)
+  }) }
   private func phone(_ id: String = "a", name: String = "Phone", connected: Bool = true) -> FinderDevices.Device { .init(id: id, name: name, isConnected: connected) }
   private func soon(_ what: Comment, _ condition: () async throws -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(5)
@@ -259,6 +262,35 @@ struct FinderDevicesTests {
     #expect(shelves.count("discard a") == 0 && shelves.count("close a") > 0)
   }
 
+  /// Such as when its part for files is switched off there. Finder would load forever.
+  @Test func saysWhenTheDeviceDoesntShare() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("a")
+    await devices.update([phone()])
+    try await soon("served") { await domains.isServing("a") }
+    let signals = try #require(shelves.signals.withLock { $0["a"] })
+    await signals.refused()
+    try await soon("said") { await domains.away["a"]?.hasPrefix("Phone isn’t sharing its files.") == true }
+    try await soon("ended") { await !domains.isServing("a") }
+    // The same news again changes nothing.
+    await devices.update([phone()])
+    await signals.recovered()
+    try await soon("back") { await domains.isServing("a", times: 2) }
+    #expect(await domains.away["a"] == nil)
+    #expect(shelves.count("connected a") == 1)
+    // Switching it on there makes the device say that its server isn't running yet.
+    await signals.refused()
+    try await soon("said again") { await domains.away["a"] != nil }
+    await devices.serverStopped("a")
+    #expect(shelves.count("try a") == 1)
+    // Not connected matters more, and a new connection starts afresh.
+    await devices.update([phone(connected: false)])
+    try await soon("gone") { await domains.away["a"] == "Phone isn’t connected." }
+    await signals.refused()
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(await domains.away["a"] == "Phone isn’t connected.")
+  }
+
   @Test func oneDeviceDoesntHoldUpAnother() async throws {
     let domains = FakeDomains(), devices = devices(domains)
     await domains.enable("b")
@@ -305,7 +337,10 @@ struct ShowsFilesTests {
     settings.showsFiles = true
     try await app.start(phone, settings: settings)
     let id = await phone.identity.id
-    let offer = Task { try await app.features.fileDoors.offer(from: id) }
+    // It counts as connected a moment before it can be asked.
+    let offer = Task {
+      while true { do { return try await app.features.fileDoors.offer(from: id) } catch FilesProblem.notConnected { try await Task.sleep(for: .milliseconds(5)) } }
+    }
     #expect(try await phone.received("kdeconnect.sftp.request").body == ["startBrowsing": .bool(true)])
     try await phone.send(Packet(type: "kdeconnect.sftp", body: ["port": .int(1740), "user": .string("kdeconnect"), "password": .string("p"), "path": .string("/storage/emulated/0")]))
     #expect(try await offer.value.port == 1740)

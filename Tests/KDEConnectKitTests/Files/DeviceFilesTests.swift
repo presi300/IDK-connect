@@ -98,6 +98,21 @@ struct DeviceFilesTests {
     await #expect(throws: SFTPError.noSuchFile) { try await third.value }
   }
 
+  @Test func tellsWhenTheDeviceEndsIt() async throws {
+    let device = Device(), files = device.files(), losses = Mutex(0)
+    await files.setOnLost { losses.withLock { $0 += 1 } }
+    _ = try await files.storages()
+    await files.close()
+    _ = try await files.storages()
+    await files.serverStopped()
+    _ = try await files.storages()
+    #expect(losses.withLock { $0 } == 0)
+    await device.channel(2).close()
+    try await eventually("told") { losses.withLock { $0 } == 1 }
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(losses.withLock { $0 } == 1)
+  }
+
   @Test func onlyOneMoreTry() async throws {
     let device = Device(), files = device.files()
     let first = ask(files)

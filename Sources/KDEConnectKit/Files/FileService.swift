@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Answers what Finder asks about one device's files.
 public actor FileService {
@@ -9,11 +10,18 @@ public actor FileService {
   private let clock: any Clock<Duration>
   private let onChange: @Sendable () async -> Void
   private let onRecover: @Sendable () async -> Void
+  private let onRefuse: @Sendable (FilesProblem) async -> Void
+  private let onListed: @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void
   /// How often each folder is open, and what looks at it meanwhile.
   private var open: [String: (count: Int, watch: Task<Void, Never>)] = [:]
   /// Folders that were listed, the latest at the end.
   private var seen: [String] = []
-  private var refreshing: [String: Task<Changes, any Error>] = [:]
+  private struct Refresh {
+    let task: Task<Changes, any Error>
+    /// Whether Finder gets the whole folder, so that it needn't hear of the changes too.
+    let isForFinder: Flag
+  }
+  private var refreshing: [String: Refresh] = [:]
   /// After a problem, only the user or a new connection makes us ask again.
   private var isWaiting = false
   /// Whether the last request ended with a problem of the connection.
@@ -21,13 +29,21 @@ public actor FileService {
   /// Goes up with each `connected`, so that an earlier one doesn't go on.
   private var round = 0
 
+  /// When Finder's first page was ready, and how long the device took, for each folder that Finder is going through.
+  private var listing: [String: (since: ContinuousClock.Instant, onDevice: Duration)] = [:]
+
+  /// `onRefuse` is called when the device is there but doesn't share its files. `onListed` tells how long a folder with several pages took.
   /// `onChange` is called when `changes` has something new that Finder didn't ask for, `onRecover` when requests work again.
-  public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, onChange: @escaping @Sendable () async -> Void, onRecover: @escaping @Sendable () async -> Void = {}) {
+  public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, onChange: @escaping @Sendable () async -> Void, onRecover: @escaping @Sendable () async -> Void = {},
+              onRefuse: @escaping @Sendable (FilesProblem) async -> Void = { _ in }, onListed: @escaping @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void = { _, _ in }) {
     self.files = files
     self.catalog = catalog
     self.clock = clock
     self.onChange = onChange
     self.onRecover = onRecover
+    self.onRefuse = onRefuse
+    self.onListed = onListed
+    Task { await files.setOnLost { [weak self] in await self?.lost() } }
   }
 
   // MARK: Folders
@@ -40,12 +56,16 @@ public actor FileService {
   /// The first page looks at the device, the others belong to what was found then.
   public func children(of id: String, after: String?) async throws -> (items: [CatalogItem], next: String?) {
     if after == nil {
-      _ = try await refresh(id)
+      let start = ContinuousClock.now
+      _ = try await refresh(id, forFinder: true)
+      listing[id] = (.now, .now - start)
       isWaiting = false
       remember(id)
     }
     let items = try await catalog.children(of: id, after: after, limit: Self.page)
-    return (items, items.count == Self.page ? items.last?.id : nil)
+    if items.count == Self.page { return (items, items.last?.id) }
+    if let (since, onDevice) = listing.removeValue(forKey: id), after != nil { await onListed(onDevice, .now - since) }
+    return (items, nil)
   }
 
   /// Everything that is known, without asking the device.
@@ -63,25 +83,37 @@ public actor FileService {
   public func now() async throws -> Int64 { try await catalog.now() }
 
   /// Those who ask for the same folder at the same time get the same answer.
-  private func refresh(_ id: String) async throws -> Changes {
-    if let running = refreshing[id] { return try await running.value }
+  private func refresh(_ id: String, forFinder: Bool = false) async throws -> Changes {
+    if let running = refreshing[id] {
+      if forFinder { running.isForFinder.raise() }
+      let changes = try await running.task.value
+      return !forFinder && running.isForFinder.isRaised ? Changes() : changes
+    }
+    let flag = Flag()
+    if forFinder { flag.raise() }
     let task = Task {
       do {
         let changes = try await look(into: id)
         await worked()
         return changes
       } catch {
-        failed(error)
+        await failed(error)
         throw error
       }
     }
-    refreshing[id] = task
-    defer { if refreshing[id] == task { refreshing[id] = nil } }
-    return try await task.value
+    refreshing[id] = Refresh(task: task, isForFinder: flag)
+    defer { if refreshing[id]?.task == task { refreshing[id] = nil } }
+    let changes = try await task.value
+    return !forFinder && flag.isRaised ? Changes() : changes
   }
-  private func failed(_ error: any Error) {
+  private func failed(_ error: any Error) async {
     // A file that keeps changing says nothing about the connection.
-    if let problem = error as? FilesProblem, problem != .keepsChanging { hasFailed = true }
+    guard let problem = error as? FilesProblem, problem != .keepsChanging else { return }
+    hasFailed = true
+    switch problem {
+    case .noAnswer, .notOffered, .refused: await onRefuse(problem)
+    default: break
+    }
   }
   private func worked() async {
     guard hasFailed else { return }
@@ -125,7 +157,13 @@ public actor FileService {
     let earlier = open[id]
     earlier?.watch.cancel()
     open[id] = ((earlier?.count ?? 0) + 1, Task { [clock] in
-      repeat { await lookAgain([id]) } while (try? await clock.sleep(for: Self.interval)) != nil
+      var pause = Self.interval
+      repeat {
+        let start = ContinuousClock.now
+        await lookAgain([id])
+        // A folder that takes long would keep the device busy all the time.
+        pause = max(Self.interval, (.now - start) * 5)
+      } while (try? await clock.sleep(for: pause)) != nil
     })
   }
   public func folderClosed(_ id: String) {
@@ -141,7 +179,12 @@ public actor FileService {
     round += 1
     // They asked before that.
     refreshing = [:]
-    await lookAgain(seen.reversed())
+    await lookAgain(hasFailed && seen.isEmpty ? [FileCatalog.root] : seen.reversed())
+  }
+  /// The device may have stopped sharing its files. It doesn't say so, and Finder should know before the user clicks.
+  private func lost() async {
+    guard !isWaiting else { return }
+    await lookAgain(seen.suffix(1))
   }
   /// The user may have changed what was in the way.
   public func tryAgain() async { if hasFailed { await connected() } }
@@ -180,13 +223,18 @@ public actor FileService {
       throw FilesProblem.keepsChanging
     } catch {
       try? file.truncate(atOffset: 0)
-      failed(error)
+      await failed(error)
       if case SFTPError.noSuchFile = error { await forget(id) }
       throw error
     }
   }
 }
 
+private final class Flag: Sendable {
+  private let state = Mutex(false)
+  var isRaised: Bool { state.withLock { $0 } }
+  func raise() { state.withLock { $0 = true } }
+}
 private actor List {
   var files: [RemoteFile] = []
   func add(_ more: [RemoteFile]) { files += more }

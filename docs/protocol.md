@@ -412,6 +412,7 @@ The computer asks with `kdeconnect.sftp.request` and `startBrowsing: true`. The 
 - The server then runs until KDE Connect stops or the plugin is switched off.
 - `serverRunning: false` comes each time the phone connects. The server isn't running then, and older offers are of no use.
 - The phone doesn't tell when files change.
+- **[phone]** If the user switches the plugin off while connected, the phone doesn't say so. The server is gone, and `kdeconnect.sftp.request` gets no answer. Switching it on again starts the plugin anew, which should send `serverRunning: false` as when connecting.
 
 ## Ringing and calls
 
