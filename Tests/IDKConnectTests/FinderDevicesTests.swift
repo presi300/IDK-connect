@@ -407,6 +407,21 @@ struct ShowsFilesTests {
     #expect(model.filesText(for: device()).hasPrefix("The device appears in Finder"))
   }
 
+  @Test func showsWhatFinderIsGetting() async throws {
+    let model = app.model
+    model.copyDelay = .milliseconds(50)
+    var copy = FileCopy(name: "a.mp4", total: 10_000_000)
+    model.show(copy, from: "a")
+    #expect(model.copies(from: "a").isEmpty) // Not at once: it may be over in a moment.
+    copy.bytes = 5_000_000
+    model.show(copy, from: "a")
+    try await app.soon("shown") { model.copies(from: "a") == [copy] }
+    #expect(model.copies(from: "b").isEmpty)
+    copy.isOver = true
+    model.show(copy, from: "a")
+    #expect(model.copies(from: "a").isEmpty)
+  }
+
   @Test func onlyPairedDevicesWithTheSwitchOn() {
     var on = DeviceSettings()
     on.showsFiles = true

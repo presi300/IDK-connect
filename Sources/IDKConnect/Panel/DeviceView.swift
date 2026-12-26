@@ -29,6 +29,7 @@ struct DeviceView: View {
       if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
       ForEach(model.unsentReplies.filter { $0.deviceID == device.id }) { UnsentReplyView(model: model, reply: $0) }
       ForEach(transfers) { TransferView(model: model, transfer: $0) }
+      ForEach(model.copies(from: device.id)) { CopyView(copy: $0) }
       switch device.connection {
       case .connected:
         actions

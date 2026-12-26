@@ -6,7 +6,7 @@ import Testing
 /// A folder on this Mac plays the device.
 private final class Setup: Sendable {
   private final class Notes: Sendable {
-    let offers = Mutex(0), changes = Mutex(0), recoveries = Mutex(0), refusals = Mutex(0), storages = Mutex<[String]>([]), problem = Mutex<FilesProblem?>(nil)
+    let offers = Mutex(0), changes = Mutex(0), recoveries = Mutex(0), refusals = Mutex(0), storages = Mutex<[String]>([]), problem = Mutex<FilesProblem?>(nil), copies = Mutex<[FileCopy]>([])
   }
   private let notes = Notes()
   let device: LocalFolder, work: LocalFolder, clock = ManualClock(), files: DeviceFiles, catalog: FileCatalog, service: FileService
@@ -22,12 +22,14 @@ private final class Setup: Sendable {
         $0.isEmpty ? [:] : ["multiPaths": .array($0.map { .string(device.url.path + "/" + $0) }), "pathNames": .array($0.map { .string($0) })]
       }, uniquingKeysWith: { $1 })))
     }, open: { _ in try device.server() }, clock: ContinuousClock())
-    service = FileService(files: files, catalog: catalog, clock: clock, onChange: { notes.changes.withLock { $0 += 1 } }, onRecover: { notes.recoveries.withLock { $0 += 1 } }, onRefuse: { _ in notes.refusals.withLock { $0 += 1 } })
+    service = FileService(files: files, catalog: catalog, clock: clock, onChange: { notes.changes.withLock { $0 += 1 } }, onRecover: { notes.recoveries.withLock { $0 += 1 } }, onRefuse: { _ in notes.refusals.withLock { $0 += 1 } },
+                          onCopy: { copy in notes.copies.withLock { $0.append(copy) } })
   }
   var offers: Int { notes.offers.withLock { $0 } }
   var changes: Int { notes.changes.withLock { $0 } }
   var recoveries: Int { notes.recoveries.withLock { $0 } }
   var refusals: Int { notes.refusals.withLock { $0 } }
+  var copies: [FileCopy] { notes.copies.withLock { $0 } }
   func offerStorages(_ names: [String]) { notes.storages.withLock { $0 = names } }
   func fail(_ problem: FilesProblem?) { notes.problem.withLock { $0 = problem } }
 
@@ -264,6 +266,27 @@ struct FileServiceTests {
     let id = try #require(try await setup.ids()["file"])
     #expect(try await setup.service.download(id, into: handle).size == size)
     #expect(try Data(contentsOf: url) == data)
+    await setup.files.close()
+  }
+
+  @Test func tellsHowFarACopyIs() async throws {
+    try setup.device.write("file", Data(repeating: 1, count: 3_500_000))
+    let id = try #require(try await setup.ids()["file"]), (_, handle) = try setup.file()
+    _ = try await setup.service.download(id, into: handle)
+    let copies = setup.copies
+    #expect(Set(copies.map(\.id)).count == 1 && copies.allSatisfy { $0.name == "file" && $0.total == 3_500_000 })
+    #expect(copies.first?.bytes == 0 && copies.map(\.bytes) == copies.map(\.bytes).sorted())
+    // Not each of the hundred pieces.
+    #expect(copies.count == 5 && copies.map(\.isOver) == [false, false, false, false, true])
+    await setup.files.close()
+  }
+
+  @Test func aCopyThatFailsIsOver() async throws {
+    try setup.device.write("file", Data([1]))
+    let id = try #require(try await setup.ids()["file"]), (_, handle) = try setup.file()
+    try setup.remove("file")
+    await #expect(throws: SFTPError.noSuchFile) { try await setup.service.download(id, into: handle) }
+    #expect(setup.copies.last?.isOver == true)
     await setup.files.close()
   }
 

@@ -72,9 +72,10 @@ func transferTitle(_ transfer: Transfer) -> String {
   }
 }
 
-func transferAmount(_ transfer: Transfer) -> String {
+func transferAmount(_ transfer: Transfer) -> String { amountText(transfer.bytes, of: transfer.total) }
+func amountText(_ bytes: Int64, of total: Int64?) -> String {
   func text(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file, spellsOutZero: false).locale(Locale(identifier: "en_US"))) }
-  return transfer.total.map { "\(text(min(transfer.bytes, $0))) of \(text($0))" } ?? text(transfer.bytes)
+  return total.map { "\(text(min(bytes, $0))) of \(text($0))" } ?? text(bytes)
 }
 
 func transferProblem(_ error: TransferError) -> String {

@@ -46,6 +46,7 @@ actor FinderDevices {
   struct Signals: Sendable {
     let changed: @Sendable () async -> Void, recovered: @Sendable () async -> Void, refused: @Sendable (FilesProblem) async -> Void
     let listed: @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void
+    let copying: @Sendable (FileCopy) -> Void
   }
   typealias ShelfMaker = @Sendable (String, Signals) async throws -> Shelf
   /// Unless the device is `here`, macOS only shows what it knows already, and says why. If files are switched `off` there, it isn't shown at all.
@@ -69,17 +70,20 @@ actor FinderDevices {
   private let log: ConnectionLog?
   private let makeShelf: ShelfMaker
   private let onOff: @Sendable (_ id: String, _ isOff: Bool) async -> Void
+  private let onCopy: @Sendable (_ id: String, FileCopy) -> Void
   private var shown: [String: Shown] = [:]
   private var removals: [String: Task<Void, Never>] = [:]
   private var hasCleared = false
 
   init(domains: any FinderDomains, clock: any Clock<Duration>, log: ConnectionLog? = nil,
-       shelf: @escaping ShelfMaker, onOff: @escaping @Sendable (_ id: String, _ isOff: Bool) async -> Void = { _, _ in }) {
+       shelf: @escaping ShelfMaker, onOff: @escaping @Sendable (_ id: String, _ isOff: Bool) async -> Void = { _, _ in },
+       onCopy: @escaping @Sendable (_ id: String, FileCopy) -> Void = { _, _ in }) {
     self.domains = domains
     self.clock = clock
     self.log = log
     makeShelf = shelf
     self.onOff = onOff
+    self.onCopy = onCopy
   }
 
   static func wanted(_ snapshot: ManagerSnapshot) -> [Device] {
@@ -175,7 +179,7 @@ actor FinderDevices {
         if case .refused = problem { await self?.setTrouble(id, .forbidden) } else { await self?.setTrouble(id, .off) }
       }, listed: { [log] onDevice, inFinder in
         await log?.add("files: a large folder took \(onDevice.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) on the device and \(inFinder.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) in Finder", device: name)
-      })) } catch {
+      }, copying: { [onCopy] in onCopy(id, $0) })) } catch {
         await log?.add("files: can't keep a list of them", device: name)
         return
       }
@@ -287,7 +291,7 @@ actor FinderDevices {
         let (device, host) = try await server()
         return try SSHChannel.open(host: host, offer: offer, certificateDER: device.certificateDER, tools: tools)
       }, clock: ContinuousClock())
-      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed)
+      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed, onCopy: signals.copying)
       return Shelf(source: service, connected: { await service.connected() }, tryAgain: { await service.tryAgain() }, ask: { await service.ask() }, serverStopped: { await files.serverStopped() }, close: { await files.close() }, discard: {
         await files.close()
         FileCatalog.remove(catalogFile)

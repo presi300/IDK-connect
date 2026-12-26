@@ -60,6 +60,8 @@ import Observation
   private(set) var answered: BannerID?
   /// Files on their way, and those that need attention.
   private(set) var transfers: [Transfer] = [] { didSet { stayAwake() } }
+  /// What Finder is getting. Its own window doesn't say how far that is.
+  private var copies: [(deviceID: String, copy: FileCopy, isShown: Bool)] = []
   /// Something that could be sent is held over the panel or the menu bar icon.
   var isDraggingOver = false
   /// The device the user chose last.
@@ -78,6 +80,8 @@ import Observation
   @ObservationIgnored var chooseFiles: (DeviceSnapshot) -> Void = { _ in }
   /// How long a finished transfer stays in the panel.
   @ObservationIgnored var finishedStay: Duration = .seconds(5)
+  /// Most of what Finder gets, such as small pictures, is there before anyone could read about it.
+  @ObservationIgnored var copyDelay: Duration = .seconds(1)
   @ObservationIgnored private let transferrer: Transfers
   @ObservationIgnored private let clipboard: ClipboardMonitor
   @ObservationIgnored private let opener: any Opener
@@ -420,6 +424,22 @@ import Observation
   /// Keeps up with the transfers until cancelled.
   func followTransfers() async { for await transfers in transferrer.updates { show(transfers) } }
   func show(_ transfers: [Transfer]) { self.transfers = transfers }
+
+  func show(_ copy: FileCopy, from id: String) {
+    let index = copies.firstIndex { $0.copy.id == copy.id }
+    if copy.isOver {
+      if let index { copies.remove(at: index) }
+    } else if let index {
+      copies[index].copy = copy
+    } else {
+      copies.append((id, copy, false))
+      Task { [copyDelay] in
+        try? await Task.sleep(for: copyDelay)
+        if let index = copies.firstIndex(where: { $0.copy.id == copy.id }) { copies[index].isShown = true }
+      }
+    }
+  }
+  func copies(from id: String) -> [FileCopy] { copies.filter { $0.deviceID == id && $0.isShown }.map(\.copy) }
 
   /// Called once for each transfer that is over.
   func finished(_ transfer: Transfer) async {

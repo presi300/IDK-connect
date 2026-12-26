@@ -1,6 +1,18 @@
 import Foundation
 import Synchronization
 
+/// A file on its way to Finder.
+public struct FileCopy: Sendable, Equatable, Identifiable {
+  public let id: UUID, name: String
+  public var bytes: Int64 = 0, total: Int64, isOver = false
+
+  public init(id: UUID = UUID(), name: String, total: Int64) {
+    self.id = id
+    self.name = name
+    self.total = total
+  }
+}
+
 /// Answers what Finder asks about one device's files.
 public actor FileService {
   private static let page = 500, interval = Duration.seconds(10), mostSeen = 200
@@ -12,6 +24,7 @@ public actor FileService {
   private let onRecover: @Sendable () async -> Void
   private let onRefuse: @Sendable (FilesProblem) async -> Void
   private let onListed: @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void
+  private let onCopy: @Sendable (FileCopy) -> Void
   /// How often each folder is open, and what looks at it meanwhile.
   private var open: [String: (count: Int, watch: Task<Void, Never>)] = [:]
   /// Folders that were listed, the latest at the end.
@@ -33,9 +46,11 @@ public actor FileService {
   private var listing: [String: (since: ContinuousClock.Instant, onDevice: Duration)] = [:]
 
   /// `onRefuse` is called when the device is there but doesn't share its files. `onListed` tells how long a folder with several pages took.
+  /// `onCopy` tells how far a file is: when it begins, after each megabyte and when it is over, however it went.
   /// `onChange` is called when `changes` has something new that Finder didn't ask for, `onRecover` when requests work again.
   public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, onChange: @escaping @Sendable () async -> Void, onRecover: @escaping @Sendable () async -> Void = {},
-              onRefuse: @escaping @Sendable (FilesProblem) async -> Void = { _ in }, onListed: @escaping @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void = { _, _ in }) {
+              onRefuse: @escaping @Sendable (FilesProblem) async -> Void = { _ in }, onListed: @escaping @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void = { _, _ in },
+              onCopy: @escaping @Sendable (FileCopy) -> Void = { _ in }) {
     self.files = files
     self.catalog = catalog
     self.clock = clock
@@ -43,6 +58,7 @@ public actor FileService {
     self.onRecover = onRecover
     self.onRefuse = onRefuse
     self.onListed = onListed
+    self.onCopy = onCopy
     Task { await files.setOnLost { [weak self] in await self?.lost() } }
   }
 
@@ -210,14 +226,30 @@ public actor FileService {
 
   /// Fills `file`, which is empty again if that fails.
   public func download(_ id: String, into file: FileHandle) async throws -> CatalogItem {
+    let copy = Mutex<FileCopy?>(nil)
+    defer { if var copy = copy.withLock({ $0 }) { copy.isOver = true; onCopy(copy) } }
     do {
-      guard try await item(id).kind == .file, let path = try await catalog.path(of: id) else { throw SFTPError.noSuchFile }
+      let known = try await item(id)
+      guard known.kind == .file, let path = try await catalog.path(of: id) else { throw SFTPError.noSuchFile }
+      let begun = FileCopy(name: known.name, total: Int64(clamping: known.size))
+      copy.withLock { $0 = begun }
+      onCopy(begun)
       for _ in 1...2 {
         let before = try await files.use { client in
           let before = try await client.status(of: path)
           guard before.kind == .file else { throw SFTPError.noSuchFile }
           try file.truncate(atOffset: 0)
-          let size = try await client.read(path) { try file.write(contentsOf: Data($0)) }
+          // From the start again, if it changed meanwhile.
+          copy.withLock { $0?.bytes = 0; $0?.total = Int64(clamping: before.size) }
+          let size = try await client.read(path) { [onCopy] data in
+            try file.write(contentsOf: Data(data))
+            let news: FileCopy? = copy.withLock { copy in
+              guard let old = copy?.bytes else { return nil }
+              copy?.bytes = old + Int64(data.count)
+              return (old + Int64(data.count)) / 1_000_000 > old / 1_000_000 ? copy : nil
+            }
+            if let news { onCopy(news) }
+          }
           let after = try await client.status(of: path)
           return before == after && size == after.size ? before : nil
         }
