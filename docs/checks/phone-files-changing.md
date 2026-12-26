@@ -41,3 +41,5 @@ Without the limit. Start with files that have a backup.
 | 22 | Switch IDK Connect off in System Settings, Login Items & Extensions | Settings says so, and Open Settings leads to the right page. The device stays in Finder. After switching it on, everything works again | failed at first: not noticed (2026-12-26). Then noticed, but the device was hidden, and with it the switch was gone from System Settings (2026-12-26). It isn't hidden any more: passed, as the owner reports (2026-12-26) |
 | 23 | Switch the file plugin off on the phone | Settings says so, no Show files in the panel. After switching it on, Try Again brings it back at once | passed, as the owner reports (2026-12-26) |
 | 24 | Update from one test build to another with the app's updater | the extension's switch stays on, and the device stays in Finder | passed: from 0.8.1 to 0.8.2, both with the code of 0.9. The switch stayed on in every second of it, and files open afterwards, as the owner reports (2026-12-26) |
+
+**Released 2026-12-26.** The owner updated from 0.8.2 to 0.9 with the app's updater: the device stayed in Finder, and files open.
