@@ -14,6 +14,7 @@ final class Features: Sendable {
     let openList: @Sendable () async -> Void
   }
   let commandList = CommandList()
+  let fileDoors = FileDoors()
   /// Without it, phones can't run anything. Set before the manager starts.
   let commands = Mutex<Commands?>(nil)
   private let trust: any TrustStore
@@ -97,6 +98,10 @@ final class Features: Sendable {
     if context.settings.ringsMac { features.append(RingHandler { [weak self] in await self?.ring.withLock { $0 }?(name) }) }
     if context.settings.runsCommands, let commands = commands.withLock({ $0 }) {
       features.append(RunCommandHandler(list: commandList, runner: commands.runner, openList: commands.openList, log: log))
+    }
+    // Only then the device is ever asked to share its storage.
+    if context.settings.showsFiles {
+      features.append(FilesHandler(onConnect: { [fileDoors] in fileDoors.set($0, for: id) }, onStop: { [fileDoors] in await fileDoors.stopped(id) }))
     }
     if context.settings.showsMacBattery, power.battery() != nil {
       features.append(MacBatteryHandler(power: power, memory: { [weak self] in self?.lowMacBattery(for: id) ?? .init() }))

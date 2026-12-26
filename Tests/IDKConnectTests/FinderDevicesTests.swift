@@ -1,0 +1,292 @@
+import Foundation
+import KDEConnectKit
+import SimulatedPhone
+import Synchronization
+import Testing
+@testable import IDKConnect
+
+/// Plays Finder.
+private actor FakeDomains: FinderDomains {
+  struct Unknown: Error {}
+  var shown: [String: String] = [:]
+  var log: [String] = []
+  var refusals = 0
+  var enabled: Set<String> = []
+  var away: [String: String] = [:]
+  private var serving: [String: CheckedContinuation<Void, Never>] = [:]
+  private(set) var sources: [String: any FinderSource] = [:]
+
+  init(shown: [String: String] = [:]) { self.shown = shown }
+  func refuse(_ times: Int) { refusals = times }
+  func enable(_ id: String) { enabled.insert(id) }
+
+  func add(id: String, name: String) throws {
+    log.append("add \(id)")
+    if refusals > 0 {
+      refusals -= 1
+      throw Unknown()
+    }
+    shown[id] = name
+  }
+  func remove(id: String) {
+    log.append("remove \(id)")
+    shown[id] = nil
+  }
+  func all() -> [String] { Array(shown.keys) }
+  func isEnabled(id: String) -> Bool { enabled.contains(id) }
+  func signalChanges(id: String) { log.append("signal \(id)") }
+  func setAway(id: String, because reason: String?) { away[id] = reason }
+  func serve(id: String, from source: any FinderSource, whenOpen: @Sendable () async -> Void) async throws {
+    log.append("serve \(id)")
+    sources[id] = source
+    await whenOpen()
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { if Task.isCancelled { $0.resume() } else { serving[id] = $0 } }
+    } onCancel: { Task { await self.breakLine(id) } }
+    sources[id] = nil
+  }
+  func breakLine(_ id: String) { serving.removeValue(forKey: id)?.resume() }
+  func isServing(_ id: String, times: Int? = nil, as name: String? = nil) -> Bool {
+    serving[id] != nil && (times == nil || count("serve \(id)") == times) && (name == nil || shown[id] == name)
+  }
+  func count(_ entry: String) -> Int { log.filter { $0 == entry }.count }
+}
+
+private final class FakeShelves: Sendable {
+  let notes = Mutex<[String]>([])
+  func make(_ id: String) -> FinderDevices.Shelf {
+    note("make \(id)")
+    return .init(source: NoFiles(), connected: { [self] in note("connected \(id)") }, close: { [self] in note("close \(id)") }, discard: { [self] in note("discard \(id)") })
+  }
+  private func note(_ text: String) { notes.withLock { $0.append(text) } }
+  func count(_ entry: String) -> Int { notes.withLock { $0.filter { $0 == entry }.count } }
+}
+private struct NoFiles: FinderSource {
+  func item(_ id: String) async throws -> CatalogItem { throw SFTPError.noSuchFile }
+  func children(of id: String, after: String?) async throws -> (items: [CatalogItem], next: String?) { ([], nil) }
+  func now() async throws -> Int64 { 0 }
+  func changes(since anchor: Int64) async throws -> (changes: Changes, now: Int64, isMore: Bool)? { nil }
+  func download(_ id: String, into file: FileHandle) async throws -> CatalogItem { throw SFTPError.noSuchFile }
+  func folderOpened(_ id: String) async {}
+  func folderClosed(_ id: String) async {}
+}
+
+/// A clock that doesn't wait, but remembers for how long it was asked to.
+private final class HastyClock: Clock, Sendable {
+  typealias Instant = ContinuousClock.Instant
+  let sleeps = Mutex<[Duration]>([])
+  var now: Instant { ContinuousClock.now }
+  var minimumResolution: Duration { .zero }
+  func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+    let seconds = ((deadline - .now) / .seconds(1)).rounded()
+    sleeps.withLock { $0.append(.seconds(seconds)) }
+    try await Task.sleep(for: .milliseconds(1))
+  }
+}
+
+struct FinderDevicesTests {
+  private let shelves = FakeShelves(), clock = HastyClock()
+  private func devices(_ domains: FakeDomains) -> FinderDevices { FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, _ in shelves.make(id) }) }
+  private func phone(_ id: String = "a", name: String = "Phone", connected: Bool = true) -> FinderDevices.Device { .init(id: id, name: name, isConnected: connected) }
+  private func soon(_ what: Comment, _ condition: () async throws -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while try await !condition() {
+      try #require(ContinuousClock.now < deadline, what)
+      try await Task.sleep(for: .milliseconds(3))
+    }
+  }
+
+  @Test func showsAndRemovesADevice() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("a")
+    await devices.update([phone()])
+    try await soon("served") { await domains.isServing("a") }
+    #expect(await domains.shown == ["a": "Phone"])
+    try await soon("told") { shelves.count("connected a") == 1 }
+    await devices.update([])
+    try await soon("gone") { await domains.shown.isEmpty && shelves.count("discard a") == 1 }
+    #expect(await !domains.isServing("a"))
+  }
+
+  @Test func theSameAgainChangesNothing() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("a")
+    for _ in 0..<5 { await devices.update([phone()]) }
+    try await soon("served") { await domains.isServing("a") }
+    await devices.update([phone()])
+    #expect(await domains.count("add a") == 1)
+    #expect(shelves.count("make a") == 1)
+  }
+
+  /// Such as one that was unpaired while the app wasn't running.
+  @Test func leftoversAreRemovedAtTheStart() async throws {
+    let domains = FakeDomains(shown: ["old": "Old", "a": "Phone"]), devices = devices(domains)
+    await devices.update([phone()])
+    try await soon("gone") { await domains.shown == ["a": "Phone"] }
+    #expect(await domains.count("remove a") == 0)
+  }
+
+  /// Right after the first start, macOS doesn't know the extension yet.
+  @Test func addingIsTriedAgain() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.refuse(5)
+    await devices.update([phone()])
+    try await soon("shown") { await domains.shown == ["a": "Phone"] }
+    #expect(await domains.count("add a") == 6)
+    #expect(clock.sleeps.withLock { $0.prefix(5) } == Array(repeating: .seconds(2), count: 5)[...])
+  }
+
+  @Test func afterAMinuteItGivesUp() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.refuse(1000)
+    await devices.update([phone()])
+    try await soon("tried") { await domains.count("add a") == 30 }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(await domains.count("add a") == 30)
+    // Switching it off and on tries again.
+    await domains.refuse(0)
+    await devices.update([])
+    await devices.update([phone()])
+    try await soon("shown") { await domains.shown == ["a": "Phone"] }
+  }
+
+  @Test func waitsForTheSwitchInSystemSettings() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await devices.update([phone()])
+    try await soon("waits") { clock.sleeps.withLock { $0.count } > 3 }
+    #expect(await domains.count("serve a") == 0)
+    #expect(clock.sleeps.withLock { $0.allSatisfy { $0 == .seconds(2) } })
+    await domains.enable("a")
+    try await soon("served") { await domains.isServing("a") }
+  }
+
+  @Test func aNewNameIsShown() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("a")
+    await devices.update([phone()])
+    try await soon("served") { await domains.isServing("a") }
+    await devices.update([phone(name: "New")])
+    try await soon("renamed") { await domains.isServing("a", as: "New") }
+    await devices.update([phone(name: "New", connected: false)])
+    try await soon("still followed") { await domains.away["a"] == "New isn’t connected." }
+    // Nothing that Finder knows is lost.
+    #expect(await domains.count("remove a") == 0)
+    #expect(shelves.count("discard a") == 0)
+  }
+
+  /// macOS ends the extension whenever it likes.
+  @Test func aBrokenLineIsOpenedAgain() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("a")
+    await devices.update([phone()])
+    for round in 1...3 {
+      try await soon("served") { await domains.isServing("a", times: round) }
+      await domains.breakLine("a")
+    }
+    try await soon("again") { await domains.count("serve a") == 4 }
+    // It worked each time, so it doesn't wait longer and longer.
+    #expect(clock.sleeps.withLock { $0 } == [.seconds(1), .seconds(1), .seconds(1)])
+  }
+
+  @Test func followsTheConnection() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("a")
+    await devices.update([phone(connected: false)])
+    try await soon("away") { await domains.away["a"] == "Phone isn’t connected." }
+    #expect(shelves.count("connected a") == 0)
+    await devices.update([phone()])
+    try await soon("back") { await domains.away["a"] == nil && shelves.count("connected a") == 1 }
+    await devices.update([phone(connected: false)])
+    try await soon("away again") { await domains.away["a"] != nil && shelves.count("close a") == 2 }
+    #expect(await domains.shown == ["a": "Phone"])
+  }
+
+  @Test func theDevicesServerStopped() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await devices.update([phone(), phone("b")])
+    try await soon("made") { shelves.count("make a") == 1 && shelves.count("make b") == 1 }
+    await devices.serverStopped("a")
+    #expect(shelves.count("close a") == 1 && shelves.count("close b") == 0)
+    await devices.serverStopped("unknown")
+  }
+
+  @Test func oneDeviceDoesntHoldUpAnother() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await domains.enable("b")
+    await devices.update([phone(), phone("b", name: "Other")])
+    try await soon("the other works") { await domains.isServing("b") }
+    #expect(await domains.shown == ["a": "Phone", "b": "Other"])
+    await devices.update([phone()])
+    try await soon("gone") { await domains.shown == ["a": "Phone"] && shelves.count("discard b") == 1 }
+    #expect(shelves.count("discard a") == 0)
+  }
+
+  /// Off and on again at once: the new one must not lose its files to the removal of the old one.
+  @Test func removalEndsBeforeItIsAddedAgain() async throws {
+    let domains = FakeDomains(), devices = devices(domains)
+    await devices.update([phone()])
+    try await soon("shown") { await domains.shown.count == 1 }
+    await devices.update([])
+    await devices.update([phone()])
+    try await soon("made again") { shelves.count("make a") == 2 }
+    #expect(shelves.notes.withLock { $0.filter { !$0.hasPrefix("conn") && !$0.hasPrefix("close") } } == ["make a", "discard a", "make a"])
+    try await soon("shown") { await domains.shown.count == 1 }
+  }
+}
+
+/// With a simulated phone.
+@MainActor @Suite(.timeLimit(.minutes(1)))
+struct ShowsFilesTests {
+  private let app: AppHarness, phone: SimulatedPhone
+  init() throws { (app, phone) = (try AppHarness(), try SimulatedPhone()) }
+  private var device: DeviceSnapshot { get throws { try #require(app.model.pairedDevices.first) } }
+
+  @Test func nothingIsAskedWhileTheSwitchIsOff() async throws {
+    try await app.start(phone)
+    let told = await phone.peerCapabilities
+    #expect(!told.outgoing.contains("kdeconnect.sftp.request") && !told.incoming.contains("kdeconnect.sftp"))
+    let id = await phone.identity.id
+    await #expect(throws: FilesProblem.notConnected) { try await app.features.fileDoors.offer(from: id) }
+    #expect(app.model.showsFilesSwitch(for: try device))
+    await app.stop(phone)
+  }
+
+  @Test func asksThePhoneOnceItIsOn() async throws {
+    var settings = DeviceSettings()
+    settings.showsFiles = true
+    try await app.start(phone, settings: settings)
+    let id = await phone.identity.id
+    let offer = Task { try await app.features.fileDoors.offer(from: id) }
+    #expect(try await phone.received("kdeconnect.sftp.request").body == ["startBrowsing": .bool(true)])
+    try await phone.send(Packet(type: "kdeconnect.sftp", body: ["port": .int(1740), "user": .string("kdeconnect"), "password": .string("p"), "path": .string("/storage/emulated/0")]))
+    #expect(try await offer.value.port == 1740)
+    let source = try await app.manager.fileServer(of: id)
+    #expect(source.device.id == id && source.host == "127.0.0.1")
+    await app.stop(phone)
+    await #expect(throws: (any Error).self) { try await app.features.fileDoors.offer(from: id) }
+  }
+
+  @Test func aPhoneWithoutFilesHasNoSwitch() throws {
+    func device(_ abilities: Set<PhoneAbility>, on: Bool = false) -> DeviceSnapshot {
+      var settings = DeviceSettings()
+      settings.showsFiles = on
+      return DeviceSnapshot(id: "a", name: "Phone", type: .phone, connection: .connected, pairing: .paired, settings: settings, abilities: abilities)
+    }
+    #expect(!app.model.showsFilesSwitch(for: device([.ring])))
+    #expect(app.model.showsFilesSwitch(for: device([.files])))
+    // While it is away, it can still be switched off.
+    #expect(app.model.showsFilesSwitch(for: device([], on: true)))
+  }
+
+  @Test func onlyPairedDevicesWithTheSwitchOn() {
+    var on = DeviceSettings()
+    on.showsFiles = true
+    let snapshot = ManagerSnapshot(devices: [
+      DeviceSnapshot(id: "a", name: "A", type: .phone, connection: .connected, pairing: .paired, settings: on),
+      DeviceSnapshot(id: "b", name: "B", type: .phone, connection: .connected, pairing: .paired),
+      DeviceSnapshot(id: "c", name: "C", type: .phone, connection: .disconnected(.notAnswering), pairing: .paired, settings: on),
+      DeviceSnapshot(id: "d", name: "D", type: .phone, connection: .connected, pairing: .unpaired, settings: on),
+    ], nextAttempt: nil)
+    #expect(FinderDevices.wanted(snapshot) == [.init(id: "a", name: "A", isConnected: true), .init(id: "c", name: "C", isConnected: false)])
+  }
+}

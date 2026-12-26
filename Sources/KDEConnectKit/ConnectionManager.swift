@@ -793,6 +793,9 @@ public actor ConnectionManager {
     await PayloadReceiver(identity: identity).decline(host: host, port: port, certificateDER: device.certificateDER)
   }
 
+  /// Where its file server must be: at the address that it is connected from, whatever it says itself.
+  public func fileServer(of id: String) throws -> (device: TrustedDevice, host: String) { try payloadSource(id) }
+
   fileprivate func payloadSource(_ id: String) throws -> (TrustedDevice, host: String) {
     guard let device = trusted[id], let link = devices[id]?.liveLink else { throw ManagerError.notConnected }
     return (device, link.remoteAddress)

@@ -791,6 +791,12 @@ import Observation
     Task { await manager.changeSettings(for: device.id) { $0.runsCommands = isOn } }
   }
 
+  func setShowsFiles(_ isOn: Bool, for device: DeviceSnapshot) {
+    Task { await manager.changeSettings(for: device.id) { $0.showsFiles = isOn } }
+  }
+  /// While the device is away, it can only be switched off.
+  func showsFilesSwitch(for device: DeviceSnapshot) -> Bool { device.settings.showsFiles || device.abilities.contains(.files) }
+
   /// The user wants to add one from the phone.
   func openCommands() {
     settingsPage = Self.commandsPage

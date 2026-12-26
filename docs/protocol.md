@@ -391,6 +391,28 @@ The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mous
 - The phone always shows a slider. For an output without a volume of its own, such as many HDMI screens, IDK Connect says 100 and puts the slider back. **[choice]**
 - IDK Connect counts from 0 to 100, collects changes for a tenth of a second, and sends the whole list again when an output comes, goes or is renamed. **[choice]**
 
+### Files: `kdeconnect.sftp`
+
+The phone runs a file server, and the computer connects to it. What is said here comes from reading the Android app's source.
+
+The computer asks with `kdeconnect.sftp.request` and `startBrowsing: true`. The phone answers with `kdeconnect.sftp`:
+
+| Field | Meaning |
+|---|---|
+| `errorMessage` | why not, in the phone's language, such as a missing permission. Then nothing else is there |
+| `port` | 1739 to 1764 |
+| `ip` | its address, as it sees it. IDK Connect ignores it and uses the one of the connection |
+| `user` | always `kdeconnect` |
+| `password` | 28 random characters, new with each answer. Connections that are open already stay |
+| `multiPaths`, `pathNames` | the storages and their names, such as `/storage/emulated/0` and "Internal storage" |
+| `path` | the only storage, or `/`. For older computers |
+
+- It speaks SFTP over SSH. Its host key is the key of the phone's certificate, so the computer knows which key to expect.
+- Android 11 and later: the user must allow access to all files once. Before that: the user picks folders in the plugin's settings, and one can be inside another.
+- The server then runs until KDE Connect stops or the plugin is switched off.
+- `serverRunning: false` comes each time the phone connects. The server isn't running then, and older offers are of no use.
+- The phone doesn't tell when files change.
+
 ## Ringing and calls
 
 Tried with a small test on 2026-12-26. Checks with the finished features are in `docs/checks/daily-features.md`.

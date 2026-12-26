@@ -29,6 +29,7 @@ enum IDKConnectApp {
   private var systemEvents: SystemEvents?
   private var settingsWindow: NSWindow?
   private var controlWindow: ControlWindow?
+  private var finderDevices: FinderDevices?
   /// A banner was clicked before there was a panel.
   private var wantsPanel = false
   private var checkPermissions: () async -> Void = {}
@@ -153,6 +154,12 @@ enum IDKConnectApp {
     let connect = { [weak self] in
       await model.restoreSettings()
       await manager.start()
+      // Not before: until then no device seems to be paired, and all would be removed from Finder.
+      let finderDevices = FinderDevices(domains: MacFinderDomains(), clock: ContinuousClock(), log: log, shelf: FinderDevices.shelves(
+        manager: manager, doors: features.fileDoors, folder: directory.appending(path: "Files")))
+      self?.finderDevices = finderDevices
+      features.fileDoors.onStop.withLock { $0 = { await finderDevices.serverStopped($0) } }
+      Task { for await snapshot in await manager.snapshots { await finderDevices.update(FinderDevices.wanted(snapshot)) } }
       let systemEvents = SystemEvents { await manager.handle($0) }
       systemEvents.start()
       self?.systemEvents = systemEvents

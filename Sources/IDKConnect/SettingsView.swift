@@ -176,6 +176,12 @@ struct DeviceSettingsView: View {
           Text("Ring this Mac")
           Text("The device can make this Mac ring, so you can find it. It rings loudly on the built-in speakers, for up to a minute.")
         }
+        if model.showsFilesSwitch(for: device) {
+          Toggle(isOn: Binding(get: { device.settings.showsFiles }, set: { model.setShowsFiles($0, for: device) })) {
+            Text("Show files in Finder")
+            Text("The device appears in Finder's sidebar. macOS and the device each ask you to allow it once.")
+          }
+        }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")
           Text("When the device's battery drops below 20%")

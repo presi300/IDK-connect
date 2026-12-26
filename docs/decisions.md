@@ -188,3 +188,14 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 - A2 the Mac asks for the cover for 5 seconds after each new song, since apps have it a moment later than the title. If an app is slower than that, the old cover or none is shown until the next song
 - A3 for a moment after a new song, an app may still hand over the old cover. The device then shows that first
 - A4 a cover says as much as a title about private things. It goes to the same devices, isn't saved on the Mac and is never logged
+
+## The phone's files in Finder, part 1
+
+- F1: macOS's own ssh makes the encrypted connection, and we speak SFTP ourselves - no library for either, and phones may have RSA keys, which Apple's SSH library can't check - cost if wrong: a later macOS could change ssh's words, from which the reasons are read.
+- F2: `swift-nio-ssh` plays the phone in tests only - macOS's sshd lets nobody in without admin rights - cost: one more package to download for building.
+- F3: At most 3 of the 4 places are for downloads, each with 8 questions ahead - a folder never waits for files, and 64 KB on the way would be slow on Wi-Fi - cost: 256 KB of memory per download.
+- F4: A connection counts as dead after 15 seconds without any sign of life, not per question - a slow one that works isn't cut.
+- F5: Each storage has an entry of its own, hidden while it is the only one - all IDs stay when an SD card comes.
+- F6: After a problem, folders are looked at again only when the user opens one or the phone reconnects - a phone that says no isn't asked every 10 seconds.
+- F7: The extension waits up to 5 seconds for the app - macOS starts and ends it as it likes.
+- F8: Devices are added to Finder only once the list of paired ones is loaded - before that all would be removed, with everything downloaded.

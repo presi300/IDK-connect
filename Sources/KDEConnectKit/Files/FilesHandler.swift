@@ -4,19 +4,24 @@ public actor FilesHandler: FeatureHandler {
   public static let sends: Set<String> = [PhoneAbility.files.rawValue]
 
   private let clock: any Clock<Duration>
+  private let onConnect: @Sendable (FilesHandler) async -> Void
   private let onStop: @Sendable () async -> Void
   private var send: (@Sendable (Packet) async throws -> Void)?
   private var nextID = 0
   private var waiters: [Int: CheckedContinuation<FileServerOffer, any Error>] = [:]
   var waiting: Int { waiters.count }
 
-  /// `onStop` is called when the device says that its server isn't running.
-  public init(clock: any Clock<Duration> = ContinuousClock(), onStop: @escaping @Sendable () async -> Void) {
+  /// `onConnect` is called when this can be asked, `onStop` when the device says that its server isn't running.
+  public init(clock: any Clock<Duration> = ContinuousClock(), onConnect: @escaping @Sendable (FilesHandler) async -> Void = { _ in }, onStop: @escaping @Sendable () async -> Void) {
     self.clock = clock
+    self.onConnect = onConnect
     self.onStop = onStop
   }
 
-  public func connected(send: @escaping @Sendable (Packet) async throws -> Void) { self.send = send }
+  public func connected(send: @escaping @Sendable (Packet) async throws -> Void) async {
+    self.send = send
+    await onConnect(self)
+  }
   public func disconnected() {
     send = nil
     finish(.failure(FilesProblem.notConnected))

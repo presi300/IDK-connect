@@ -1,0 +1,55 @@
+import FileProvider
+import FinderBridge
+import Foundation
+import Synchronization
+
+/// Finder itself, and the extension that runs on its behalf.
+struct MacFinderDomains: FinderDomains {
+  struct WrongVersion: Error {}
+  private struct Handed<T>: @unchecked Sendable { let value: T }
+
+  private func domain(_ id: String) async -> NSFileProviderDomain? { (try? await NSFileProviderManager.domains())?.first { $0.identifier.rawValue == id } }
+  private func manager(_ id: String) async -> NSFileProviderManager? { await domain(id).flatMap(NSFileProviderManager.init(for:)) }
+
+  func add(id: String, name: String) async throws {
+    let domain = NSFileProviderDomain(identifier: .init(id), displayName: name.replacingOccurrences(of: "/", with: "-"))
+    // The device has no trash.
+    domain.supportsSyncingTrash = false
+    try await NSFileProviderManager.add(domain)
+  }
+  func remove(id: String) async throws { if let domain = await domain(id) { try await NSFileProviderManager.remove(domain) } }
+  func all() async throws -> [String] { try await NSFileProviderManager.domains().map(\.identifier.rawValue) }
+  func isEnabled(id: String) async -> Bool { await domain(id)?.userEnabled ?? false }
+  func signalChanges(id: String) async { try? await manager(id)?.signalEnumerator(for: .workingSet) }
+  func setAway(id: String, because reason: String?) async {
+    guard let manager = await manager(id) else { return }
+    if let reason { try? await manager.disconnect(reason: reason, options: .temporary) } else { try? await manager.reconnect() }
+  }
+
+  func serve(id: String, from source: any FinderSource, whenOpen: @Sendable () async -> Void) async throws {
+    guard let manager = await manager(id), let service = try await manager.service(named: .init(FinderBridge.serviceName), for: .rootContainer) else { throw NSFileProviderError(.serverUnreachable) }
+    let connection = Handed(value: try await service.fileProviderConnection()), answers = FinderAnswers(source)
+    let (ended, end) = AsyncStream<Void>.makeStream()
+    connection.value.remoteObjectInterface = FinderBridge.service()
+    connection.value.exportedInterface = FinderBridge.questions()
+    connection.value.exportedObject = answers
+    connection.value.invalidationHandler = { end.finish() }
+    connection.value.interruptionHandler = { end.finish() }
+    connection.value.resume()
+    defer {
+      connection.value.invalidate()
+      answers.end()
+    }
+    let version = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, any Error>) in
+      let app = connection.value.remoteObjectProxyWithErrorHandler { continuation.resume(throwing: $0) } as? any FinderExtensionService
+      guard let app else { return continuation.resume(throwing: WrongVersion()) }
+      app.hello(version: FinderBridge.version) { continuation.resume(returning: $0) }
+    }
+    guard version == FinderBridge.version else { throw WrongVersion() }
+    await whenOpen()
+    // What failed while nobody answered can be tried again.
+    try? await manager.signalErrorResolved(NSFileProviderError(.serverUnreachable))
+    try? await manager.signalEnumerator(for: .workingSet)
+    for await _ in ended {}
+  }
+}
