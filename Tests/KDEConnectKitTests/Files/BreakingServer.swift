@@ -15,7 +15,9 @@ final class BreakingServer: ByteChannel {
   private let server: ProcessChannel, broken: Break?
   private let state = Mutex<(requests: [[UInt8]], last: [UInt8]?, isOver: Bool)>(([], nil, false))
 
-  /// `change` gets a request and its answer, both without their length, and gives the answer that we get.
+  private let held = Mutex<[[UInt8]]>([])
+
+  /// `change` gets a request and its answer, both without their length, and gives the answer that we get. Empty: not before `release`.
   init(_ server: ProcessChannel, breaking broken: Break? = nil, change: @escaping @Sendable (_ request: [UInt8], _ answer: [UInt8]) -> [UInt8] = { $1 }) {
     (self.server, self.broken) = (server, broken)
     (incoming, continuation) = AsyncThrowingStream.makeStream()
@@ -62,8 +64,11 @@ final class BreakingServer: ByteChannel {
     if let last, last[0] == 1 || last[1..<5] == answer[1..<5] { return end() }
     guard !isOver, let request else { return }
     let changed = change(request, answer)
+    if changed.isEmpty { return held.withLock { $0.append(answer) } }
     continuation.yield(UInt32(changed.count).bytes + changed)
   }
+  var isHolding: Bool { held.withLock { !$0.isEmpty } }
+  func release() { for answer in held.withLock({ let all = $0; $0 = []; return all }) { continuation.yield(UInt32(answer.count).bytes + answer) } }
   private func end() {
     state.withLock { $0.isOver = true }
     continuation.finish(throwing: FilesProblem.lost)

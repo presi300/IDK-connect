@@ -1,30 +1,69 @@
 import Foundation
 import Synchronization
 
-/// A file on its way to Finder.
+/// A file on its way to Finder, or to the device.
 public struct FileCopy: Sendable, Equatable, Identifiable {
   public let id: UUID, name: String
   public var bytes: Int64 = 0, total: Int64, isOver = false
+  public let isSending: Bool
 
-  public init(id: UUID = UUID(), name: String, total: Int64) {
+  public init(id: UUID = UUID(), name: String, total: Int64, isSending: Bool = false) {
     self.id = id
     self.name = name
     self.total = total
+    self.isSending = isSending
   }
+}
+
+/// What Finder wants to make.
+public struct NewItem: Sendable, Equatable {
+  public let name: String, parent: String, isFolder: Bool, modified: UInt32
+  /// macOS isn't sure whether the device has it already.
+  public let mayExist: Bool
+
+  public init(name: String, parent: String, isFolder: Bool, modified: UInt32, mayExist: Bool) {
+    (self.name, self.parent, self.isFolder, self.modified, self.mayExist) = (name, parent, isFolder, modified, mayExist)
+  }
+}
+/// What Finder wants to be different. nil: as before.
+public struct ItemChange: Sendable, Equatable {
+  /// The version that new contents were made from.
+  public let base: FileVersion?
+  public let name: String?, parent: String?
+  /// When new contents were saved.
+  public let modified: UInt32
+
+  public init(base: FileVersion? = nil, name: String? = nil, parent: String? = nil, modified: UInt32 = 0) { (self.base, self.name, self.parent, self.modified) = (base, name, parent, modified) }
+}
+/// What is worth a line in the log, or a word to the user.
+public enum FileEvent: Sendable, Equatable {
+  /// Whether the device can replace a file in one step. Without that, nothing is changed on it.
+  case canChange(Bool)
+  case refused(ChangeProblem)
+  /// So many unfinished files of an earlier connection were removed.
+  case leftovers(Int)
 }
 
 /// Answers what Finder asks about one device's files.
 public actor FileService {
-  private static let page = 500, interval = Duration.seconds(10), mostSeen = 200
+  private static let page = 500, interval = Duration.seconds(10), mostSeen = 200, mostLooks = 3
 
   private let files: DeviceFiles
   private let catalog: FileCatalog
+  private let changer: FileChanger
+  private let only: String?
   private let clock: any Clock<Duration>
   private let onChange: @Sendable () async -> Void
   private let onRecover: @Sendable () async -> Void
   private let onRefuse: @Sendable (FilesProblem) async -> Void
   private let onListed: @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void
   private let onCopy: @Sendable (FileCopy) -> Void
+  private let onEvent: @Sendable (FileEvent) async -> Void
+  /// For each folder, how many changes of ours there were, and how many quick ones are going on.
+  private var changed: [String: Int] = [:], changing: [String: Int] = [:]
+  /// Folders that changed each time we looked.
+  private var unsure: Set<String> = []
+  private var canChange: Bool?
   /// How often each folder is open, and what looks at it meanwhile.
   private var open: [String: (count: Int, watch: Task<Void, Never>)] = [:]
   /// Folders that were listed, the latest at the end.
@@ -48,9 +87,10 @@ public actor FileService {
   /// `onRefuse` is called when the device is there but doesn't share its files. `onListed` tells how long a folder with several pages took.
   /// `onCopy` tells how far a file is: when it begins, after each megabyte and when it is over, however it went.
   /// `onChange` is called when `changes` has something new that Finder didn't ask for, `onRecover` when requests work again.
-  public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, onChange: @escaping @Sendable () async -> Void, onRecover: @escaping @Sendable () async -> Void = {},
+  /// Files can be changed only in the folder with the name `only`, or everywhere. `macName` is for the names of files that changed on both sides.
+  public init(files: DeviceFiles, catalog: FileCatalog, clock: any Clock<Duration>, macName: String, only: String?, onChange: @escaping @Sendable () async -> Void, onRecover: @escaping @Sendable () async -> Void = {},
               onRefuse: @escaping @Sendable (FilesProblem) async -> Void = { _ in }, onListed: @escaping @Sendable (_ onDevice: Duration, _ inFinder: Duration) async -> Void = { _, _ in },
-              onCopy: @escaping @Sendable (FileCopy) -> Void = { _ in }) {
+              onCopy: @escaping @Sendable (FileCopy) -> Void = { _ in }, onEvent: @escaping @Sendable (FileEvent) async -> Void = { _ in }) {
     self.files = files
     self.catalog = catalog
     self.clock = clock
@@ -59,6 +99,9 @@ public actor FileService {
     self.onRefuse = onRefuse
     self.onListed = onListed
     self.onCopy = onCopy
+    self.onEvent = onEvent
+    self.only = only
+    changer = FileChanger(files: files, catalog: catalog, macName: macName, only: only)
     Task { await files.setOnLost { [weak self] in await self?.lost() } }
   }
 
@@ -118,7 +161,10 @@ public actor FileService {
       }
     }
     refreshing[id] = Refresh(task: task, isForFinder: flag)
-    defer { if refreshing[id]?.task == task { refreshing[id] = nil } }
+    defer {
+      if refreshing[id]?.task == task { refreshing[id] = nil }
+      lookOnceMore([id])
+    }
     let changes = try await task.value
     return !forFinder && flag.isRaised ? Changes() : changes
   }
@@ -139,22 +185,41 @@ public actor FileService {
   private func look(into id: String) async throws -> Changes {
     // Such as an SD card that was put in.
     if try await catalog.setStorages(try await files.storages()) { await onChange() }
-    guard let path = try await catalog.path(of: id) else {
-      // Several storages, which we know already.
-      if id == FileCatalog.root { return Changes() }
-      throw SFTPError.noSuchFile
+    let canChange = try await files.use { await $0.canReplace }
+    if try await catalog.setWritable(canChange, only: only) { await onChange() }
+    if self.canChange != canChange {
+      self.canChange = canChange
+      await onEvent(.canChange(canChange))
     }
-    do {
-      let found = try await files.use { client in
-        let list = List()
-        try await client.list(path) { await list.add($0) }
-        return await list.files
+    // A list that began before a change of ours was over may not have it. With it, Finder would lose a new file.
+    for _ in 1...Self.mostLooks {
+      let before = changed[id, default: 0]
+      func isSure() -> Bool { changed[id, default: 0] == before && changing[id, default: 0] == 0 }
+      guard let path = try await catalog.path(of: id) else {
+        // Several storages, which we know already.
+        if id == FileCatalog.root { return Changes() }
+        throw SFTPError.noSuchFile
       }
-      return try await catalog.update(id, with: found)
-    } catch SFTPError.noSuchFile {
-      await forget(id)
-      throw SFTPError.noSuchFile
+      do {
+        let found = try await files.use { client in
+          let list = List()
+          try await client.list(path) { await list.add($0) }
+          return await list.files
+        }
+        if isSure() { return try await catalog.update(id, with: found) }
+      } catch SFTPError.noSuchFile where isSure() {
+        await forget(id)
+        throw SFTPError.noSuchFile
+      } catch SFTPError.noSuchFile {}
     }
+    unsure.insert(id)
+    return Changes()
+  }
+  private func lookOnceMore(_ folders: [String]) {
+    let folders = folders.filter { unsure.contains($0) && changing[$0, default: 0] == 0 && refreshing[$0] == nil }
+    if folders.isEmpty { return }
+    unsure.subtract(folders)
+    Task { await lookAgain(folders) }
   }
   /// It isn't on the device any more. Looking at the folder it was in tells what else is different there.
   private func forget(_ id: String) async {
@@ -195,6 +260,7 @@ public actor FileService {
     round += 1
     // They asked before that.
     refreshing = [:]
+    await removeLeftovers()
     await lookAgain(hasFailed && seen.isEmpty ? [FileCatalog.root] : seen.reversed())
   }
   /// The device may have stopped sharing its files. It doesn't say so, and Finder should know before the user clicks.
@@ -220,6 +286,95 @@ public actor FileService {
       } catch is CancellationError {} catch { seen.removeAll { $0 == id } }
     }
     if isNew { await onChange() }
+  }
+
+  // MARK: Changing something
+
+  /// nil: the device doesn't have it, and macOS doesn't have its contents.
+  public func create(_ new: NewItem, from file: FileHandle?) async throws -> CatalogItem? {
+    try await change(in: [new.parent], isQuick: new.isFolder) {
+      if new.isFolder { return try await changer.createFolder(new.name, in: new.parent) }
+      if let file { return try await sending(new.name, file) { try await changer.create(new.name, in: new.parent, from: file, modified: new.modified, progress: $0) } }
+      _ = try await refresh(new.parent)
+      return try await catalog.child(named: Array(new.name.precomposedStringWithCanonicalMapping.utf8), of: new.parent)
+    }
+  }
+
+  /// With `mustFetch`, the device's contents aren't those that Finder has.
+  public func change(_ id: String, _ change: ItemChange, from file: FileHandle?) async throws -> (item: CatalogItem, mustFetch: Bool) {
+    guard let known = try await catalog.item(id) else { throw ChangeProblem.gone(id) }
+    var mustFetch = false
+    if let file {
+      let base = change.base ?? FileVersion(size: .max, modified: 0) // which no file has
+      let result = try await self.change(in: [known.parent], isQuick: false) {
+        try await sending(known.name, file) { try await changer.replace(id, base: base, from: file, modified: change.modified, progress: $0) }
+      }
+      if result.other != nil {
+        mustFetch = true
+        await onChange()
+      }
+    }
+    if change.name != nil || change.parent != nil {
+      do {
+        _ = try await self.change(in: [known.parent, change.parent ?? known.parent, id], isQuick: true) { try await changer.move(id, to: change.parent, as: change.name) }
+      } catch ChangeProblem.otherStorage {} // It goes back to where it was.
+    }
+    guard let item = try await catalog.item(id) else { throw ChangeProblem.gone(id) }
+    return (item, mustFetch)
+  }
+
+  public func remove(_ id: String, base: FileVersion?, withContents: Bool) async throws {
+    guard let known = try await catalog.item(id) else { return }
+    try await change(in: [known.parent, id], isQuick: true) { try await changer.remove(id, base: base, withContents: withContents) }
+  }
+
+  /// Keeps lists of `folders` in order. While something quick is going on there, they would show half of it.
+  private func change<T: Sendable>(in folders: Set<String>, isQuick: Bool, _ work: () async throws -> T) async throws -> T {
+    if isQuick { for folder in folders { changing[folder, default: 0] += 1 } }
+    defer {
+      for folder in folders {
+        changed[folder, default: 0] += 1
+        if isQuick { changing[folder] = changing[folder].flatMap { $0 > 1 ? $0 - 1 : nil } }
+      }
+      lookOnceMore(Array(folders))
+    }
+    do {
+      let result = try await work()
+      await worked()
+      return result
+    } catch {
+      await failed(error)
+      if let problem = error as? ChangeProblem {
+        await onEvent(.refused(problem))
+        switch problem {
+        case .gone(let id), .parentGone(let id): isGone(id)
+        case .changedMeanwhile: await onChange()
+        default: break
+        }
+      }
+      throw error
+    }
+  }
+  private func isGone(_ id: String) { Task { await forget(id) } }
+
+  /// Tells how far a file is that goes to the device.
+  private func sending<T>(_ name: String, _ file: FileHandle, _ work: (@escaping @Sendable (Int64) -> Void) async throws -> T) async throws -> T {
+    let copy = Mutex(FileCopy(name: name, total: Int64(clamping: try file.seekToEnd()), isSending: true))
+    onCopy(copy.withLock { $0 })
+    defer { onCopy(copy.withLock { $0.isOver = true; return $0 }) }
+    return try await work { [onCopy] bytes in
+      let news: FileCopy? = copy.withLock { copy in
+        let old = copy.bytes
+        copy.bytes = bytes
+        return bytes / 1_000_000 != old / 1_000_000 ? copy : nil
+      }
+      if let news { onCopy(news) }
+    }
+  }
+
+  private func removeLeftovers() async {
+    guard let all = try? await catalog.temporaries(), !all.isEmpty, let count = try? await changer.removeLeftovers(), count > 0 else { return }
+    await onEvent(.leftovers(count))
   }
 
   // MARK: Files

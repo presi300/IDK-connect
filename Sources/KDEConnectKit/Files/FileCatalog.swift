@@ -208,7 +208,7 @@ public actor FileCatalog {
     // Only up to where both lists are complete.
     let isMore = changed.count == Self.part || removed.count == Self.part
     let end = isMore ? min(changed.count == Self.part ? changed.last!.at : .max, removed.count == Self.part ? removed.last!.at : .max) : now
-    return (Changes(changed: try changed.filter { $0.at <= end && $0.entry.id != view.hidden }.map { try item($0.entry, view) }, removed: removed.filter { $0.at <= end }.map { String($0.id) }), end, isMore)
+    return (Changes(changed: try changed.filter { $0.at <= end }.compactMap { $0.entry.id == view.hidden ? try item(Self.root) : try item($0.entry, view) }, removed: removed.filter { $0.at <= end }.map { String($0.id) }), end, isMore)
   }
 
   // MARK: Writing

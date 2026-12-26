@@ -291,7 +291,7 @@ actor FinderDevices {
         let (device, host) = try await server()
         return try SSHChannel.open(host: host, offer: offer, certificateDER: device.certificateDER, tools: tools)
       }, clock: ContinuousClock())
-      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed, onCopy: signals.copying)
+      let service = FileService(files: files, catalog: catalog, clock: ContinuousClock(), macName: "Mac", only: "IDK Test", onChange: signals.changed, onRecover: signals.recovered, onRefuse: signals.refused, onListed: signals.listed, onCopy: signals.copying)
       return Shelf(source: service, connected: { await service.connected() }, tryAgain: { await service.tryAgain() }, ask: { await service.ask() }, serverStopped: { await files.serverStopped() }, close: { await files.close() }, discard: {
         await files.close()
         FileCatalog.remove(catalogFile)

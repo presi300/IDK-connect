@@ -302,7 +302,7 @@ struct FileCatalogTests {
     var anchor = try await catalog.now()
     #expect(try await catalog.setWritable(true, only: "IDK Test"))
     #expect(try await !catalog.setWritable(true, only: "IDK Test"))
-    #expect(try await all(catalog, since: anchor).changed.count == everything.count)
+    #expect(try await all(catalog, since: anchor).changed.count == everything.count + 1)
     let limited = Dictionary(uniqueKeysWithValues: try await catalog.all(after: nil, limit: 100).asyncMap { (String(decoding: try await catalog.testPath($0.id), as: UTF8.self), $0.rights) })
     #expect(limited == ["IDK Test": .add, "IDK Test/inside": .all, "IDK Test/inside/deep": .all, "DCIM": .read, "DCIM/photo": .read, "DCIM/IDK Test": .read, "a": .read])
     #expect(try await rights(FileCatalog.root) == .read)
@@ -310,7 +310,8 @@ struct FileCatalogTests {
     anchor = try await catalog.now()
     #expect(try await catalog.setWritable(true, only: nil))
     let changed = try await all(catalog, since: anchor).changed
-    #expect(changed.count == everything.count && changed.allSatisfy { $0.rights == .all })
+    // The root itself too, or Finder would go on refusing to put anything there.
+    #expect(changed.count == everything.count + 1 && changed.allSatisfy { $0.rights == ($0.id == FileCatalog.root ? .add : .all) })
     #expect(try await rights(FileCatalog.root) == .add)
     // With several storages, nothing can be put beside them.
     try await catalog.setStorages([inner, card])
@@ -328,7 +329,8 @@ struct FileCatalogTests {
     let anchor = try await catalog.now()
     _ = try await catalog.setWritable(true, only: nil)
     let changed = try await all(catalog, since: anchor).changed
-    #expect(changed.count == 12_000 && Set(changed.map(\.id)).count == 12_000)
+    // And the root itself.
+    #expect(changed.count == 12_001 && Set(changed.map(\.id)).count == 12_001)
   }
 
   /// With new IDs, everything that was downloaded would be lost.
