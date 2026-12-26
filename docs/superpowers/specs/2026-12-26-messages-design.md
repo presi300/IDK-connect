@@ -2,7 +2,7 @@
 
 Date: 2026-12-26. Status: approved by the owner on 2026-12-26. Adds to the [version 1 design](2026-12-24-idk-connect-mac-design.md), whose priorities and rules still apply.
 
-Lines marked **[call]** are the builder's choice. What is said about the phone comes from reading its app's current source, and nothing has been tried yet. The first step is to try it (see "First step").
+Lines marked **[call]** are the builder's choice. What is said about the phone comes from reading its app's current source, unless marked **[tried]** (see "First step").
 
 ## Intent
 
@@ -53,6 +53,7 @@ For keeping messages:
 - **Unread:** a dot, if the phone says that a message is unread. It goes when the conversation is opened on the Mac, or read on the phone. The Mac can't tell the phone, so there the message stays unread. **[call]**
 - **Older messages** load while scrolling up, 50 at a time. **[call]**
 - **Groups** show who wrote what. Instead of the text field, there is "Answer groups on the device."
+- **Senders with a name in place of a number,** such as a bank, can't be answered. The window says so.
 - **New:** type a name or number, choose from the phone's contacts, write. Without access to contacts, only numbers work.
 - **Return sends,** Option-Return makes a new line. If a text is so long that it goes out as several messages, the window says how many, because each may cost. **[call]**
 - **Files:** pictures show as previews. A click shows the whole picture, and Save puts it into Downloads. Other files have only a name and Save.
@@ -133,6 +134,16 @@ A small test on the owner's phone, which only reads and writes no contents anywh
 4. What a message looks like that the owner sends from the phone meanwhile: which states it goes through
 
 If something is different, this design is changed first, and the owner hears of it.
+
+**Result, 2026-12-26 [tried]:** the phone behaves as described, and nothing in the design had to change.
+
+- The first conversation came after 0.3 seconds and the last after 4. Each has a packet of its own, newest first.
+- 50 messages took 2.1 seconds, the next 50 only 0.2. Pages overlap, and asking before the start gives an empty answer.
+- Without access to contacts, the phone says nothing. After allowing it, the next question was answered at once. Messages were already allowed, so that case is only assumed to be the same.
+- All cards took 1.8 seconds, with pictures inside. They are version 2.1 and partly quoted-printable.
+- A message sent on the phone arrives at once as sent, without a state before that. Each new message comes several times, together with the one before it, so the same message must never show or count twice.
+- Some senders have a name in place of a number. They can't be answered, so there the text field is missing too.
+- Not seen: group conversations, files other than pictures, failed messages, and what a message sent from the Mac goes through. The last is looked at in the trial of sending.
 
 ## Order of work
 
