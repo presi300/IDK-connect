@@ -810,8 +810,9 @@ import Observation
       commandList?.set(commands)
     }
   }
-  /// Devices whose part for files is switched off there.
-  private var filesOff: Set<String> = []
+  private var filesFacts: [String: FilesFacts] = [:]
+  @ObservationIgnored var askForFiles: @Sendable (_ id: String) async -> Void = { _ in }
+  @ObservationIgnored var filesFolder: @Sendable (_ id: String) async -> URL? = { _ in nil }
   @ObservationIgnored var commandList: CommandList? { didSet { commandList?.set(commands) } }
   @ObservationIgnored var loadShortcuts: () async -> [Shortcut] = { await MacCommandRunner.allShortcuts() }
   /// Which part of the settings shows: a device's ID, or one of these.
@@ -851,10 +852,23 @@ import Observation
   func setShowsFiles(_ isOn: Bool, for device: DeviceSnapshot) {
     Task { await manager.changeSettings(for: device.id) { $0.showsFiles = isOn } }
   }
-  func setFilesAreOff(_ areOff: Bool, for id: String) { if areOff { filesOff.insert(id) } else { filesOff.remove(id) } }
-  func filesText(for device: DeviceSnapshot) -> String {
-    if filesOff.contains(device.id), device.connection == .connected { return "Not in Finder now, because file access is off in KDE Connect on the device." }
-    return "The device appears in Finder's sidebar. macOS and the device each ask you to allow it once."
+  func setFilesFacts(_ facts: FilesFacts?, for id: String) { filesFacts[id] = facts }
+  func filesGuide(for device: DeviceSnapshot) -> FilesGuide? {
+    guard device.settings.showsFiles, let facts = filesFacts[device.id] else { return nil }
+    return FilesGuide(facts, device: device.name, isConnected: device.connection == .connected)
+  }
+  func canShowFiles(of device: DeviceSnapshot) -> Bool { device.connection == .connected && filesGuide(for: device)?.button == .showInFinder }
+  func follow(_ action: FilesGuide.Action, for device: DeviceSnapshot) {
+    switch action {
+    case .openSettings: opener.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension?ExtensionItems")!)
+    case .tryAgain: Task { [askForFiles] in await askForFiles(device.id) }
+    case .showInFinder:
+      Task {
+        guard let folder = await filesFolder(device.id) else { return }
+        opener.open(folder)
+        closePanel()
+      }
+    }
   }
   /// While the device is away, it can only be switched off.
   func showsFilesSwitch(for device: DeviceSnapshot) -> Bool { device.settings.showsFiles || device.abilities.contains(.files) }

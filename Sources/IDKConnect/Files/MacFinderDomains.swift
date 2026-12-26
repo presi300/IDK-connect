@@ -56,6 +56,10 @@ struct MacFinderDomains: FinderDomains {
     for code in Self.solved { try? await manager.signalErrorResolved(NSFileProviderError(code)) }
     try? await manager.signalEnumerator(for: .workingSet)
   }
+  func folder(id: String) async -> URL? {
+    guard let manager = await manager(id) else { return nil }
+    return try? await manager.getUserVisibleURL(for: .rootContainer)
+  }
   func setAway(id: String, because reason: String?) async {
     guard let manager = await manager(id) else { return }
     if let reason { try? await manager.disconnect(reason: reason, options: .temporary) } else { try? await manager.reconnect() }

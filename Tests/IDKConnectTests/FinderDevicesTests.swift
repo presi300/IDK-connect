@@ -43,6 +43,7 @@ private actor FakeDomains: FinderDomains {
   func signalChanges(id: String) { log.append("signal \(id)") }
   func signalRecovery(id: String) { log.append("recovered \(id)") }
   func setHidden(id: String, _ isHidden: Bool) { if isHidden { hidden.insert(id) } else { hidden.remove(id) } }
+  func folder(id: String) -> URL? { shown[id].map { URL(filePath: "/tmp/\($0)") } }
   func setAway(id: String, because reason: String?) { away[id] = reason }
   func serve(id: String, from source: any FinderSource, whenOpen: @Sendable () async -> Void) async throws {
     log.append("serve \(id)")
@@ -310,11 +311,11 @@ struct FinderDevicesTests {
 
   /// Its part for files is switched off there. Finder would load forever.
   @Test func hidesADeviceThatDoesntShare() async throws {
-    let domains = FakeDomains(), off = Mutex<[Bool]>([])
+    let domains = FakeDomains(), facts = Mutex<FilesFacts?>(nil)
     let devices = FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, signals in
       shelves.signals.withLock { $0[id] = signals }
       return shelves.make(id)
-    }, onOff: { _, isOff in off.withLock { $0.append(isOff) } })
+    }, onFacts: { _, new in facts.withLock { $0 = new } })
     await domains.enable("a")
     await devices.update([phone()])
     try await soon("served") { await domains.isServing("a") }
@@ -323,7 +324,7 @@ struct FinderDevicesTests {
     try await soon("hidden") { await domains.hidden == ["a"] }
     try await soon("said") { await domains.away["a"] == "Phone: file access is off" }
     try await soon("ended") { await !domains.isServing("a") }
-    #expect(off.withLock { $0.last } == true)
+    #expect(facts.withLock { $0?.isOff } == true)
     // Nothing that was downloaded is lost.
     #expect(await domains.count("remove a") == 0)
     // It doesn't say when it shares them again, so it is asked.
@@ -333,7 +334,7 @@ struct FinderDevicesTests {
     await signals.recovered()
     try await soon("back") { await domains.isServing("a", times: 2) }
     #expect(await domains.isPlain("a"))
-    #expect(off.withLock { $0.last } == false)
+    #expect(facts.withLock { $0?.isOff == false && $0?.isServed == true })
     try await soon("looks again") { shelves.count("connected a") == 2 }
     try await Task.sleep(for: .milliseconds(20))
     let asked = shelves.count("ask a")
@@ -353,6 +354,41 @@ struct FinderDevicesTests {
     // Not connected matters more.
     await devices.update([phone(connected: false)])
     try await soon("gone") { await domains.away["a"] == "Phone isn’t connected." }
+  }
+
+  /// For the guide in Settings.
+  @Test func saysWhatIsMissing() async throws {
+    let domains = FakeDomains(), facts = Mutex<FilesFacts?>(nil)
+    let devices = FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, signals in
+      shelves.signals.withLock { $0[id] = signals }
+      return shelves.make(id)
+    }, onFacts: { _, new in facts.withLock { $0 = new } })
+    func isNow(_ wanted: FilesFacts?) async throws { try await soon("\(String(describing: wanted))") { facts.withLock { $0 } == wanted } }
+    await devices.update([phone()])
+    try await isNow(FilesFacts(extensionIsOff: true))
+    await domains.enable("a")
+    try await isNow(FilesFacts(isServed: true))
+    let signals = try #require(shelves.signals.withLock { $0["a"] })
+    await signals.event(.canChange(false))
+    try await isNow(FilesFacts(isServed: true, canChange: false))
+    await signals.refused(.refused("No permission"))
+    try await isNow(FilesFacts(reason: "No permission", isServed: true, canChange: false))
+    // The user has a button for that, whatever happened before.
+    let asked = shelves.count("ask a")
+    await devices.ask("a")
+    #expect(shelves.count("ask a") > asked)
+    await signals.recovered()
+    try await isNow(FilesFacts(isServed: true, canChange: false))
+    await devices.update([])
+    try await isNow(nil)
+  }
+
+  @Test func saysThatMacOSRefuses() async throws {
+    let domains = FakeDomains(), facts = Mutex<FilesFacts?>(nil)
+    await domains.refuse(1000)
+    let devices = FinderDevices(domains: domains, clock: clock, shelf: { [shelves] id, _ in shelves.make(id) }, onFacts: { _, new in facts.withLock { $0 = new } })
+    await devices.update([phone()])
+    try await soon("said") { facts.withLock { $0 } == FilesFacts(isRefusedByMac: true) }
   }
 
   /// The device says while connecting what is switched on there, so nobody has to ask.
@@ -438,17 +474,6 @@ struct ShowsFilesTests {
     #expect(app.model.showsFilesSwitch(for: device([.files])))
     // While it is away, it can still be switched off.
     #expect(app.model.showsFilesSwitch(for: device([], on: true)))
-  }
-
-  @Test func saysWhyItIsntInFinder() {
-    let model = app.model
-    func device(_ connection: ConnectionState = .connected) -> DeviceSnapshot { DeviceSnapshot(id: "a", name: "Phone", type: .phone, connection: connection, pairing: .paired) }
-    #expect(model.filesText(for: device()).hasPrefix("The device appears in Finder"))
-    model.setFilesAreOff(true, for: "a")
-    #expect(model.filesText(for: device()).hasPrefix("Not in Finder now"))
-    #expect(model.filesText(for: device(.disconnected(.notAnswering))).hasPrefix("The device appears in Finder"))
-    model.setFilesAreOff(false, for: "a")
-    #expect(model.filesText(for: device()).hasPrefix("The device appears in Finder"))
   }
 
   @Test func showsWhatFinderIsGetting() async throws {

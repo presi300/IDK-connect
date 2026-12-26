@@ -159,8 +159,10 @@ enum IDKConnectApp {
       let (copies, copying) = AsyncStream<(String, FileCopy)>.makeStream()
       Task { for await (id, copy) in copies { model.show(copy, from: id) } }
       let finderDevices = FinderDevices(domains: MacFinderDomains(), clock: ContinuousClock(), log: log, shelf: FinderDevices.shelves(
-        manager: manager, doors: features.fileDoors, folder: directory.appending(path: "Files"), macName: identity.name), onOff: { id, isOff in await model.setFilesAreOff(isOff, for: id) }, onCopy: { copying.yield(($0, $1)) }, onNotice: { await model.show($0) })
+        manager: manager, doors: features.fileDoors, folder: directory.appending(path: "Files"), macName: identity.name), onFacts: { id, facts in await model.setFilesFacts(facts, for: id) }, onCopy: { copying.yield(($0, $1)) }, onNotice: { await model.show($0) })
       self?.finderDevices = finderDevices
+      model.askForFiles = { await finderDevices.ask($0) }
+      model.filesFolder = { await finderDevices.folder(of: $0) }
       features.fileDoors.onReady.withLock { $0 = { await finderDevices.canBeAsked($0) } }
       features.fileDoors.onStop.withLock { $0 = { await finderDevices.serverStopped($0) } }
       Task { for await snapshot in await manager.snapshots { await finderDevices.update(FinderDevices.wanted(snapshot)) } }

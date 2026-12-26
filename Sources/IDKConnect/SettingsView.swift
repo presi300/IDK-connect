@@ -179,8 +179,9 @@ struct DeviceSettingsView: View {
         if model.showsFilesSwitch(for: device) {
           Toggle(isOn: Binding(get: { device.settings.showsFiles }, set: { model.setShowsFiles($0, for: device) })) {
             Text("Show files in Finder")
-            Text(model.filesText(for: device))
+            Text(model.filesGuide(for: device)?.line ?? "The device appears in Finder's sidebar. macOS and the device each ask you to allow it once.")
           }
+          if let button = model.filesGuide(for: device)?.button { Button(button.title) { model.follow(button, for: device) } }
         }
         Toggle(isOn: Binding(get: { device.settings.lowBatteryAlert }, set: { model.setLowBatteryAlert($0, for: device) })) {
           Text("Low battery alert")

@@ -14,9 +14,11 @@ protocol FinderDomains: Sendable {
   func signalChanges(id: String) async
   /// What failed before can be tried again.
   func signalRecovery(id: String) async
-  /// `reason` is shown to the user. nil: the device is there.
+  /// Where its files are in Finder.
+  func folder(id: String) async -> URL?
   /// Hidden, it isn't in Finder, but nothing is deleted.
   func setHidden(id: String, _ isHidden: Bool) async
+  /// `reason` is shown to the user. nil: the device is there.
   func setAway(id: String, because reason: String?) async
   /// Lets the extension ask `source`, until the connection to it ends or this is cancelled.
   func serve(id: String, from source: any FinderSource, whenOpen: @Sendable () async -> Void) async throws
@@ -74,6 +76,7 @@ actor FinderDevices {
     let shelf: Kept
     /// `forbidden` or `off`
     var trouble: State?
+    var facts = FilesFacts()
     var state: State { device.isConnected ? trouble ?? .here : .gone }
     /// Tells the work the state.
     var states: AsyncStream<State>.Continuation?
@@ -87,21 +90,22 @@ actor FinderDevices {
   private let clock: any Clock<Duration>
   private let log: ConnectionLog?
   private let makeShelf: ShelfMaker
-  private let onOff: @Sendable (_ id: String, _ isOff: Bool) async -> Void
+  private let onFacts: @Sendable (_ id: String, FilesFacts?) async -> Void
   private let onCopy: @Sendable (_ id: String, FileCopy) -> Void
   private let onNotice: @Sendable (FilesNotice) async -> Void
   private var shown: [String: Shown] = [:]
   private var removals: [String: Task<Void, Never>] = [:]
   private var hasCleared = false
+  private var telling: Task<Void, Never>?
 
   init(domains: any FinderDomains, clock: any Clock<Duration>, log: ConnectionLog? = nil,
-       shelf: @escaping ShelfMaker, onOff: @escaping @Sendable (_ id: String, _ isOff: Bool) async -> Void = { _, _ in },
+       shelf: @escaping ShelfMaker, onFacts: @escaping @Sendable (_ id: String, FilesFacts?) async -> Void = { _, _ in },
        onCopy: @escaping @Sendable (_ id: String, FileCopy) -> Void = { _, _ in }, onNotice: @escaping @Sendable (FilesNotice) async -> Void = { _ in }) {
     self.domains = domains
     self.clock = clock
     self.log = log
     makeShelf = shelf
-    self.onOff = onOff
+    self.onFacts = onFacts
     self.onCopy = onCopy
     self.onNotice = onNotice
   }
@@ -119,6 +123,7 @@ actor FinderDevices {
     }
     for (id, old) in shown where !wanted.contains(id) {
       shown[id] = nil
+      tellFacts(id)
       remove(id, old)
     }
     for device in devices {
@@ -141,6 +146,25 @@ actor FinderDevices {
     await shelf(id)?.serverStopped()
     await shelf(id)?.tryAgain()
   }
+  /// nothing: it isn't shown any more. One after the other, so that the last one stays.
+  private func tellFacts(_ id: String) {
+    let facts = shown[id]?.facts
+    telling = Task { [onFacts, earlier = telling] in
+      await earlier?.value
+      await onFacts(id, facts)
+    }
+  }
+  private func note(_ id: String, _ change: (inout FilesFacts) -> Void) {
+    guard var facts = shown[id]?.facts else { return }
+    change(&facts)
+    guard facts != shown[id]?.facts else { return }
+    shown[id]?.facts = facts
+    tellFacts(id)
+  }
+  func folder(of id: String) async -> URL? { await domains.folder(id: id) }
+  /// The user says that it is allowed or switched on there now.
+  func ask(_ id: String) async { await shelf(id)?.ask() }
+
   private func setTrouble(_ id: String, _ trouble: State?) {
     shown[id]?.trouble = trouble
     tell(id)
@@ -184,7 +208,8 @@ actor FinderDevices {
   }
 
   /// Never says anything about the files themselves.
-  private func note(_ event: FileEvent, _ name: String) async {
+  private func note(_ event: FileEvent, _ id: String, _ name: String) async {
+    if case .canChange(let canChange) = event { note(id) { $0.canChange = canChange } }
     switch event {
     case .canChange(true): await log?.add("files: the device can replace files in one step", device: name)
     case .canChange(false): await log?.add("files: the device can't replace files in one step, so they stay read-only", device: name)
@@ -225,10 +250,13 @@ actor FinderDevices {
     if shelf == nil {
       do { shelf = try await makeShelf(id, Signals(changed: { [domains] in await domains.signalChanges(id: id) }, recovered: { [weak self] in await self?.recovered(id) },
                                                  refused: { [weak self] problem in
-        if case .refused = problem { await self?.setTrouble(id, .forbidden) } else { await self?.setTrouble(id, .off) }
+        if case .refused(let reason) = problem {
+          await self?.note(id) { $0.reason = reason }
+          await self?.setTrouble(id, .forbidden)
+        } else { await self?.setTrouble(id, .off) }
       }, listed: { [log] onDevice, inFinder in
         await log?.add("files: a large folder took \(onDevice.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) on the device and \(inFinder.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))) in Finder", device: name)
-      }, copying: { [onCopy] in onCopy(id, $0) }, event: { [weak self] in await self?.note($0, name) })) } catch {
+      }, copying: { [onCopy] in onCopy(id, $0) }, event: { [weak self] in await self?.note($0, id, name) })) } catch {
         await log?.add("files: can't keep a list of them", device: name)
         return
       }
@@ -243,6 +271,7 @@ actor FinderDevices {
     for attempt in 1...Self.attempts {
       do {
         try await domains.add(id: id, name: name)
+        note(id) { $0.isRefusedByMac = false }
         await log?.add("files: added to Finder", device: name)
         return true
       } catch {
@@ -252,6 +281,7 @@ actor FinderDevices {
         if Task.isCancelled { return false }
       }
     }
+    note(id) { $0.isRefusedByMac = true }
     await log?.add("files: macOS doesn't allow them in Finder", device: name)
     return false
   }
@@ -266,7 +296,7 @@ actor FinderDevices {
       case .here:
         await domains.setAway(id: id, because: nil)
         await domains.setHidden(id: id, false)
-        await onOff(id, false)
+        note(id) { ($0.isOff, $0.reason) = (false, nil) }
         looking = Task { await shelf.connected() }
         serving = Task { [serving] in
           await serving?.value
@@ -277,7 +307,10 @@ actor FinderDevices {
         if state == .off { await domains.setHidden(id: id, true) }
         // Also when it is hidden: a window can still be open.
         await domains.setAway(id: id, because: state == .off ? "\(name): file access is off" : "\(name): allow file access there")
-        await onOff(id, state == .off)
+        note(id) { facts in
+          facts.isOff = state == .off
+          if state == .off { facts.reason = nil }
+        }
         // It doesn't say when it shares them again.
         asking = Task { [clock] in
           var tries = 0
@@ -304,12 +337,15 @@ actor FinderDevices {
       guard await domains.isEnabled(id: id) else {
         if !hasAsked { await log?.add("files: the extension is switched off in System Settings", device: name) }
         hasAsked = true
+        note(id) { ($0.extensionIsOff, $0.isServed) = (true, false) }
         try? await clock.sleep(for: .seconds(2))
         continue
       }
+      note(id) { $0.extensionIsOff = false }
       let hasWorked = Mutex(false)
-      do { try await domains.serve(id: id, from: shelf.source) { [domains] in
+      do { try await domains.serve(id: id, from: shelf.source) { [domains, weak self] in
         hasWorked.withLock { $0 = true }
+        await self?.note(id) { $0.isServed = true }
         await domains.signalRecovery(id: id)
       } } catch {
         await log?.add("files: can't reach the extension (\((error as NSError).domain) \((error as NSError).code))", device: name)
