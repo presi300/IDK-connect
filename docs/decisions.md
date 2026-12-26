@@ -208,6 +208,7 @@ Choices the plan or spec didn't settle, with what each costs if it is wrong.
 Known and left for later:
 
 - The test `oneAddressGetsOnlyAFewUnpairedConnections` ran out of time in 2 of 11 runs of all tests (2026-12-26), and in none of 12 by itself. Why isn't known.
+- Tests that run at the same time can disturb each other on a busy Mac. `overlappingAnnouncementsKeepTheSocket` and `hearsAnnouncements` get a port or a message of another test (seen in the latter), and `stoppingEndsAllOfIt`, `waitsForAConnectionBeingSetUp` and `anotherKeyIsRefusedBeforeThePasswordIsSent` failed now and then, probably because everything takes longer. `scripts/test --no-parallel` tells whether something is really wrong.
 - Copies made in Finder are read-only, because the phone's files are for now. Part 2 makes them writable, and then the copies are too. Saying so earlier would let apps save into files that can't be sent back.
 - While Finder prepares a copy, it shows no progress, although macOS has the numbers. The panel and the icon show it instead, for files that take longer than a second. They show it for each file by itself, because Finder asks for the next one only when the last one is there (seen in macOS's log). Another project (nicholas-lonsinger/kernova, issues 634 and 644) had the same on macOS 26. It published the progress for the file by itself too, never saw Finder use it, and took that out again.
 - If the phone leaves during a download, the error can take about 25 seconds instead of 15: a connection that was open already is tried once more.

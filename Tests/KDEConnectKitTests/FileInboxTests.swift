@@ -123,6 +123,9 @@ struct FileInboxTests {
     await big.discard()
     #expect(names(volume.appending(path: "Incoming")).isEmpty)
 
+    // On a busy Mac, the room is there only a moment later.
+    try await eventually("room again") { ((try? FileManager.default.attributesOfFileSystem(forPath: volume.path)[.systemFreeSize]) as? Int ?? 0) > 1_000_000 }
+
     // Fits here, but not there.
     let late = try await toVolume.begin(name: "late", size: nil)
     for _ in 0..<8 { try await late.write(ByteBuffer(repeating: 1, count: 1_000_000)) }

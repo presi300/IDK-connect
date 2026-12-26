@@ -55,6 +55,7 @@ final class FakeChannel: ByteChannel {
 }
 extension UInt32 { var bytes: [UInt8] { withUnsafeBytes(of: bigEndian) { Array($0) } } }
 
+@Suite(.timeLimit(.minutes(1)))
 struct SFTPClientTests {
   private func contents(_ client: SFTPClient, _ path: [UInt8]) async throws -> [UInt8] {
     let all = Mutex<[UInt8]>([])
@@ -378,6 +379,8 @@ struct SFTPClientTests {
   @Test func silenceEndsIt() async throws {
     let clock = ManualClock(), channel = FakeChannel(), client = try await channel.started(clock)
     let first = Task { try await client.status(of: [0x2F]) }
+    // Otherwise the second one can be asked before it.
+    try await eventually("asked once") { channel.requests(7).count == 1 }
     try await clock.waitForSleeper(.seconds(15))
     clock.advance(by: .seconds(14))
     let second = Task { try await client.status(of: [0x2F]) }
