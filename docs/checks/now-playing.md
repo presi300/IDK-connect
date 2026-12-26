@@ -5,11 +5,8 @@ Mac: macOS 26, arm64. Phone: Nothing Phone (2a), KDE Connect for Android.
 | Check | Expected | Result |
 |---|---|---|
 | Pausing TIDAL and a browser video, twice each | noticed at once | passed in the owner's test, 0.3 to 0.6 s before Return was pressed |
-| List of players on this Mac | playing and paused ones, without idle ones | passed, read only: Helium playing, TIDAL paused |
-| List on the device | the same apps, with title and artist | not run |
-| Play and pause a chosen app that isn't the last one used | only that one reacts | not run |
-| Two apps playing when a call comes | both pause, both go on | not run |
-| Fresh download on another Mac | the list works | not run |
+| All players in a list, each with its own buttons | the chosen app reacts | failed: macOS starts the current player instead. Taken out, see `docs/media-players.md` |
+| Title and artist on the device | those of what plays | not run |
 | Next song, or another app | the device follows | not run |
 | Pause on the Mac | the device shows the play button | not run |
 | Play and pause from the device | work, and the button is right | not run |

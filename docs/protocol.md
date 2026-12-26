@@ -359,10 +359,9 @@ The same `kdeconnect.mousepad.request`, sent to the phone. The phone needs "Mous
 - KDE's desktop app and the Android app read the same fields. `rate` can say how fast it plays. **[source]**
 - Once a player says `isPlaying: true`, the phone shows a media notification for it. If the computer also has a chosen sound output, the phone's volume keys may then change that. **[source]**
 - A `url` that starts with `http` makes the phone offer to go on watching there. IDK Connect doesn't send it. **[choice]**
-- IDK Connect lists each app that plays or has paused something, and sends the list again when one comes or goes. The device then asks about those that are new. If macOS doesn't say which apps there are, the Mac is the only player, and the media keys are used. **[choice]**
-- Players are told apart by name, so a second one with the same name gets a number. All of them have the Mac's volume. **[choice]**
+- IDK Connect shows the Mac as one player with the Mac's name, whichever app plays. It sends `Play` and `Pause` on only if they would change something, because macOS has one key for both. **[choice]**
 
-**On macOS,** no public interface says what other apps play. The private MediaRemote framework does, but since macOS 15.4 only to Apple's own programs. So a small library, `Helper/MediaHelper.m`, runs inside `/usr/bin/perl`, as other Mac apps do it too. It also passes on commands to a single app, with separate ones for play and pause. Pauses in TIDAL and in a browser were noticed within a fraction of a second (measured on macOS 26, 2026-12-25).
+**On macOS,** no public interface says what other apps play. The private MediaRemote framework does, but since macOS 15.4 only to Apple's own programs, so IDK Connect asks through `osascript`. Pauses in TIDAL and in a browser were noticed within a fraction of a second (measured on macOS 26, 2026-12-25). If that stops working, the Mac says that it doesn't know, as described above. Other players could be listed but not controlled, see [why the device sees only one player](media-players.md).
 
 ### Sound outputs
 

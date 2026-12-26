@@ -23,9 +23,8 @@ struct NoInput: InputSink {
   func discardTyping() {}
 }
 
-struct NoMedia: VolumeControl, SoundOutputs, MediaKeys, MacPlayers {
-  func updates() -> AsyncStream<[MacPlayer]> { AsyncStream { $0.yield([]) } }
-  func send(_ command: PlayerCommand, to app: String) async {}
+struct NoMedia: VolumeControl, SoundOutputs, MediaKeys, NowPlayingSource {
+  func updates() -> AsyncStream<MacPlayer?> { AsyncStream { $0.yield(nil) } }
   func outputs() async -> [SoundOutput] { [SoundOutput(id: "in", name: "Speakers", volume: 40, isMuted: false, isDefault: true)] }
   func setVolume(_ volume: Int, of id: String) async {}
   func setMuted(_ isMuted: Bool, _ id: String) async {}
@@ -208,7 +207,7 @@ actor NoDiscovery: Discovery {
   init(power: any PowerSource = FakeMacPower(), callObserver: (any CallObserver)? = nil, pauser: (any CallObserver)? = nil) throws {
     mac = try .generate(name: "Mac", type: .laptop, now: .now)
     let monitor = ClipboardMonitor(pasteboard: pasteboard, clock: ContinuousClock(), now: { Date() })
-    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), slides: slides, volume: NoMedia(), keys: NoMedia(), players: NoMedia(), power: power, calls: banners, muter: callObserver, pauser: pauser, log: log)
+    let features = Features(trust: trust, notifier: banners, presenter: banners, icons: icons, clipboard: monitor, permission: permission, input: NoInput(), slides: slides, volume: NoMedia(), keys: NoMedia(), nowPlaying: NoMedia(), power: power, calls: banners, muter: callObserver, pauser: pauser, log: log)
     let manager = ConnectionManager(
       identity: mac, trust: trust, discovery: discovery, listener: LinkListener(ports: 0...0, host: "127.0.0.1"), clock: ContinuousClock(),
       now: { Date() }, log: log, handlers: features.make, usualPhonePort: 1)
