@@ -104,6 +104,7 @@ private func message(_ id: Int64, in conversation: Int64 = 7, at time: Int64, ty
     model.sendDraft(to: seven)
     model.sendDraft(to: seven)
     model.setDraft("next", for: seven)
+    try await bench.soon("sent") { !bench.sent.withLock { $0.isEmpty } }
     try await Task.sleep(for: .milliseconds(50))
     #expect(bench.sent.withLock { $0.count } == 1)
     #expect(model.drafts[seven] == "next")
