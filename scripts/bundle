@@ -21,7 +21,7 @@ if [[ "$configuration" == release ]]; then
   # Otherwise the app would contain the names of this Mac's folders.
   for option in -Xcc -Xcxx; do flags+=("$option" "-fmacro-prefix-map=$PWD=."); done
 fi
-swift build -c "$configuration" --product IDKConnect ${flags[@]+"${flags[@]}"}
+for product in IDKConnect FinderExtension; do swift build -c "$configuration" --product "$product" ${flags[@]+"${flags[@]}"}; done
 app="build/IDK Connect.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
@@ -56,6 +56,20 @@ reader="$app/Contents/Frameworks/CoverReader.dylib"
 scripts/build-cover-reader "$reader"
 if [[ "$configuration" == release ]]; then strip -S "$reader" 2>/dev/null; fi
 codesign --force --sign "$identity" "$reader"
+
+# Shows devices in Finder. macOS runs it in a sandbox of its own, in the same version as the app.
+extension="$app/Contents/PlugIns/FinderExtension.appex"
+mkdir -p "$extension/Contents/MacOS"
+cp Resources/FinderExtension.plist "$extension/Contents/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion; do
+  plutil -insert "$key" -string "$(plutil -extract "$key" raw Resources/Info.plist)" "$extension/Contents/Info.plist"
+done
+plutil -lint -s "$extension/Contents/Info.plist"
+program="$extension/Contents/MacOS/FinderExtension"
+cp "$(swift build -c "$configuration" --show-bin-path)/FinderExtension" "$program"
+if [[ "$configuration" == release ]]; then strip -S "$program" 2>/dev/null; fi
+if otool -L "$program" | grep -q "@rpath/"; then echo "the extension needs a library that isn't in the bundle" >&2; exit 1; fi
+codesign --force --sign "$identity" --entitlements Resources/FinderExtension.entitlements "$extension"
 
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 for folder in .build/checkouts/*/ .build/checkouts/swift-nio/Sources/CNIOLLHTTP/; do

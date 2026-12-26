@@ -9,11 +9,25 @@ public struct CatalogItem: Sendable, Equatable {
   public let size: UInt64
   /// Seconds since 1970.
   public let modified: UInt32
+
+  public init(id: String, parent: String, name: String, kind: RemoteFile.Kind, size: UInt64, modified: UInt32) {
+    self.id = id
+    self.parent = parent
+    self.name = name
+    self.kind = kind
+    self.size = size
+    self.modified = modified
+  }
 }
 
 public struct Changes: Sendable, Equatable {
   public var changed: [CatalogItem] = []
   public var removed: [String] = []
+
+  public init(changed: [CatalogItem] = [], removed: [String] = []) {
+    self.changed = changed
+    self.removed = removed
+  }
   public var isEmpty: Bool { changed.isEmpty && removed.isEmpty }
 }
 
