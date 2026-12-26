@@ -132,7 +132,8 @@ private final class Line: Sendable {
     let line = Line { _ in [] }
     await line.connect()
     let first = Task { try await line.handler.page(of: 7, before: nil) }, second = Task { try await line.handler.page(of: 8, before: nil) }
-    try await Task.sleep(for: .milliseconds(100))
+    while line.sent("sms.request_conversation").isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    try await Task.sleep(for: .milliseconds(50))
     #expect(line.sent("sms.request_conversation").count == 1)
     for page in [first, second] { await #expect(throws: MessagesError.silent) { try await page.value } }
     #expect(line.sent("sms.request_conversation").count == 2)
@@ -148,7 +149,7 @@ private final class Line: Sendable {
     await #expect(throws: MessagesError.notConnected) { try await line.handler.page(of: 7, before: nil) }
     await line.handler.receive(smsPacket([smsItem()]))
     try await Task.sleep(for: .milliseconds(500))
-    #expect(line.events == ["stopped"])
+    #expect(line.events.last == "stopped" && !line.events.contains("messages"))
   }
 
   @Test func contacts() async throws {

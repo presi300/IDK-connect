@@ -5,8 +5,9 @@ struct ConversationView: View {
   let model: MessagesModel
   let target: MessageStore.Target
   @State private var isAtEnd = true
-  /// While older ones come in above, what the user reads stays in its place.
-  @State private var isGrowingUp = false
+  @State private var isAtTop = false
+  /// The row at the top. SwiftUI keeps it in its place when older ones come in above.
+  @State private var topRow: String?
 
   private var conversation: MessageStore.Conversation? { if case .conversation(let id) = target { model.store.conversation(id) } else { nil } }
   private var title: String {
@@ -50,11 +51,10 @@ struct ConversationView: View {
       LazyVStack(spacing: 6) {
         if let conversation, conversation.isLoaded, conversation.hasOlder {
           ProgressView().controlSize(.small).padding(8).accessibilityLabel("Loading older messages")
-            .task(id: conversation.messages.first?.id) {
-              isGrowingUp = true
+            .task(id: isAtTop ? conversation.messages.first?.id : nil) {
+              guard isAtTop, let first = conversation.messages.first else { return }
+              topRow = MessageRow.message(first, sender: nil).id
               await model.loadOlder()
-              try? await Task.sleep(for: .milliseconds(200))
-              isGrowingUp = false
             }
         }
         ForEach(rows) { row in
@@ -65,12 +65,27 @@ struct ConversationView: View {
           }
         }
       }
+      .scrollTargetLayout()
       .padding(16)
+    }
+    .scrollPosition(id: $topRow, anchor: .top)
+    .onChange(of: rows.last?.id) {
+      guard let last = rows.last else { return }
+      // What the user just sent is always shown, and new messages if the end was in sight.
+      let isMine = if case .outgoing = last { true } else { false }
+      guard isAtEnd || isMine else { return }
+      topRow = last.id
+      // Only once, not whenever something changes from now on.
+      Task {
+        try? await Task.sleep(for: .milliseconds(50))
+        if topRow == last.id { topRow = nil }
+      }
     }
     .defaultScrollAnchor(.bottom)
     .defaultScrollAnchor(.top, for: .alignment)
-    .defaultScrollAnchor(isAtEnd || isGrowingUp ? .bottom : .top, for: .sizeChanges)
+    .defaultScrollAnchor(isAtEnd ? .bottom : .top, for: .sizeChanges)
     .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 40 } action: { isAtEnd = $1 }
+    .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.minY < 60 } action: { isAtTop = $1 }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 

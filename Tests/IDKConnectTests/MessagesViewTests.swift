@@ -58,6 +58,75 @@ private func text(_ id: Int64, in conversation: Int64 = 7, at time: Int64, type:
     #expect(MessageText.label(title: "Ann", text: "Hi", time: "12:40", isUnread: true, hasProblem: true) == "unread, Ann, a message wasn't sent or confirmed, Hi, 12:40")
   }
 
+  /// In a window that is never shown. The keys go to it alone, not to this Mac.
+  @Test func keysAndScrolling() async throws {
+    let base: Int64 = 1_700_000_000_123, all = (0..<150).map { text($0, at: base + $0 * 1000, "Message number \($0)") }
+    let model = MessagesModel(deviceID: "a", deviceName: "Phone") { _, _, _ in }
+    model.connected(MessagesLine(page: { _, before in Array(all.filter { $0.id.time <= before ?? .max }.suffix(50)) }, file: { _ in [] }, askAgain: {}))
+    model.handle(.messages([all.last!]))
+    model.select(.conversation(7))
+    let window = MessagesWindow(model: model).window
+    let content = try #require(window.contentView)
+    func views<V: NSView>(_ type: V.Type, in view: NSView) -> [V] { (view as? V).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) } }
+    func soon(_ what: Comment, _ condition: () -> Bool) async throws {
+      for _ in 0..<1000 { content.layoutSubtreeIfNeeded(); if condition() { return }; try await Task.sleep(for: .milliseconds(10)) }
+      try #require(Bool(false), what)
+    }
+    func scroll() -> NSScrollView? { views(NSScrollView.self, in: content).max { $0.contentView.bounds.width < $1.contentView.bounds.width } }
+    try await soon("loaded") { (scroll()?.documentView?.frame.height ?? 0) > 1000 }
+    try await Task.sleep(for: .milliseconds(300))
+    func fromTheEnd() -> CGFloat { guard let scroll = scroll(), let document = scroll.documentView else { return -1 }; return document.frame.height - scroll.contentView.bounds.maxY }
+    #expect(abs(fromTheEnd()) < 60, "\(fromTheEnd())")
+    #expect(model.store.conversation(7)?.messages.count == 50)
+
+    var field: NSTextView? { window.firstResponder as? NSTextView }
+    // The window isn't in front, so SwiftUI may not put the cursor there by itself.
+    try await soon("the field") {
+      if field == nil, let text = views(NSTextField.self, in: content).last(where: \.isEditable) { window.makeFirstResponder(text) }
+      return field != nil
+    }
+    func press(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
+      window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                     characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+    }
+    field?.insertText("Hi", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try await soon("typed") { model.drafts[.conversation(7)] == "Hi" }
+    try press("\r", 36, .option)
+    try await soon("a new line") { model.drafts[.conversation(7)]?.hasPrefix("Hi\n") == true }
+    field?.insertText("there", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try await soon("typed") { model.drafts[.conversation(7)] == "Hi\nthere" }
+    try press("\r", 36)
+    try await soon("sent") { model.store.outgoing.map(\.text) == ["Hi\nthere"] }
+    try await soon("cleared") { field?.string == "" }
+    #expect(model.drafts.isEmpty)
+
+    // New ones show at once if the user is at the end.
+    func arrive(_ id: Int64) async throws {
+      model.handle(.messages([text(id, at: base + id * 1000, "New\nand\ntall")]))
+      try await Task.sleep(for: .milliseconds(200))
+      content.layoutSubtreeIfNeeded()
+    }
+    for id in 200...203 as ClosedRange<Int64> { try await arrive(id) }
+    #expect(abs(fromTheEnd()) < 60, "\(fromTheEnd())")
+    let place = try #require(scroll()).contentView
+    place.scroll(to: NSPoint(x: 0, y: place.bounds.minY - 400))
+    try #require(scroll()).reflectScrolledClipView(place)
+    try await Task.sleep(for: .milliseconds(100))
+    let before = place.bounds.minY
+    try await arrive(204)
+    #expect(abs(place.bounds.minY - before) < 5, "\(before) to \(place.bounds.minY)")
+
+    // Older ones come in above, and what was at the top stays there.
+    let view = try #require(scroll())
+    view.contentView.scroll(to: .zero)
+    view.reflectScrolledClipView(view.contentView)
+    try await soon("older ones") { (model.store.conversation(7)?.messages.count ?? 0) >= 104 }
+    try await Task.sleep(for: .milliseconds(400))
+    content.layoutSubtreeIfNeeded()
+    #expect(view.contentView.bounds.minY > 500, "\(view.contentView.bounds.minY) of \(view.documentView?.frame.height ?? 0)")
+    #expect(model.store.conversation(7)?.messages.count == 104)
+  }
+
   @Test func theWindowIsNeverKept() {
     let window = MessagesWindow(model: MessagesModel(deviceID: "a", deviceName: "Phone") { _, _, _ in })
     #expect(!window.window.isRestorable && window.window.title == "Messages: Phone")
