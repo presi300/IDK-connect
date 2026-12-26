@@ -67,11 +67,10 @@ What can be missing, and what the user reads:
 
 | Situation | Line |
 |---|---|
-| The phone answers nothing | "Allow KDE Connect to read text messages on <device>." with Try Again |
+| The phone answers nothing | "<device> sent no messages. If it has some, allow KDE Connect to read them there." with Try Again |
 | Contacts aren't allowed | "Names are missing. Allow KDE Connect to share contacts on <device>." Messages work all the same |
-| There are no messages | "No messages yet." |
 
-The phone never says that a permission is missing, so silence for 10 seconds is the only sign. **[call]**
+The phone never says that a permission is missing, and with no messages at all it is silent too. So silence for 10 seconds is the only sign. **[call]**
 
 ## Rules for sending
 
