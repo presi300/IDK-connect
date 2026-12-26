@@ -1,6 +1,6 @@
 # The phone's files in Finder
 
-Date: 2026-12-26. Status: waiting for the owner's approval. Adds to the [version 1 design](2026-12-24-idk-connect-mac-design.md), whose priorities and rules still apply.
+Date: 2026-12-26. Status: approved by the owner on 2026-12-26. Adds to the [version 1 design](2026-12-24-idk-connect-mac-design.md), whose priorities and rules still apply.
 
 Lines marked **[call]** are the builder's choice. What is said about the phone comes from reading its app's current source, and what is said about Finder from Apple's headers, unless marked **[tried]**.
 
