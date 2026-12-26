@@ -114,7 +114,7 @@ An update must never leave a moment without the app. Whether the installed updat
 ## Tests
 
 - **SFTP:** against macOS's own `/usr/libexec/sftp-server` in a temporary folder, plus a fake server for errors, wrong sizes, nonsense and breaking off at every step.
-- **SSH:** against `/usr/sbin/sshd`, started by the test on this Mac only, with temporary keys: right key, wrong key, wrong password, not answering.
+- **SSH:** against a small server that the test plays with Apple's SSH library, which isn't part of the app: right key, wrong key, wrong password, not answering. RSA keys against `/usr/sbin/sshd`, started by the test on this Mac only, with temporary keys. It lets nobody in when it runs without admin rights, but shows its key first.
 - **The extension's logic** (IDs, conflicts, what Finder is told) sits in ordinary code and is tested without Finder.
 - **Nothing in the tests** touches the real phone, Finder's sidebar or the user's SSH files.
 - **Losing the connection** at every step of sending and replacing, with the check that one complete version of the file is always left.

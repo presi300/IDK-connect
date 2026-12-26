@@ -6,7 +6,7 @@
 
 **Architecture:** `KDEConnectKit` gets the connection (an SFTP client over macOS's `ssh`), the lasting IDs and one `FileService` that answers what Finder asks. A thin, sandboxed File Provider extension passes Finder's questions to the app over XPC. All rules sit in `KDEConnectKit`, so they are tested without Finder.
 
-**Tech Stack:** As before, plus `/usr/bin/ssh`, SQLite from macOS, FileProvider, NSXPCConnection. For tests only: `swift-nio-ssh` 0.9.1.
+**Tech Stack:** As before, plus `/usr/bin/ssh`, SQLite from macOS, FileProvider, NSXPCConnection. For tests only: `swift-nio-ssh` 0.15.5.
 
 **Spec:** `docs/superpowers/specs/2026-12-26-phone-files-design.md`. Part 2 (sending, renaming, deleting, the guide in Settings, release as 0.9) gets its own plan after this part's trial.
 
@@ -159,7 +159,7 @@ public enum SFTPError: Error, Equatable { case noSuchFile, noPermission, failed(
 
 ### Task 4: The encrypted connection
 
-**Files:** Create `SSHHostKey.swift`, `SSHChannel.swift`, `Resources/ssh-password`, `Tests/…/FilePhone.swift`, `SSHChannelTests.swift`; modify `Package.swift` (tests only: `swift-nio-ssh`, exact 0.9.1), `scripts/bundle` (copies `ssh-password`, mode 755), the spec's section "Tests".
+**Files:** Create `SSHHostKey.swift`, `SSHChannel.swift`, `Resources/ssh-password`, `Tests/…/FilePhone.swift`, `SSHChannelTests.swift`; modify `Package.swift` (tests only: `swift-nio-ssh`, from 0.15.5), `scripts/bundle` (copies `ssh-password`, mode 755), the spec's section "Tests".
 
 **Interfaces, produces:**
 

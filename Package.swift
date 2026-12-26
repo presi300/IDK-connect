@@ -15,6 +15,8 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-certificates.git", from: "1.23.1"),
     .package(url: "https://github.com/apple/swift-crypto.git", "4.0.0"..<"6.0.0"),
     .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.11.1"),
+    // Only plays the device in tests. The app uses macOS's own ssh.
+    .package(url: "https://github.com/apple/swift-nio-ssh.git", from: "0.15.5"),
   ],
   targets: [
     .target(
@@ -44,6 +46,7 @@ let package = Package(
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOEmbedded", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "NIOSSH", package: "swift-nio-ssh"),
         .product(name: "X509", package: "swift-certificates"),
         .product(name: "Crypto", package: "swift-crypto"),
       ]),

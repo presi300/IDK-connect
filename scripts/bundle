@@ -27,6 +27,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+install -m 755 Resources/ssh-password "$app/Contents/Resources/ssh-password"
 cp "$(swift build -c "$configuration" --show-bin-path)/IDKConnect" "$app/Contents/MacOS/IDKConnect"
 binary="$app/Contents/MacOS/IDKConnect"
 # These notes for debuggers name folders too. The names of functions stay, for crash reports.
@@ -58,6 +59,8 @@ codesign --force --sign "$identity" "$reader"
 
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 for folder in .build/checkouts/*/ .build/checkouts/swift-nio/Sources/CNIOLLHTTP/; do
+  # Only the tests use it.
+  if [[ "$folder" == */swift-nio-ssh/ ]]; then continue; fi
   for file in "$folder"LICENSE* "$folder"NOTICE*; do
     if [[ -f "$file" ]]; then printf '\n======== %s ========\n\n' "${file#.build/checkouts/}"; cat "$file"; fi
   done
