@@ -3,8 +3,8 @@ const tries = {
   file: { to: "phone", mac: ["Sent", "holiday.jpg"], phone: ["Saved", "holiday.jpg"], says: "Drop a file on the menu bar icon, and it's on your phone." },
   text: { to: "phone", mac: ["You", "On my way!"], phone: ["Ann", "Where are you?"], says: "Read and answer texts in their own window on the Mac." },
   copy: { to: "mac", mac: ["Pasted", "48 Station Road"], phone: ["Copied", "48 Station Road"], says: "Share the clipboard from your phone, and paste on the Mac." },
-  ring: { to: "phone", mac: ["Ringing", "your phone"], phone: ["Here!", ""], says: "Make the phone ring from the Mac. It works the other way round, too." },
-  call: { to: "mac", mac: ["Ann is calling", "Sound is muted"], phone: ["Ann", "is calling"], says: "See who's calling. If you like, the Mac goes quiet by itself." },
+  ring: { to: "phone", mac: ["Ringing", "your phone"], phone: ["Here!", ""], says: "No more wondering where your phone is, just ring it!" },
+  call: { to: "mac", mac: ["Ann is calling", "Sound is muted"], phone: ["Ann", "is calling"], says: "See who's calling. Your Mac can even go quiet by itself." },
 }
 const demo = document.getElementById("demo"), parcel = demo.querySelector(".parcel"), says = demo.querySelector(".says")
 const buttons = [...demo.querySelectorAll("button")]

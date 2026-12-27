@@ -23,10 +23,10 @@
 
   <section class="hero wrap" aria-labelledby="title">
     <h1 id="title">Your phone and your Mac, actually connected</h1>
-    <p class="lead">A native Mac app that works with KDE Connect on Android. When it can't connect, it tells you why.</p>
+    <p class="lead">A native Mac app that works with KDE Connect.</p>
     <p class="get">
       <a class="button" href="https://github.com/presi300/IDK-connect/releases/latest">Download for Mac</a>
-      <span>Free, for macOS 15 or later on Apple silicon. Still a test version.</span>
+      <span>Free, requires macOS 15 or later on Apple silicon.</span>
     </p>
 
     <div class="demo" id="demo">
@@ -51,8 +51,7 @@
   <section class="wrap part panel">
     <div class="words">
       <h2>Everything is one click away in the menu bar</h2>
-      <p>The panel shows whether your phone is connected, how full its battery is, what it's playing and what it wants to tell you. Reply to a notification right there.</p>
-      <p>It follows your Mac's accent color, dark mode, keyboard and VoiceOver, because it's a real Mac app.</p>
+      <p>Check your phone's status and notifications, and control your media, all with one click.</p>
     </div>
     <picture class="window">
       <source srcset="panel-dark.png" media="(prefers-color-scheme: dark)">
@@ -62,9 +61,8 @@
 
   <section class="wrap part texts">
     <div class="words">
-      <h2>Text from a real keyboard</h2>
-      <p>Your conversations get a window of their own, with names and photos from your phone's contacts. They're never saved on the Mac.</p>
-      <p>It covers SMS and pictures you receive. RCS, chat apps and answering groups aren't possible yet.</p>
+      <h2>Keep up with your messages</h2>
+      <p>All your SMS messages, now available in a convenient window. No iMessage jank required!</p>
     </div>
     <picture class="window">
       <source srcset="messages-dark.png" media="(prefers-color-scheme: dark)">
@@ -75,7 +73,7 @@
   <section class="wrap part finder">
     <div class="words">
       <h2>Your phone's files, in Finder</h2>
-      <p>Your phone appears in the sidebar like any other place. Open, copy, change, rename and delete its files there, with nothing extra to install.</p>
+      <p>Your pictures, videos and everything else on your phone, all accessible straight from Finder.</p>
       <p>Deleting is final, because the phone has no trash. Finder asks first.</p>
     </div>
     <div class="files" role="img" aria-label="A Finder window with a phone in the sidebar and its folders beside it.">
@@ -87,19 +85,19 @@
   <section class="wrap more" aria-labelledby="more">
     <h2 id="more">And the rest of it</h2>
     <dl>
-      <div><dt>Control the phone from the Mac</dt><dd>Use the Mac's trackpad and keyboard on an Android device.</dd></div>
-      <div><dt>Control the Mac from the phone</dt><dd>The phone becomes a trackpad, a keyboard and a presentation remote with a pointer.</dd></div>
-      <div><dt>Music, both ways</dt><dd>See and control what's playing on either one, with covers and the volume of each sound output.</dd></div>
-      <div><dt>Quiet during calls</dt><dd>The Mac can mute itself or pause its music when the phone rings.</dd></div>
-      <div><dt>Shortcuts and commands</dt><dd>Start the ones you choose on the Mac from the phone.</dd></div>
-      <div><dt>Battery and signal</dt><dd>See the phone's on the Mac, and the Mac's battery on the phone.</dd></div>
+      <div><dt>Control your phone</dt><dd>Use your Mac's trackpad and keyboard on your Android device.</dd></div>
+      <div><dt>Control your Mac</dt><dd>Use your phone as a trackpad, presentation remote or gyro mouse.</dd></div>
+      <div><dt>Music, both ways</dt><dd>See and control what's playing on either one, with covers and volume control.</dd></div>
+      <div><dt>Quiet during calls</dt><dd>Your Mac can mute itself or pause your music when your phone rings.</dd></div>
+      <div><dt>Shortcuts and commands</dt><dd>You can do literally <em>anything</em>. Use with caution!</dd></div>
+      <div><dt>Battery and signal</dt><dd>No more getting up to check on your phone's battery. It's right there in the menu bar.</dd></div>
     </dl>
   </section>
 
   <section class="install" id="install" aria-labelledby="how">
     <div class="wrap">
       <h2 id="how">Install it</h2>
-      <p class="lead">macOS blocks the app the first time, because Apple hasn't checked it. That check needs a paid developer account.</p>
+      <p class="lead">macOS blocks the app the first time, because Apple hasn't checked it. Sorry bro, I ain't paying $99/year 🙏</p>
       <ol>
         <li><h3>Get KDE Connect on your phone</h3><p>It's free on <a href="https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp">Google Play</a> and <a href="https://f-droid.org/packages/org.kde.kdeconnect_tp/">F-Droid</a>.</p></li>
         <li><h3>Open the disk image</h3><p><a href="https://github.com/presi300/IDK-connect/releases/latest">Download it</a>, drag IDK Connect into Applications and open it from there. If you have the official KDE Connect app on your Mac, quit that first.</p></li>
@@ -112,10 +110,12 @@
   <section class="wrap facts" aria-labelledby="facts">
     <h2 id="facts">Before you decide</h2>
     <ul>
-      <li><strong>It stays on your network.</strong> There's no account and no server in between. Once a day the app asks GitHub for a new version, and you can switch that off.</li>
-      <li><strong>It's young.</strong> So far it's been tested with one Android phone, on macOS 26. Other devices running KDE Connect should work, but nobody has tried them yet.</li>
+      <li><strong>Fully local.</strong> There's no account and no server in between.</li>
+      <li><strong>Beta software.</strong> So far it's been tested with one Android phone, on macOS 26. Other devices running KDE Connect should work, but nobody has tried them yet.</li>
+      <li><strong>AI disclosure.</strong> This app makes heavy use of AI-generated code.</li>
       <li><strong>You can read all of it.</strong> The code is on <a href="https://github.com/presi300/IDK-connect">GitHub</a>, with <a href="https://github.com/presi300/IDK-connect/blob/main/docs/protocol.md">notes on how KDE Connect's protocol works</a>.</li>
       <li><strong>Something broken?</strong> <a href="https://github.com/presi300/IDK-connect/issues">Open an issue</a> and say what you saw.</li>
+      <li><strong>Do not send bug reports regarding this app to KDE.</strong></li>
     </ul>
   </section>
 </main>
