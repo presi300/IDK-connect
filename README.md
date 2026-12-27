@@ -28,8 +28,6 @@
 - **Shortcuts and commands:** start the ones you choose on the Mac from your phone.
 - **Battery, signal and ringing:** check on your phone, or find it.
 
-When it can't connect, it tells you why.
-
 ## Install
 
 You need a Mac with Apple silicon and macOS 15 or later, and KDE Connect on your phone, from [Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/).
@@ -46,7 +44,7 @@ You need a Mac with Apple silicon and macOS 15 or later, and KDE Connect on your
 
 - **It's a beta.** So far it's been tested with one Android phone, on macOS 26. Other devices running KDE Connect should work, but nobody has tried them yet.
 - **It makes heavy use of AI-generated code.**
-- **There's no account and no server in between.** Once a day the app asks GitHub for a new version, and installs it only if you agree. GitHub sees your IP address and your version, but nothing about your devices. You can switch this off in Settings.
+- **There's no account and no server in between.** The app checks Github for automatic updates once a day. GitHub sees your IP address and your version, but nothing about your devices. You can switch this off in Settings.
 - **Deleting your phone's files in Finder is final.** The phone has no trash. Finder asks first.
 - **It can't do everything.** RCS and chat apps don't show up in the messages window, and your Mac's notifications aren't sent to your phone.
 
@@ -58,7 +56,7 @@ IDK Connect isn't made by or connected to KDE, so please don't send them bug rep
 
 ## Support KDE
 
-IDK Connect only works because KDE made [KDE Connect](https://kdeconnect.kde.org/), free and open for everyone. If you find it useful, please [donate to KDE](https://kde.org/donate/).
+IDK Connect only works because of [KDE Connect](https://kdeconnect.kde.org/), free and open for everyone. If you find it useful, please [donate to KDE](https://kde.org/donate/).
 
 ## For developers
 
