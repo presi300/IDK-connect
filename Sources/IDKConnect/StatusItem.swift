@@ -14,7 +14,7 @@ import SwiftUI
     self.model = model
     self.onOpen = onOpen
     super.init()
-    let content = NSHostingController(rootView: PanelView(model: model))
+    let content = NSHostingController(rootView: PanelView(model: model).pinnedToTop())
     content.sizingOptions = .preferredContentSize
     popover.contentViewController = content
     popover.behavior = .transient

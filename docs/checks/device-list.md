@@ -1,8 +1,10 @@
 # Choosing a device in the panel (0.10.1)
 
-Only tried with simulated devices so far, as the owner has one device to pair at the moment.
+The list has only been tried with simulated devices so far, as the owner has one device to pair at the moment.
 
 - [ ] With one device: its icon is beside the name, and the name can't be clicked.
 - [ ] With two: a click on the name opens the list, a click on a device shows it and closes the list.
+- [ ] The panel grows and shrinks smoothly with the list. With "Reduce motion" it changes at once.
 - [ ] Arrow keys and Return choose. Esc closes the list, and once more the panel.
 - [ ] A laptop or desktop computer running KDE Connect has the right icon and drawing.
+- [ ] The main button has the Mac's accent color, and changes with it while the app runs. "Multicolor" makes it green.

@@ -97,6 +97,23 @@ struct DeviceListTests {
     #expect(closed == 1)
   }
 
+  @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) func thePanelGrowsSmoothly() async throws {
+    let model = try model(three), hosted = try await Hosted(PanelView(model: model))
+    let closed = hosted.height
+    for isOpen in [true, false] {
+      let before = hosted.height
+      model.isChoosingDevice = isOpen
+      var heights: [CGFloat] = []
+      for _ in 0..<60 {
+        try await Task.sleep(for: .milliseconds(10))
+        heights.append(hosted.height)
+      }
+      let after = try #require(heights.last), between = heights.filter { $0 > min(before, after) + 5 && $0 < max(before, after) - 5 }
+      #expect(isOpen ? after > closed + 100 : after == closed)
+      #expect(!between.isEmpty, "it jumped")
+    }
+  }
+
   @Test func manyDevicesScroll() async throws {
     let model = try model((0..<30).map { device("\($0)", "Device \($0)", .phone) })
     model.isChoosingDevice = true

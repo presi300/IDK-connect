@@ -7,7 +7,7 @@ struct DeviceHeader: View {
   let device: DeviceSnapshot
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         if model.pairedDevices.count > 1 {
           Button { model.isChoosingDevice.toggle() } label: { title(hasList: true) }
@@ -25,7 +25,14 @@ struct DeviceHeader: View {
         }
         .fixedSize()
       }
-      if model.isChoosingDevice { DeviceList(model: model, shown: device.id) }
+      if model.pairedDevices.count > 1 {
+        // Always there, as something that is taken away can't fold up.
+        Folding(part: model.isChoosingDevice ? 1 : 0) { DeviceList(model: model, shown: device.id).padding(.top, 10) }
+          .clipShape(.rect.inset(by: -8))
+          .opacity(model.isChoosingDevice ? 1 : 0)
+          .disabled(!model.isChoosingDevice)
+          .accessibilityHidden(!model.isChoosingDevice)
+      }
     }
   }
 
@@ -45,6 +52,7 @@ struct DeviceHeader: View {
         Text(status).foregroundStyle(device.connection == .connected ? Color.link : .quiet)
       }
     }
+    .contentTransition(.identity)
     .contentShape(.rect)
   }
 
@@ -55,6 +63,24 @@ struct DeviceHeader: View {
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Battery \(battery.percent)%\(battery.charging ? ", charging" : "")")
+  }
+}
+
+/// As much of the height of its content as is unfolded. The panel grows and shrinks with it.
+private struct Folding: Layout {
+  var part: CGFloat
+  var animatableData: CGFloat {
+    get { part }
+    set { part = newValue }
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+    return CGSize(width: size.width, height: size.height * max(0, part))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
   }
 }
 
@@ -76,7 +102,7 @@ private struct DeviceList: View {
     }
     // The icons stay in line with the one above.
     .padding(.horizontal, -8)
-    .focusable()
+    .focusable(model.isChoosingDevice)
     .focused($hasKeys)
     .focusEffectDisabled()
     .onKeyPress(.downArrow) { move(1) }
@@ -85,7 +111,10 @@ private struct DeviceList: View {
       model.selectedID = marked ?? shown
       return .handled
     }
-    .onAppear { hasKeys = true }
+    .onChange(of: model.isChoosingDevice, initial: true) {
+      marked = nil
+      hasKeys = model.isChoosingDevice
+    }
   }
 
   private func row(_ device: DeviceSnapshot) -> some View {

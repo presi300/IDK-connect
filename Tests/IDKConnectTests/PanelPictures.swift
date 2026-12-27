@@ -185,6 +185,25 @@ struct PanelPictures {
     }
   }
 
+  /// The panel in some of the accent colors that macOS has.
+  @Test func drawAccents() async throws {
+    let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["IDK_PICTURES"]))
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let model = try #require(try await states().first { $0.0 == "sending" }?.1), chosen = Accent.shared.choice
+    defer {
+      Accent.shared.choice = chosen
+      Accent.shared.update()
+    }
+    for (name, color) in [("own", nil), ("red", NSColor.systemRed), ("yellow", .systemYellow), ("blue", .systemBlue), ("purple", .systemPurple), ("graphite", .systemGray)] {
+      Accent.shared.choice = { color }
+      Accent.shared.update()
+      for dark in [false, true] {
+        let panel = PanelView(model: model).background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 14)).padding(12).background(dark ? Color.black : Color.gray)
+        try draw(panel, dark: dark, to: folder.appending(path: "accent-\(dark ? "dark" : "light")-\(name).png"))
+      }
+    }
+  }
+
   /// With everything that can go wrong in the settings.
   func troubled() throws -> AppModel {
     let model = try model([phone { $0.remoteInput = true }])

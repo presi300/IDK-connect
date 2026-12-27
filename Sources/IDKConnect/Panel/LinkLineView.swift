@@ -11,9 +11,10 @@ struct LinkLineView: View {
 
   var body: some View {
     drawing
-      .id(kind)
+      .id([AnyHashable(kind), AnyHashable(type)])
       .transition(.opacity)
       .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: kind)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: type)
       // The panel's width inside its padding. Fixed, or it would shrink when height is short.
       .frame(width: 304, height: 304 * 64 / 296)
       .accessibilityElement()

@@ -6,36 +6,45 @@ struct DeviceView: View {
   let model: AppModel
   let device: DeviceSnapshot
   @State private var isEnteringAddress = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       LinkLineView(state: LinkLineState(device, transfers: transfers, copies: model.copies[device.id].flatMap { $0.isShown ? $0 : nil }, isDropping: model.isDraggingOver), type: device.type, battery: device.connection == .connected ? device.battery?.percent : nil)
       DeviceHeader(model: model, device: device)
-      if let call = device.call { CallView(model: model, device: device, call: call) }
-      if model.isMutedForCall { MutedView(model: model) }
-      if let replacement = model.replacement, replacement.new.id == device.id { ReplaceView(model: model, old: replacement.old) }
-      if model.offer?.id == device.id { OfferView(model: model, device: device) }
-      if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
-      ForEach(model.unsentReplies.filter { $0.deviceID == device.id }) { UnsentReplyView(model: model, reply: $0) }
-      ForEach(transfers) { TransferView(model: model, transfer: $0) }
-      if let copies = model.copies[device.id], copies.isShown { CopiesView(copies: copies) }
-      switch device.connection {
-      case .connected:
-        actions
-        if let player = device.media { NowPlayingView(player: player) { model.control($0, player.name, on: device) } }
-        if !device.notifications.isEmpty { NotificationsView(model: model, device: device) }
-      case .connecting:
-        result
-        tryAgain
-      case .disconnected(let diagnosis):
-        // Something may just have failed because the phone went away.
-        result
-        DiagnosisView(diagnosis: diagnosis)
-        tryAgain
-      }
-      if device.connection != .connected, let new = model.newDevices.first(where: { $0.likelyReinstallOf == device.id }) {
-        ReinstallView(model: model, device: new)
-      }
+      // What belongs to one device never goes on for another. Changed at once: two sets of buttons on top of each other look broken.
+      VStack(alignment: .leading, spacing: 16) { details }.id(device.id).transition(.identity)
+    }
+    // Opening and closing the list, and changing to the device chosen in it.
+    .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: model.isChoosingDevice)
+    .onChange(of: device.id) { isEnteringAddress = false }
+  }
+
+  @ViewBuilder private var details: some View {
+    if let call = device.call { CallView(model: model, device: device, call: call) }
+    if model.isMutedForCall { MutedView(model: model) }
+    if let replacement = model.replacement, replacement.new.id == device.id { ReplaceView(model: model, old: replacement.old) }
+    if model.offer?.id == device.id { OfferView(model: model, device: device) }
+    if model.permissionIsMissing, device.usesInput { MissingPermissionView().buttonStyle(PanelButtonStyle()) }
+    ForEach(model.unsentReplies.filter { $0.deviceID == device.id }) { UnsentReplyView(model: model, reply: $0) }
+    ForEach(transfers) { TransferView(model: model, transfer: $0) }
+    if let copies = model.copies[device.id], copies.isShown { CopiesView(copies: copies) }
+    switch device.connection {
+    case .connected:
+      actions
+      if let player = device.media { NowPlayingView(player: player) { model.control($0, player.name, on: device) } }
+      if !device.notifications.isEmpty { NotificationsView(model: model, device: device) }
+    case .connecting:
+      result
+      tryAgain
+    case .disconnected(let diagnosis):
+      // Something may just have failed because the phone went away.
+      result
+      DiagnosisView(diagnosis: diagnosis)
+      tryAgain
+    }
+    if device.connection != .connected, let new = model.newDevices.first(where: { $0.likelyReinstallOf == device.id }) {
+      ReinstallView(model: model, device: new)
     }
   }
 

@@ -11,7 +11,7 @@ import SwiftUI
   /// For what has text on it.
   private(set) var fill = Color.link
   private(set) var onFill = Color.onLink
-  @ObservationIgnored private let choice: () -> NSColor?
+  @ObservationIgnored var choice: () -> NSColor?
 
   /// Nothing for "Multicolor", which leaves the color to each app.
   private static var chosen: NSColor? {

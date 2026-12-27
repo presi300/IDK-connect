@@ -1,2 +1,3 @@
 - With more than one device paired, a click on the device's name in the panel opens a list of all of them, with their icon, status and battery level.
 - The panel shows whether a device is a phone, tablet, laptop, desktop computer or TV. The drawing at the top used to be a phone for all of them.
+- Buttons, links and your own messages use the accent color chosen in System Settings. With "Multicolor" they stay green, and so does everything that shows a working connection.

@@ -1,6 +1,11 @@
 import KDEConnectKit
 import SwiftUI
 
+extension View {
+  /// The popover is a moment behind when its content changes size. Without this, the content would be in its middle then, and seem to jump.
+  func pinnedToTop() -> some View { frame(minHeight: 0, maxHeight: .infinity, alignment: .top) }
+}
+
 /// The panel under the menu bar icon.
 struct PanelView: View {
   let model: AppModel
@@ -42,7 +47,7 @@ struct PanelView: View {
       case .welcome: WelcomeView(model: model)
       case .addDevice: AddDeviceView(model: model)
       case .pairing(let device): PairingView(model: model, device: device).id(device.id)
-      case .device(let device): DeviceView(model: model, device: device).id(device.id)
+      case .device(let device): DeviceView(model: model, device: device)
       }
       if model.hasSeenWelcome {
         Divider()
