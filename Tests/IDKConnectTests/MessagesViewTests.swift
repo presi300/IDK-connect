@@ -319,3 +319,44 @@ private enum MacPicture {
     }
   }
 }
+
+/// The window as the website shows it:
+///   IDK_WEBSITE=site scripts/test --filter Website
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["IDK_WEBSITE"] != nil)) struct WebsiteMessagesPicture {
+  @Test func draw() async throws {
+    let now = Packet.currentID(), photo = try #require(MacPicture.sunset()), chosen = Accent.shared.choice
+    defer { Accent.shared.choice = chosen; Accent.shared.update() }
+    Accent.shared.choice = { .systemPurple }
+    Accent.shared.update()
+    // From the range kept free for films and books.
+    let number = "+447700900123"
+    let ann = [
+      text(1, at: now - 5_000_123, from: [number], "Do you want to come over on Saturday? We found the old projector."),
+      text(2, at: now - 4_900_123, type: 2, from: [number], "Yes! Shall I bring anything?"),
+      text(3, at: now - 600_123, from: [number], "Just yourself. This was the view last time:"), text(4, at: now - 590_123, from: [number], "", picture: true, preview: photo),
+      text(5, at: now - 400_123, type: 2, from: [number], "Looks great, see you then")]
+    let others = [("Bo Example", "Did the parcel arrive?"), ("Cleo Example", "Thanks, that worked"), ("Dentist", "Your appointment is on Tuesday at 14:30."), ("Library", "Two books are due this week."), ("Finn Example", "On the train now")]
+      .enumerated().map { text(1, in: 20 + Int64($0.offset), at: now - 9_000_123 - Int64($0.offset) * 70_000_000, unread: $0.offset == 0, from: [$0.element.0], $0.element.1) }
+    let model = MessagesModel(deviceID: "a", deviceName: "My phone") { _, _, _ in }
+    model.connected(MessagesLine(page: { id, _ in id == 7 ? ann : [] }, file: { _ in Array(photo) }, askAgain: {}))
+    model.handle(.messages(ann + others))
+    model.handle(.contacts(["1": ContactCard("FN:Ann Example\r\nTEL:07700900123")!]))
+    model.select(.conversation(7))
+    for (mode, dark) in [("light", false), ("dark", true)] {
+      let content = HStack(spacing: 0) {
+        ConversationList(model: model).frame(width: 250)
+        Divider()
+        ConversationView(model: model, target: .conversation(7))
+      }
+      .frame(width: 760, height: 520).background(Color(nsColor: .windowBackgroundColor))
+      let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+      window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+      let view = try #require(window.contentView)
+      view.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(900))
+      let picture = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: picture)
+      try #require(picture.representation(using: .png, properties: [:])).write(to: URL(filePath: ProcessInfo.processInfo.environment["IDK_WEBSITE"]!).appending(path: "messages-\(mode).png"))
+    }
+  }
+}

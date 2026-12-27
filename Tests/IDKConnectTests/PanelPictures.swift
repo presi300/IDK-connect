@@ -7,7 +7,7 @@ import Testing
 /// Draws the panel in every state, without showing anything on screen, so that it can be looked at:
 ///   IDK_PICTURES=<folder> scripts/test --filter PanelPictures
 @MainActor
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["IDK_PICTURES"] != nil))
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["IDK_PICTURES"] != nil || ProcessInfo.processInfo.environment["IDK_WEBSITE"] != nil))
 struct PanelPictures {
   private struct SilentNotifier: AppNotifier { func notify(title: String, body: String, id: String) async {} }
 
@@ -201,6 +201,28 @@ struct PanelPictures {
         let panel = PanelView(model: model).background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 14)).padding(12).background(dark ? Color.black : Color.gray)
         try draw(panel, dark: dark, to: folder.appending(path: "accent-\(dark ? "dark" : "light")-\(name).png"))
       }
+    }
+  }
+
+  /// The panel as the website shows it: IDK_WEBSITE=site scripts/test --filter Website
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["IDK_WEBSITE"] != nil)) func drawForWebsite() throws {
+    let folder = URL(filePath: ProcessInfo.processInfo.environment["IDK_WEBSITE"]!), chosen = Accent.shared.choice
+    defer {
+      Accent.shared.choice = chosen
+      Accent.shared.update()
+    }
+    Accent.shared.choice = { .systemPurple }
+    Accent.shared.update()
+    var device = phone(name: "My phone", battery: 82) { ($0.hasSeenRemoteOffer, $0.readsMessages) = (true, true) }
+    var player = PhonePlayer(name: "Music")
+    (player.title, player.artist, player.isPlaying, player.canSeek, player.volume) = ("Northern Lights", "The Testers", true, true, 40)
+    (player.position, player.positionDate, player.length) = (.seconds(72), .now, .seconds(225))
+    device.media = player
+    device.signals = [MobileSignal(level: 3, network: "5G")]
+    device.notifications = notified(2) { $0.appName = $0.appName == "Signal" ? "Chat" : $0.appName }.notifications
+    let model = try model([device])
+    for dark in [false, true] {
+      try draw(PanelView(model: model).background(Color(nsColor: .windowBackgroundColor)), dark: dark, to: folder.appending(path: "panel-\(dark ? "dark" : "light").png"))
     }
   }
 

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDK Connect: your phone, connected to your Mac</title>
+<meta name="description" content="A native Mac app that works with KDE Connect on Android. Files, texts, notifications and more, over your own network. Free and open source.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<div class="field">
+  <header class="bar wrap">
+    <a class="name" href="./"><img src="icon.png" width="44" height="44" alt="">IDK Connect</a>
+    <nav aria-label="Main">
+      <a href="#install">Install</a>
+      <a href="https://github.com/presi300/IDK-connect">Source code</a>
+    </nav>
+  </header>
+
+  <section class="hero wrap" aria-labelledby="title">
+    <h1 id="title">Your phone and your Mac, actually connected</h1>
+    <p class="lead">A native Mac app that works with KDE Connect on Android. When it can't connect, it tells you why.</p>
+    <p class="get">
+      <a class="button" href="https://github.com/presi300/IDK-connect/releases/latest">Download for Mac</a>
+      <span>Free, for macOS 15 or later on Apple silicon. Still a test version.</span>
+    </p>
+
+    <div class="demo" id="demo">
+      <div class="tries" role="group" aria-label="Try what goes between them">
+        <button type="button" data-try="file" aria-pressed="true">Send a file</button>
+        <button type="button" data-try="text" aria-pressed="false">Answer a text</button>
+        <button type="button" data-try="copy" aria-pressed="false">Copy and paste</button>
+        <button type="button" data-try="ring" aria-pressed="false">Find the phone</button>
+        <button type="button" data-try="call" aria-pressed="false">Get a call</button>
+      </div>
+      <div class="stage" aria-hidden="true">
+        <div class="mac"><div class="screen"><div class="show" data-screen="mac"></div></div><div class="base"></div></div>
+        <div class="line"><div class="parcel"></div></div>
+        <div class="phone"><div class="dash"></div><div class="show" data-screen="phone"></div></div>
+      </div>
+      <p class="says" aria-live="polite">Drop a file on the menu bar icon, and it's on your phone.</p>
+    </div>
+  </section>
+</div>
+
+<main id="main">
+  <section class="wrap part panel">
+    <div class="words">
+      <h2>Everything is one click away in the menu bar</h2>
+      <p>The panel shows whether your phone is connected, how full its battery is, what it's playing and what it wants to tell you. Reply to a notification right there.</p>
+      <p>It follows your Mac's accent color, dark mode, keyboard and VoiceOver, because it's a real Mac app.</p>
+    </div>
+    <picture class="window">
+      <source srcset="panel-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="panel-light.png" width="340" height="661" alt="The panel: a phone connected at 82 percent, with buttons to send files, share the clipboard, ping and ring it, the song it is playing, and two notifications.">
+    </picture>
+  </section>
+
+  <section class="wrap part texts">
+    <div class="words">
+      <h2>Text from a real keyboard</h2>
+      <p>Your conversations get a window of their own, with names and photos from your phone's contacts. They're never saved on the Mac.</p>
+      <p>It covers SMS and pictures you receive. RCS, chat apps and answering groups aren't possible yet.</p>
+    </div>
+    <picture class="window">
+      <source srcset="messages-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="messages-light.png" width="760" height="520" loading="lazy" alt="The messages window: a list of conversations on the left, and one with a picture on the right.">
+    </picture>
+  </section>
+
+  <section class="wrap part finder">
+    <div class="words">
+      <h2>Your phone's files, in Finder</h2>
+      <p>Your phone appears in the sidebar like any other place. Open, copy, change, rename and delete its files there, with nothing extra to install.</p>
+      <p>Deleting is final, because the phone has no trash. Finder asks first.</p>
+    </div>
+    <div class="files" role="img" aria-label="A Finder window with a phone in the sidebar and its folders beside it.">
+      <ul class="side"><li>Desktop</li><li>Documents</li><li>Downloads</li><li class="on">My phone</li></ul>
+      <ul class="folders"><li>Camera</li><li>Download</li><li>Music</li><li>Pictures</li><li>Recordings</li><li>Movies</li></ul>
+    </div>
+  </section>
+
+  <section class="wrap more" aria-labelledby="more">
+    <h2 id="more">And the rest of it</h2>
+    <dl>
+      <div><dt>Control the phone from the Mac</dt><dd>Use the Mac's trackpad and keyboard on an Android device.</dd></div>
+      <div><dt>Control the Mac from the phone</dt><dd>The phone becomes a trackpad, a keyboard and a presentation remote with a pointer.</dd></div>
+      <div><dt>Music, both ways</dt><dd>See and control what's playing on either one, with covers and the volume of each sound output.</dd></div>
+      <div><dt>Quiet during calls</dt><dd>The Mac can mute itself or pause its music when the phone rings.</dd></div>
+      <div><dt>Shortcuts and commands</dt><dd>Start the ones you choose on the Mac from the phone.</dd></div>
+      <div><dt>Battery and signal</dt><dd>See the phone's on the Mac, and the Mac's battery on the phone.</dd></div>
+    </dl>
+  </section>
+
+  <section class="install" id="install" aria-labelledby="how">
+    <div class="wrap">
+      <h2 id="how">Install it</h2>
+      <p class="lead">macOS blocks the app the first time, because Apple hasn't checked it. That check needs a paid developer account.</p>
+      <ol>
+        <li><h3>Get KDE Connect on your phone</h3><p>It's free on <a href="https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp">Google Play</a> and <a href="https://f-droid.org/packages/org.kde.kdeconnect_tp/">F-Droid</a>.</p></li>
+        <li><h3>Open the disk image</h3><p><a href="https://github.com/presi300/IDK-connect/releases/latest">Download it</a>, drag IDK Connect into Applications and open it from there. If you have the official KDE Connect app on your Mac, quit that first.</p></li>
+        <li><h3>Click Open Anyway</h3><p>It's in System Settings, under Privacy &amp; Security, at the bottom. You only do this once.</p></li>
+        <li><h3>Pair</h3><p>Put both on the same network and choose your phone in the panel. Check that both show the same code.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="wrap facts" aria-labelledby="facts">
+    <h2 id="facts">Before you decide</h2>
+    <ul>
+      <li><strong>It stays on your network.</strong> There's no account and no server in between. Once a day the app asks GitHub for a new version, and you can switch that off.</li>
+      <li><strong>It's young.</strong> So far it's been tested with one Android phone, on macOS 26. Other devices running KDE Connect should work, but nobody has tried them yet.</li>
+      <li><strong>You can read all of it.</strong> The code is on <a href="https://github.com/presi300/IDK-connect">GitHub</a>, with <a href="https://github.com/presi300/IDK-connect/blob/main/docs/protocol.md">notes on how KDE Connect's protocol works</a>.</li>
+      <li><strong>Something broken?</strong> <a href="https://github.com/presi300/IDK-connect/issues">Open an issue</a> and say what you saw.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>IDK Connect is free software under the GNU GPL, version 3 or later. It isn't made by or connected to KDE.</p>
+</footer>
+<script src="demo.js"></script>
+</body>
+</html>
