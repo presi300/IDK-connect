@@ -1,65 +1,68 @@
-# IDK-connect
+<div align="center">
 
-<img src="docs/icon.png" width="128" alt="The app icon: a tablet and a phone">
+<img src="docs/icon.png" width="128" alt="">
 
-An actually functional KDE connect client for macos
+# IDK Connect
 
-**[Website](https://presi300.github.io/IDK-connect/)**
+**Your phone and your Mac, actually connected.**<br>A native Mac app that works with KDE Connect.
 
-It is a native menu bar app for macOS 15 or later on Apple silicon, and works with the KDE Connect app on Android. It isn't made by or connected to KDE.
+**[Download](https://github.com/presi300/IDK-connect/releases/latest)** &nbsp;&nbsp; **[Website](https://presi300.github.io/IDK-connect/)**
 
-## Download
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/windows-dark.png">
+  <img src="docs/windows-light.png" alt="The messages window with a conversation, and the menu bar panel with a phone's battery, buttons, music and notifications.">
+</picture>
 
-Test versions are under [Releases](https://github.com/presi300/IDK-connect/releases). They aren't checked by Apple, so macOS blocks the app the first time:
+</div>
 
-1. Open the disk image, drag IDK Connect into Applications and open it from there. macOS says that it can't check the app.
-2. Open System Settings > Privacy & Security, scroll down and click Open Anyway.
+## What it does
 
-Quit the official KDE Connect app first, because both use the same ports.
+- **Files:** send them both ways, or open your phone in Finder.
+- **Text messages:** read and answer your SMS in a window of their own.
+- **Notifications:** see your phone's notifications on the Mac, and reply to them.
+- **Clipboard:** share what you copied between both.
+- **Control your phone:** use your Mac's trackpad and keyboard on your Android device.
+- **Control your Mac:** use your phone as a trackpad, presentation remote or gyro mouse.
+- **Music, both ways:** see and control what's playing on either one.
+- **Quiet during calls:** your Mac can mute itself or pause your music when your phone rings.
+- **Shortcuts and commands:** start the ones you choose on the Mac from your phone.
+- **Battery, signal and ringing:** check on your phone, or find it.
 
-Once a day, the app asks GitHub whether there is a new version, and installs it only if you agree. GitHub sees your IP address and which version you have, but nothing about your devices. You can turn this off in Settings.
+When it can't connect, it tells you why.
 
-## The device's files in Finder
+## Install
 
-IDK Connect can show an Android device in Finder's sidebar. You can open, copy, change, rename and delete its files there.
+You need a Mac with Apple silicon and macOS 15 or later, and KDE Connect on your phone, from [Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/).
 
-1. In IDK Connect's Settings, choose your device and switch on **Show files in Finder**. The line below the switch says what is still missing.
-2. In System Settings > General > Login Items & Extensions, switch on IDK Connect.
-3. On the device, allow KDE Connect to access all files.
+1. If you have the official KDE Connect app on your Mac, quit it. Both use the same ports.
+2. [Download the disk image](https://github.com/presi300/IDK-connect/releases/latest), open it and drag IDK Connect into Applications.
+3. Open the app. macOS blocks it the first time, because Apple hasn't checked it. Click **Done**, not Move to Trash.
+4. In **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
+5. Put both devices on the same network, choose your phone in the panel, and check that both show the same code.
 
-Good to know:
+[Files in Finder and text messages](docs/files-and-messages.md) are off until you switch them on.
 
-- **Deleting is final.** The device has no trash. Finder asks first.
-- What you change while the device is away is sent when it is back. If a file changed on both sides, both versions are kept, the Mac's with "(from …)" in its name.
-- Between the internal storage and an SD card, files can be copied but not moved.
-- A KDE Connect that can't replace a file in one step can only be read from, because an interrupted copy could otherwise destroy the old file.
-- Finder shows no progress. The panel and the icon do.
+## Before you decide
 
-## Text messages
+- **It's a beta.** So far it's been tested with one Android phone, on macOS 26. Other devices running KDE Connect should work, but nobody has tried them yet.
+- **It makes heavy use of AI-generated code.**
+- **There's no account and no server in between.** Once a day the app asks GitHub for a new version, and installs it only if you agree. GitHub sees your IP address and your version, but nothing about your devices. You can switch this off in Settings.
+- **Deleting your phone's files in Finder is final.** The phone has no trash. Finder asks first.
+- **It can't do everything.** RCS and chat apps don't show up in the messages window, and your Mac's notifications aren't sent to your phone.
 
-Switch on **Text messages** in Settings, under your device. The panel then has a **Messages** button. On the device, KDE Connect must be allowed to read and send SMS, and to read contacts for names and pictures.
+## Something broken?
 
-- Messages and contacts stay in memory. Nothing is saved on the Mac, except a picture or file when you click Save.
-- Each message you send goes out as a normal SMS and may cost. Nothing is sent again by itself.
-- It covers SMS, and can show MMS. You can't send pictures or answer groups. RCS and chat apps aren't included, because KDE Connect can't see them.
-- Messages can't be marked as read on the device or deleted from the Mac.
+[Open an issue](https://github.com/presi300/IDK-connect/issues) and say what you saw. If it doesn't connect, add the log from **Settings > Copy connection log**. It contains no messages, but look through it first: it can name your devices and their network addresses.
 
-## Build
+IDK Connect isn't made by or connected to KDE, so please don't send them bug reports about it.
 
-You need Swift 6.2 or later, for example from Apple's Command Line Tools. Xcode isn't needed.
+## For developers
 
-- `scripts/bundle --release` builds `build/IDK Connect.app`
-- `scripts/install` builds it and puts it into the Applications folder
-- `scripts/test` runs the tests
-- `scripts/release` packs the app into a disk image for others
-- `scripts/publish` does that, puts it on GitHub as a release and tells the installed apps about it
-
-The website is the folder `site`. A change to it on `main` goes online by itself.
-
-What is known about the protocol is in [docs/protocol.md](docs/protocol.md).
+- [Building the app](docs/building.md)
+- [How KDE Connect's protocol works](docs/protocol.md)
 
 ## License
 
 Copyright (C) 2026 Presi300
 
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. See [LICENSE](LICENSE).
+IDK Connect is free software under the GNU General Public License, version 3 or later. It comes without any warranty. See [LICENSE](LICENSE).

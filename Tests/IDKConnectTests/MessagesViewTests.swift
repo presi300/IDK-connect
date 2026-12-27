@@ -362,6 +362,28 @@ private enum MacPicture {
       try #require(picture.representation(using: .png, properties: [:])).write(to: URL(filePath: ProcessInfo.processInfo.environment["IDK_WEBSITE"]!).appending(path: "messages-\(name).png"))
     }
   }
+  /// The website's pictures of the panel and the messages in one, for the README.
+  @Test func drawForReadme() throws {
+    let site = URL(filePath: ProcessInfo.processInfo.environment["IDK_WEBSITE"]!)
+    for (mode, dark) in [("light", false), ("dark", true)] {
+      func window(_ name: String, _ width: CGFloat, _ height: CGFloat) throws -> some View {
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        return Image(nsImage: try #require(NSImage(contentsOf: site.appending(path: "\(name)-\(mode).png")))).resizable().frame(width: width, height: height)
+          .padding(.top, 8).background(dark ? Color(white: 0.12) : .white).clipShape(shape).padding(7).background(.black, in: RoundedRectangle(cornerRadius: 33, style: .continuous))
+      }
+      let messages = try window("messages", 660, 452), panel = try window("panel", 300, 583)
+      let content = HStack(spacing: 28) {
+        messages
+        panel
+      }
+      .frame(width: 1120, height: 690)
+      .background(dark ? Color(red: 0x7d / 255, green: 0x3f / 255, blue: 0x6f / 255) : Color(red: 0xc5 / 255, green: 0x81 / 255, blue: 0xb6 / 255), in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+      let renderer = ImageRenderer(content: content)
+      renderer.scale = 2
+      let picture = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+      try #require(picture.representation(using: .png, properties: [:])).write(to: site.appending(path: "../docs/windows-\(mode).png"))
+    }
+  }
   /// What chat apps and social networks show for a link to the website.
   @Test func drawLinkPreview() throws {
     let field = Color(red: 0xc5 / 255, green: 0x81 / 255, blue: 0xb6 / 255)
