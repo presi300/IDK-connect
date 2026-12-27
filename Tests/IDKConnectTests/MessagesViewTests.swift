@@ -342,13 +342,16 @@ private enum MacPicture {
     model.handle(.messages(ann + others))
     model.handle(.contacts(["1": ContactCard("FN:Ann Example\r\nTEL:07700900123")!]))
     model.select(.conversation(7))
-    for (mode, dark) in [("light", false), ("dark", true)] {
+    // Phones get only the conversation: the whole window is too small to read there.
+    for (name, dark, narrow) in [("light", false, false), ("dark", true, false), ("phone-light", false, true), ("phone-dark", true, true)] {
       let content = HStack(spacing: 0) {
-        ConversationList(model: model).frame(width: 250)
-        Divider()
+        if !narrow {
+          ConversationList(model: model).frame(width: 250)
+          Divider()
+        }
         ConversationView(model: model, target: .conversation(7))
       }
-      .frame(width: 760, height: 520).background(Color(nsColor: .windowBackgroundColor))
+      .frame(width: narrow ? 370 : 760, height: 520).background(Color(nsColor: .windowBackgroundColor))
       let window = NSWindow(contentViewController: NSHostingController(rootView: content))
       window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
       let view = try #require(window.contentView)
@@ -356,7 +359,33 @@ private enum MacPicture {
       try await Task.sleep(for: .milliseconds(900))
       let picture = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: picture)
-      try #require(picture.representation(using: .png, properties: [:])).write(to: URL(filePath: ProcessInfo.processInfo.environment["IDK_WEBSITE"]!).appending(path: "messages-\(mode).png"))
+      try #require(picture.representation(using: .png, properties: [:])).write(to: URL(filePath: ProcessInfo.processInfo.environment["IDK_WEBSITE"]!).appending(path: "messages-\(name).png"))
     }
+  }
+  /// What chat apps and social networks show for a link to the website.
+  @Test func drawLinkPreview() throws {
+    let field = Color(red: 0xc5 / 255, green: 0x81 / 255, blue: 0xb6 / 255)
+    func shape(_ width: CGFloat, _ height: CGFloat, round: CGFloat) -> some View {
+      RoundedRectangle(cornerRadius: round, style: .continuous).fill(.white).strokeBorder(.black, lineWidth: 11).frame(width: width, height: height)
+    }
+    let content = VStack(alignment: .leading, spacing: 0) {
+      Text("IDK Connect").font(.system(size: 34, weight: .bold, design: .rounded))
+      Text("Your phone and your Mac, actually connected").font(.system(size: 80, weight: .heavy, design: .rounded)).tracking(-1.5).lineSpacing(-6)
+        .fixedSize(horizontal: false, vertical: true).padding(.top, 14)
+      Spacer(minLength: 0)
+      HStack(alignment: .bottom, spacing: 30) {
+        VStack(spacing: 12) {
+          shape(290, 180, round: 38)
+          Capsule().frame(width: 350, height: 24)
+        }
+        Capsule().frame(height: 11).padding(.bottom, 112)
+        shape(128, 226, round: 38).overlay(alignment: .top) { Capsule().frame(width: 42, height: 10).padding(.top, 28) }
+      }
+    }
+    .foregroundStyle(.black).padding(EdgeInsets(top: 48, leading: 70, bottom: 54, trailing: 70)).frame(width: 1200, height: 630).background(field)
+    let renderer = ImageRenderer(content: content)
+    renderer.scale = 1
+    let picture = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    try #require(picture.representation(using: .png, properties: [:])).write(to: URL(filePath: ProcessInfo.processInfo.environment["IDK_WEBSITE"]!).appending(path: "preview.png"))
   }
 }

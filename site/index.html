@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IDK Connect: your phone, connected to your Mac</title>
 <meta name="description" content="A native Mac app that works with KDE Connect on Android. Files, texts, notifications and more, over your own network. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="IDK Connect">
+<meta property="og:title" content="Your phone and your Mac, actually connected">
+<meta property="og:description" content="A native Mac app that works with KDE Connect on your Android phone. Free and open source.">
+<meta property="og:url" content="https://presi300.github.io/IDK-connect/">
+<meta property="og:image" content="https://presi300.github.io/IDK-connect/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A drawing of a Mac and a phone, joined by a line.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
@@ -14,19 +24,19 @@
 
 <div class="field">
   <header class="bar wrap">
-    <a class="name" href="./"><img src="icon.png" width="44" height="44" alt="">IDK Connect</a>
+    <a class="name" href="./"><svg viewBox="136 127 278 258" width="47" height="44" aria-hidden="true"><g fill="#fff" stroke="#000" stroke-width="13"><rect x="143" y="134" width="188" height="243" rx="42"/><rect x="296" y="206" width="111" height="171" rx="29"/></g><circle cx="238" cy="326" r="20"/><path d="M335 244h32" stroke="#000" stroke-width="11" stroke-linecap="round"/></svg>IDK Connect</a>
     <nav aria-label="Main">
       <a href="#install">Install</a>
-      <a href="https://github.com/presi300/IDK-connect">Source code</a>
+      <a class="code" href="https://github.com/presi300/IDK-connect">Source code</a>
     </nav>
   </header>
 
   <section class="hero wrap" aria-labelledby="title">
     <h1 id="title">Your phone and your Mac, actually connected</h1>
-    <p class="lead">A native Mac app that works with KDE Connect.</p>
+    <p class="lead">A native Mac app that works with KDE Connect, the free app for your Android phone. When it can't connect, it tells you why.</p>
     <p class="get">
       <a class="button" href="https://github.com/presi300/IDK-connect/releases/latest">Download for Mac</a>
-      <span>Free, requires macOS 15 or later on Apple silicon.</span>
+      <span>Free beta. Requires macOS 15 or later on Apple silicon. On GitHub, click the file ending in .dmg.</span>
     </p>
 
     <div class="demo" id="demo">
@@ -37,12 +47,12 @@
         <button type="button" data-try="ring" aria-pressed="false">Find the phone</button>
         <button type="button" data-try="call" aria-pressed="false">Get a call</button>
       </div>
+      <p class="says" aria-live="polite">Drop a file on the menu bar icon, and it's on your phone.</p>
       <div class="stage" aria-hidden="true">
         <div class="mac"><div class="screen"><div class="show" data-screen="mac"></div></div><div class="base"></div></div>
         <div class="line"><div class="parcel"></div></div>
         <div class="phone"><div class="dash"></div><div class="show" data-screen="phone"></div></div>
       </div>
-      <p class="says" aria-live="polite">Drop a file on the menu bar icon, and it's on your phone.</p>
     </div>
   </section>
 </div>
@@ -65,8 +75,10 @@
       <p>All your SMS messages, now available in a convenient window. No iMessage jank required!</p>
     </div>
     <picture class="window">
+      <source srcset="messages-phone-dark.png" media="(max-width: 560px) and (prefers-color-scheme: dark)" width="370" height="520">
+      <source srcset="messages-phone-light.png" media="(max-width: 560px)" width="370" height="520">
       <source srcset="messages-dark.png" media="(prefers-color-scheme: dark)">
-      <img src="messages-light.png" width="760" height="520" loading="lazy" alt="The messages window: a list of conversations on the left, and one with a picture on the right.">
+      <img src="messages-light.png" width="760" height="520" loading="lazy" alt="The messages window: a conversation with a picture and a field for the answer.">
     </picture>
   </section>
 
@@ -77,8 +89,8 @@
       <p>Deleting is final, because the phone has no trash. Finder asks first.</p>
     </div>
     <div class="files" role="img" aria-label="A Finder window with a phone in the sidebar and its folders beside it.">
-      <ul class="side"><li>Desktop</li><li>Documents</li><li>Downloads</li><li class="on">My phone</li></ul>
-      <ul class="folders"><li>Camera</li><li>Download</li><li>Music</li><li>Pictures</li><li>Recordings</li><li>Movies</li></ul>
+      <ul class="side"><li class="lights"><i></i><i></i><i></i></li><li>Desktop</li><li>Documents</li><li>Downloads</li><li class="on">My phone</li></ul>
+      <div class="inside"><p>My phone</p><ul class="folders"><li><svg viewBox="0 0 64 50" aria-hidden="true"><path class="back" d="M4 10a6 6 0 0 1 6-6h13a6 6 0 0 1 4.5 2l3.5 4H54a6 6 0 0 1 6 6v26H4z"/><rect class="front" x="4" y="15" width="56" height="32" rx="6"/></svg>Camera</li><li><svg viewBox="0 0 64 50" aria-hidden="true"><path class="back" d="M4 10a6 6 0 0 1 6-6h13a6 6 0 0 1 4.5 2l3.5 4H54a6 6 0 0 1 6 6v26H4z"/><rect class="front" x="4" y="15" width="56" height="32" rx="6"/></svg>Download</li><li><svg viewBox="0 0 64 50" aria-hidden="true"><path class="back" d="M4 10a6 6 0 0 1 6-6h13a6 6 0 0 1 4.5 2l3.5 4H54a6 6 0 0 1 6 6v26H4z"/><rect class="front" x="4" y="15" width="56" height="32" rx="6"/></svg>Music</li><li><svg viewBox="0 0 64 50" aria-hidden="true"><path class="back" d="M4 10a6 6 0 0 1 6-6h13a6 6 0 0 1 4.5 2l3.5 4H54a6 6 0 0 1 6 6v26H4z"/><rect class="front" x="4" y="15" width="56" height="32" rx="6"/></svg>Pictures</li><li><svg viewBox="0 0 64 50" aria-hidden="true"><path class="back" d="M4 10a6 6 0 0 1 6-6h13a6 6 0 0 1 4.5 2l3.5 4H54a6 6 0 0 1 6 6v26H4z"/><rect class="front" x="4" y="15" width="56" height="32" rx="6"/></svg>Recordings</li><li><svg viewBox="0 0 64 50" aria-hidden="true"><path class="back" d="M4 10a6 6 0 0 1 6-6h13a6 6 0 0 1 4.5 2l3.5 4H54a6 6 0 0 1 6 6v26H4z"/><rect class="front" x="4" y="15" width="56" height="32" rx="6"/></svg>Movies</li></ul></div>
     </div>
   </section>
 
@@ -94,29 +106,30 @@
     </dl>
   </section>
 
-  <section class="install" id="install" aria-labelledby="how">
-    <div class="wrap">
-      <h2 id="how">Install it</h2>
-      <p class="lead">macOS blocks the app the first time, because Apple hasn't checked it. Sorry bro, I ain't paying $99/year 🙏</p>
-      <ol>
-        <li><h3>Get KDE Connect on your phone</h3><p>It's free on <a href="https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp">Google Play</a> and <a href="https://f-droid.org/packages/org.kde.kdeconnect_tp/">F-Droid</a>.</p></li>
-        <li><h3>Open the disk image</h3><p><a href="https://github.com/presi300/IDK-connect/releases/latest">Download it</a>, drag IDK Connect into Applications and open it from there. If you have the official KDE Connect app on your Mac, quit that first.</p></li>
-        <li><h3>Click Open Anyway</h3><p>It's in System Settings, under Privacy &amp; Security, at the bottom. You only do this once.</p></li>
-        <li><h3>Pair</h3><p>Put both on the same network and choose your phone in the panel. Check that both show the same code.</p></li>
-      </ol>
-    </div>
-  </section>
-
   <section class="wrap facts" aria-labelledby="facts">
     <h2 id="facts">Before you decide</h2>
     <ul>
-      <li><strong>Fully local.</strong> There's no account and no server in between.</li>
+      <li><strong>Fully local.</strong> There's no account and no server in between. Once a day the app asks GitHub for a new version, and you can switch that off.</li>
       <li><strong>Beta software.</strong> So far it's been tested with one Android phone, on macOS 26. Other devices running KDE Connect should work, but nobody has tried them yet.</li>
       <li><strong>AI disclosure.</strong> This app makes heavy use of AI-generated code.</li>
       <li><strong>You can read all of it.</strong> The code is on <a href="https://github.com/presi300/IDK-connect">GitHub</a>, with <a href="https://github.com/presi300/IDK-connect/blob/main/docs/protocol.md">notes on how KDE Connect's protocol works</a>.</li>
       <li><strong>Something broken?</strong> <a href="https://github.com/presi300/IDK-connect/issues">Open an issue</a> and say what you saw.</li>
       <li><strong>Do not send bug reports regarding this app to KDE.</strong></li>
     </ul>
+  </section>
+
+  <section class="install" id="install" aria-labelledby="how">
+    <div class="wrap">
+      <h2 id="how">Install it</h2>
+      <p class="lead">macOS blocks the app the first time, because Apple hasn't checked it. Sorry bro, I ain't paying $99/year 🙏</p>
+      <ol>
+        <li><h3>Get KDE Connect on your phone</h3><p>It's free on <a href="https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp">Google&nbsp;Play</a> and <a href="https://f-droid.org/packages/org.kde.kdeconnect_tp/">F-Droid</a>.</p></li>
+        <li><h3>Open the disk image</h3><p><a href="https://github.com/presi300/IDK-connect/releases/latest">Download the file ending in .dmg</a>, open it and drag IDK Connect into Applications. If you have the official KDE Connect app on your Mac, quit that first.</p></li>
+        <li><h3>Click Open Anyway</h3><p>Open the app. macOS says it can't check it: click Done, not Move to Trash. In System Settings, Privacy &amp; Security, scroll down and click Open Anyway. You only do this once.</p></li>
+        <li><h3>Pair</h3><p>Put both on the same network and choose your phone in the panel. Check that both show the same code.</p></li>
+      </ol>
+      <p class="get"><a class="button" href="https://github.com/presi300/IDK-connect/releases/latest">Download for Mac</a></p>
+    </div>
   </section>
 </main>
 
