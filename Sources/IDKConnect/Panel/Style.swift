@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 extension Color {
-  /// The link, and anything that is going well. Also the app's own color, see Accent.
+  /// The app's own color, for a Mac set to "Multicolor". Views use the accent colors, see Accent.
   static let link = Color(light: 0x0A7562, dark: 0x5FD0B5)
   static let onLink = Color(light: 0xFFFFFF, dark: 0x0C2B24)
   /// Text that matters less. The system's own gray is too faint on white (4.0 to 1).

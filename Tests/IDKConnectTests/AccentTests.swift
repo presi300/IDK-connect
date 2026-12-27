@@ -19,6 +19,8 @@ import Testing
       for behind in dark ? [0x1E1E1E, 0x353535] : [0xFFFFFF, 0xE5E5E5] {
         #expect(shades.text.contrast(to: RGB(behind)) >= 4.5, "\(choice.name), dark: \(dark)")
       }
+      #expect(shades.shape.contrast(to: RGB(dark ? 0x1E1E1E : 0xFFFFFF)) >= 3, "\(choice.name), dark: \(dark)")
+      #expect(shades.onShape.contrast(to: shades.shape) >= 4.5, "\(choice.name), dark: \(dark)")
       #expect(shades.onFill.contrast(to: shades.fill) >= 4.5, "\(choice.name), dark: \(dark)")
     }
   }
@@ -28,6 +30,7 @@ import Testing
     #expect(AccentShades(RGB(0xFFC726), dark: false).fill == RGB(0xFFC726))
     let red = AccentShades(RGB(0xE0383E), dark: false)
     #expect(red.onFill == RGB(0xFFFFFF) && abs(red.fill.red - RGB(0xE0383E).red) < 0.06)
+    #expect(red.shape == red.fill, "the line looks like the button")
     #expect(AccentShades(RGB(0x007AFF), dark: true).onFill == RGB(0xFFFFFF))
   }
 

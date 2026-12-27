@@ -32,7 +32,7 @@ struct TransferView: View {
           Group {
             if let fraction = transfer.fraction { ProgressView(value: fraction) } else { ProgressView().progressViewStyle(.linear) }
           }
-          .tint(Color.accent).labelsHidden().accessibilityLabel(transferTitle(transfer)).accessibilityValue(transferAmount(transfer))
+          .tint(Color.accentShape).labelsHidden().accessibilityLabel(transferTitle(transfer)).accessibilityValue(transferAmount(transfer))
           Text(transferAmount(transfer)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.quiet).accessibilityHidden(true)
         }
         if transfer.state == .done, !transfer.saved.isEmpty { showInFinder.buttonStyle(PanelButtonStyle()) }
@@ -52,7 +52,7 @@ struct CopiesView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(copies.title).lineLimit(1).truncationMode(.middle)
-      ProgressView(value: copies.fraction).tint(Color.accent).labelsHidden().accessibilityLabel(copies.title).accessibilityValue(amount)
+      ProgressView(value: copies.fraction).tint(Color.accentShape).labelsHidden().accessibilityLabel(copies.title).accessibilityValue(amount)
       Text(amount).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.quiet).accessibilityHidden(true)
     }
   }

@@ -42,7 +42,9 @@ struct LinkLineView: View {
   }
 
   private var drawing: some View {
-    Canvas { context, size in
+    // Read here and not while drawing, so that a change is noticed.
+    let accent = Color.accentShape, onAccent = Color.onAccentShape
+    return Canvas { context, size in
       context.scaleBy(x: size.width / 296, y: size.height / 64)
       func line(_ from: CGPoint, _ to: CGPoint, _ style: some ShapeStyle, width: CGFloat = 3, dash: [CGFloat] = []) {
         let path = Path { $0.move(to: from); $0.addLine(to: to) }
@@ -59,8 +61,8 @@ struct LinkLineView: View {
       func tile(at x: CGFloat) {
         let sheet = CGRect(x: x - 9, y: 20, width: 18, height: 24)
         context.fill(Path(roundedRect: sheet.insetBy(dx: -4, dy: -4), cornerRadius: 6), with: .style(.background))
-        context.fill(Path(roundedRect: sheet, cornerRadius: 3), with: .style(Color.link))
-        for y in [28.0, 33, 38] { line(CGPoint(x: x - 4.5, y: y), CGPoint(x: x + 4.5, y: y), Color.onLink, width: 1.5) }
+        context.fill(Path(roundedRect: sheet, cornerRadius: 3), with: .style(accent))
+        for y in [28.0, 33, 38] { line(CGPoint(x: x - 4.5, y: y), CGPoint(x: x + 4.5, y: y), onAccent, width: 1.5) }
       }
       let dots: [CGFloat] = [0.1, 9.2]
       let screen = screen
@@ -72,18 +74,18 @@ struct LinkLineView: View {
       line(CGPoint(x: 2.5, y: 50), CGPoint(x: 53.5, y: 50), .primary)
 
       switch state {
-      case .connected: link(from: 66, to: end, Color.link)
+      case .connected: link(from: 66, to: end, accent)
       case .connecting: link(from: 66, to: end, .secondary, dash: dots)
-      case .pairing: link(from: 66, to: end, Color.link, dash: dots)
+      case .pairing: link(from: 66, to: end, accent, dash: dots)
       case .transferring(let direction, let percent):
-        link(from: 66, to: end, Color.link)
+        link(from: 66, to: end, accent)
         // The line is narrower than the way, so that the tile covers neither device. Without motion it stays in the middle.
         let way = reduceMotion ? 0.5 : percent.map { CGFloat($0) / 100 } ?? 0.5
         tile(at: 82 + (end - 98) * (direction == .toDevice ? way : 1 - way))
       case .dropping:
-        link(from: 66, to: end - 2, Color.link)
-        line(CGPoint(x: end - 14, y: 21), CGPoint(x: end - 2, y: 32), Color.link)
-        line(CGPoint(x: end - 14, y: 43), CGPoint(x: end - 2, y: 32), Color.link)
+        link(from: 66, to: end - 2, accent)
+        line(CGPoint(x: end - 14, y: 21), CGPoint(x: end - 2, y: 32), accent)
+        line(CGPoint(x: end - 14, y: 43), CGPoint(x: end - 2, y: 32), accent)
       case .brokenNearMac:
         link(from: 66, to: 83, .secondary, dash: dots)
         cross(at: 102)
@@ -97,7 +99,7 @@ struct LinkLineView: View {
       if let battery, battery > 0 {
         let inside = screen.insetBy(dx: 4.5, dy: 4), height = inside.height * CGFloat(battery) / 100
         let level = CGRect(x: inside.minX, y: inside.maxY - height, width: inside.width, height: height)
-        context.fill(Path(roundedRect: level, cornerRadius: min(2.5, height / 2)), with: .style(Color.link))
+        context.fill(Path(roundedRect: level, cornerRadius: min(2.5, height / 2)), with: .style(accent))
       }
 
       // The other device.

@@ -13,7 +13,7 @@ struct DiagnosisView: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
           Image(systemName: row.status == .ok ? "checkmark" : "exclamationmark")
             .fontWeight(.bold)
-            .foregroundStyle(row.status == .ok ? Color.link : Color.warning)
+            .foregroundStyle(row.status == .ok ? Color.accent : Color.warning)
             .frame(width: 16)
             .accessibilityLabel(row.status == .ok ? "OK" : "Problem")
           VStack(alignment: .leading, spacing: 2) {

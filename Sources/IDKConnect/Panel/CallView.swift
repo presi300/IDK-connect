@@ -24,7 +24,7 @@ struct CallView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .firstTextBaseline, spacing: 10) {
-        Image(systemName: "phone.fill").foregroundStyle(Color.link).accessibilityHidden(true)
+        Image(systemName: "phone.fill").foregroundStyle(Color.accent).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
           Text(call.caller ?? "Unknown caller").fontWeight(.semibold).lineLimit(1)
           Text(call.phase == .ringing ? "Incoming call" : "On a call").foregroundStyle(Color.quiet)

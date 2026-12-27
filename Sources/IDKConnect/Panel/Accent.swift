@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The accent color chosen in System Settings, made readable. Signs that something is going well don't use it:
-/// with a red one, "Connected" would look like a problem.
+/// The accent color chosen in System Settings, made readable. The whole app uses it, also for what is going well:
+/// a second color beside it looked like a mistake. What needs attention has a sign and its own color.
 @MainActor @Observable final class Accent {
   static let shared = Accent { chosen }
 
@@ -11,6 +11,9 @@ import SwiftUI
   /// For what has text on it.
   private(set) var fill = Color.link
   private(set) var onFill = Color.onLink
+  /// For lines and bars: the same as behind text, if it can be seen on the panel.
+  private(set) var shape = Color.link
+  private(set) var onShape = Color.onLink
   @ObservationIgnored var choice: () -> NSColor?
 
   /// Nothing for "Multicolor", which leaves the color to each app.
@@ -29,13 +32,15 @@ import SwiftUI
 
   func update() {
     guard let choice = choice(), let light = RGB(choice, .aqua), let dark = RGB(choice, .darkAqua) else {
-      (text, fill, onFill) = (.link, .link, .onLink)
+      (text, fill, onFill, shape, onShape) = (.link, .link, .onLink, .link, .onLink)
       return
     }
     let (day, night) = (AccentShades(light, dark: false), AccentShades(dark, dark: true))
     text = Color(light: day.text, dark: night.text)
     fill = Color(light: day.fill, dark: night.fill)
     onFill = Color(light: day.onFill, dark: night.onFill)
+    shape = Color(light: day.shape, dark: night.shape)
+    onShape = Color(light: day.onShape, dark: night.onShape)
   }
 }
 
@@ -44,6 +49,9 @@ extension Color {
   @MainActor static var accentFill: Color { Accent.shared.fill }
   @MainActor static var onAccentFill: Color { Accent.shared.onFill }
 
+  @MainActor static var accentShape: Color { Accent.shared.shape }
+  @MainActor static var onAccentShape: Color { Accent.shared.onShape }
+
   fileprivate init(light: RGB, dark: RGB) {
     self.init(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark.color : light.color })
   }
@@ -51,7 +59,7 @@ extension Color {
 
 /// A color as close to the chosen one as can be read.
 struct AccentShades {
-  let text, fill, onFill: RGB
+  let text, fill, onFill, shape, onShape: RGB
 
   init(_ color: RGB, dark: Bool) {
     // The darkest or lightest thing it is seen on: the bubble of a received message.
@@ -64,6 +72,10 @@ struct AccentShades {
     } else {
       (fill, onFill) = (color, RGB(0x000000))
     }
+    let panel = dark ? RGB(0x2A2A2A) : white
+    let shape = fill.moved(to: far) { $0.contrast(to: panel) >= 3 }
+    self.shape = shape
+    onShape = [white, RGB(0x000000)].max { $0.contrast(to: shape) < $1.contrast(to: shape) }!
   }
 }
 

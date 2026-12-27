@@ -49,7 +49,7 @@ struct DeviceHeader: View {
               .rotationEffect(.degrees(model.isChoosingDevice ? 180 : 0))
           }
         }
-        Text(status).foregroundStyle(device.connection == .connected ? Color.link : .quiet)
+        Text(status).foregroundStyle(device.connection == .connected ? Color.accent : .quiet)
       }
     }
     .contentTransition(.identity)
@@ -122,7 +122,7 @@ private struct DeviceList: View {
       Image(systemName: device.type.symbol).font(.system(size: 15)).frame(width: 24)
       VStack(alignment: .leading, spacing: 1) {
         Text(device.name).fontWeight(.medium).lineLimit(1)
-        Text(device.statusText).font(.system(size: 12)).foregroundStyle(device.connection == .connected ? Color.link : .quiet).lineLimit(1)
+        Text(device.statusText).font(.system(size: 12)).foregroundStyle(device.connection == .connected ? Color.accent : .quiet).lineLimit(1)
       }
       Spacer(minLength: 0)
       if let battery = device.currentBattery { Text("\(battery.percent)%").monospacedDigit().foregroundStyle(Color.quiet) }

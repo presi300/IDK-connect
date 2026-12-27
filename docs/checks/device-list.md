@@ -7,4 +7,4 @@ The list has only been tried with simulated devices so far, as the owner has one
 - [ ] The panel grows and shrinks smoothly with the list. With "Reduce motion" it changes at once.
 - [ ] Arrow keys and Return choose. Esc closes the list, and once more the panel.
 - [ ] A laptop or desktop computer running KDE Connect has the right icon and drawing.
-- [ ] The main button has the Mac's accent color, and changes with it while the app runs. "Multicolor" makes it green.
+- [ ] Everything that was green has the Mac's accent color, and changes with it while the app runs. "Multicolor" makes it green.
