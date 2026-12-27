@@ -3,17 +3,15 @@
   <channel>
     <title>IDK Connect</title>
     <item>
-      <title>0.10</title>
-      <pubDate>Sat, 26 Dec 2026 22:07:01 +0000</pubDate>
-      <sparkle:version>10</sparkle:version>
-      <sparkle:shortVersionString>0.10</sparkle:shortVersionString>
+      <title>0.10.1</title>
+      <pubDate>Sun, 27 Dec 2026 00:51:05 +0000</pubDate>
+      <sparkle:version>11</sparkle:version>
+      <sparkle:shortVersionString>0.10.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="markdown"><![CDATA[- Read and write your phone's text messages on the Mac, in a window of their own. Switch it on in Settings, under your device: "Text messages". On the phone, allow KDE Connect to read and send SMS, and to read contacts.
-- Names and pictures come from the phone's contacts. You can search, and see and save pictures.
-- A click on a text message's notification opens the conversation.
-- Messages and contacts stay in memory and are never saved on this Mac.
-- Text messages can't include pictures or go to groups yet, and RCS chats don't show up.]]></description>
-      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.10/IDK-Connect-0.10.dmg" type="application/octet-stream" sparkle:edSignature="UldKG7YN1AyxqRcKRYjB9MMK0hX33DzrpD1hi0MMgspC+VCkphyeVlFGgPOo5L1YG66ujnmD7vWbPoD2+1cxAA==" length="9126675"/>
+      <description sparkle:format="markdown"><![CDATA[- With more than one device paired, a click on the device's name in the panel opens a list of all of them, with their icon, status and battery level.
+- The panel shows whether a device is a phone, tablet, laptop, desktop computer or TV. The drawing at the top used to be a phone for all of them.
+- The app uses the accent color chosen in System Settings. With "Multicolor" it stays green.]]></description>
+      <enclosure url="https://github.com/presi300/IDK-connect/releases/download/v0.10.1/IDK-Connect-0.10.1.dmg" type="application/octet-stream" sparkle:edSignature="jwHRd0eKNdjlq3bGDDiwtIZMqd9iGpobDoYzQrzFEY4lxLgl9kRXoWtotU+bFRRWsUcgbxbber008ymqcVTJCA==" length="9160352"/>
     </item>
   </channel>
 </rss>
