@@ -16,7 +16,7 @@ struct WelcomeView: View {
 
   private func reason(_ symbol: String, _ title: String, _ text: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
-      Image(systemName: symbol).foregroundStyle(Color.link).frame(width: 20).accessibilityHidden(true)
+      Image(systemName: symbol).foregroundStyle(Color.accent).frame(width: 20).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(title).fontWeight(.semibold)
         Text(text).foregroundStyle(Color.quiet)

@@ -138,9 +138,9 @@ private struct Balloon<Content: View>: View {
 
   var body: some View {
     content.padding(.horizontal, 12).padding(.vertical, 7)
-      .foregroundStyle(isMine ? AnyShapeStyle(Color.onLink) : AnyShapeStyle(.primary))
-      .tint(isMine ? Color.onLink : Color.link)
-      .background(isMine ? AnyShapeStyle(Color.link) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 14))
+      .foregroundStyle(isMine ? AnyShapeStyle(Color.onAccentFill) : AnyShapeStyle(.primary))
+      .tint(isMine ? Color.onAccentFill : Color.accent)
+      .background(isMine ? AnyShapeStyle(Color.accentFill) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 14))
   }
 }
 
@@ -280,7 +280,7 @@ struct MessageField: View {
           .background(.quaternary, in: .rect(cornerRadius: 14))
           .onSubmit(send)
         Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 26)) }
-          .buttonStyle(.plain).foregroundStyle(canSend ? Color.link : Color.quiet).disabled(!canSend).accessibilityLabel("Send").help("Send")
+          .buttonStyle(.plain).foregroundStyle(canSend ? Color.accent : Color.quiet).disabled(!canSend).accessibilityLabel("Send").help("Send")
       }
       if !model.isConnected { Text("\(model.deviceName) isn't connected.").font(.caption).foregroundStyle(Color.quiet) }
       else if case let parts = MessageParts.count(text), parts > 1 { Text("Goes out as \(parts) messages").font(.caption).foregroundStyle(Color.quiet) }

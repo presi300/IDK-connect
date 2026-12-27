@@ -114,7 +114,7 @@ struct ConversationRow: View {
 
   var body: some View {
     HStack(spacing: 6) {
-      Circle().fill(isUnread ? Color.link : .clear).frame(width: 8, height: 8)
+      Circle().fill(isUnread ? Color.accent : .clear).frame(width: 8, height: 8)
       if pictures.count > 1 {
         ZStack {
           pictures[1].scaleEffect(0.65, anchor: .topTrailing)

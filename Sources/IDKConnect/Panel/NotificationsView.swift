@@ -54,7 +54,7 @@ private struct NotificationRow: View {
                 .disabled(model.pressing.contains(id)).accessibilityLabel("\(action), \(notification.heading)").help(action)
             }
           }
-          .buttonStyle(.borderless).foregroundStyle(Color.link).fontWeight(.medium)
+          .buttonStyle(.borderless).foregroundStyle(Color.accent).fontWeight(.medium)
         }
       }
       if notification.isClearable {

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 extension Color {
-  /// The link, and anything that is going well.
+  /// The link, and anything that is going well. Also the app's own color, see Accent.
   static let link = Color(light: 0x0A7562, dark: 0x5FD0B5)
   static let onLink = Color(light: 0xFFFFFF, dark: 0x0C2B24)
   /// Text that matters less. The system's own gray is too faint on white (4.0 to 1).
@@ -18,18 +18,26 @@ extension Color {
   }
 }
 
-/// The panel's buttons: full width, and green for the main one.
+/// The panel's buttons: full width, and in the accent color for the main one.
 struct PanelButtonStyle: ButtonStyle {
   var isMain = false
+
+  func makeBody(configuration: Configuration) -> some View { PanelButton(configuration: configuration, isMain: isMain) }
+}
+
+/// A view of its own, so that it follows a change of the accent color.
+private struct PanelButton: View {
+  let configuration: ButtonStyleConfiguration
+  let isMain: Bool
   @Environment(\.isEnabled) private var isEnabled
 
-  func makeBody(configuration: Configuration) -> some View {
+  var body: some View {
     configuration.label
       .fontWeight(.medium)
       .padding(.horizontal, 12)
       .frame(maxWidth: .infinity, minHeight: 32)
-      .foregroundStyle(isMain ? AnyShapeStyle(Color.onLink) : AnyShapeStyle(.primary))
-      .background(isMain ? AnyShapeStyle(Color.link) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 8))
+      .foregroundStyle(isMain ? AnyShapeStyle(Color.onAccentFill) : AnyShapeStyle(.primary))
+      .background(isMain ? AnyShapeStyle(Color.accentFill) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 8))
       .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
       .contentShape([.interaction, .focusEffect], .rect(cornerRadius: 8))
   }

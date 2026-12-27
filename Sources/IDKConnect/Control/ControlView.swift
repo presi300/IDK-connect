@@ -30,7 +30,7 @@ struct ControlView: View {
       TrackpadAreaView(area: area)
         .overlay { hint.padding(12).allowsHitTesting(false).accessibilityHidden(true) }
         .background(.quaternary, in: .rect(cornerRadius: 12))
-        .overlay { if control.hasKeys, control.isInFront { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.link, lineWidth: 2).allowsHitTesting(false) } }
+        .overlay { if control.hasKeys, control.isInFront { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accent, lineWidth: 2).allowsHitTesting(false) } }
       if let text = control.notice ?? control.typingHint {
         Text(text).foregroundStyle(control.notice == nil ? Color.quiet : Color.warning).fixedSize(horizontal: false, vertical: true)
       }

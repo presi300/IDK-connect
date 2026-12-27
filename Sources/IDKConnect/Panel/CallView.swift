@@ -10,7 +10,7 @@ struct MutedView: View {
       Image(systemName: "speaker.slash.fill").foregroundStyle(Color.quiet).accessibilityHidden(true)
       Text("This Mac is muted during the call").fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
-      Button("Unmute") { Task { await model.unmute() } }.buttonStyle(.borderless).foregroundStyle(Color.link).fontWeight(.medium)
+      Button("Unmute") { Task { await model.unmute() } }.buttonStyle(.borderless).foregroundStyle(Color.accent).fontWeight(.medium)
     }
   }
 }
