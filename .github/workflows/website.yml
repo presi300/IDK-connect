@@ -1,4 +1,4 @@
-# Puts the folder "site" on GitHub Pages. The app isn't built here.
+# Puts the folder "site" on GitHub Pages. The app isn't built here. scripts/publish starts it too, after each release.
 name: Website
 
 on:
@@ -26,6 +26,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
+      # In the repository they lead to the page of the newest release, which is also what stays if this finds nothing.
+      - name: Point the download links at the newest disk image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          link="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '[.assets[].browser_download_url | select(endswith(".dmg"))][0] // empty' || true)"
+          if [[ "$link" == https://github.com/*.dmg ]]; then
+            LINK="$link" perl -pi -e 's|https://github\.com/presi300/IDK-connect/releases/latest(?=")|$ENV{LINK}|g' site/index.html
+            echo "the download links lead to $link"
+          else
+            echo "::warning::found no disk image, so the download links lead to the page of the newest release"
+          fi
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

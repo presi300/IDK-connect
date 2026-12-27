@@ -4,10 +4,11 @@
 # Before: raise both versions in Resources/Info.plist, write docs/whats-new.md, and upload main.
 # If the release is there already, for example because something went wrong halfway, it is only announced again.
 # It is done once everyone can get the update, which can take GitHub more than five minutes.
+# The website is published again as well, so that its download links lead to the new disk image.
 # Needs GitHub's tool (brew install gh, then gh auth login) and the key for updates (scripts/make-update-key).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-repository=presi300/IDK-connect remote=github
+repository=presi300/IDK-connect remote=github website=https://presi300.github.io/IDK-connect/
 certificate=6CEB9AAEA6AA25BA1F8C8AA390EE799C223C6CF5
 tools=.build/artifacts/sparkle/Sparkle/bin
 fail() { echo "$1" >&2; exit 1; }
@@ -22,6 +23,7 @@ await() {
 }
 # What visitors get, without being signed in.
 isDownloadable() { curl -sfLI -o /dev/null "https://github.com/$repository/releases/download/$tag/$name"; }
+isOnWebsite() { [[ "$(curl -sfL "$website")" == *"/releases/download/$tag/$name\""* ]]; }
 isAnnounced() { [[ "$(curl -sfL "$feed")" == *"<sparkle:version>$build</sparkle:version>"* ]]; }
 
 [[ $# -eq 0 ]] || fail "usage: scripts/publish. The version comes from Resources/Info.plist."
@@ -114,6 +116,13 @@ blob="$(git hash-object -w "$work/appcast.xml")"
 tree="$(printf '100644 blob %s\tappcast.xml\n' "$blob" | git mktree)"
 commit="$(git commit-tree "$tree" ${parent[@]+"${parent[@]}"} -m "announce $version")"
 git push -q "$remote" "$commit:refs/heads/updates"
+
+# Test versions, like 1.0-beta.1, aren't GitHub's newest release, so the website keeps the one before.
+if [[ "$version" != *-* ]]; then
+  echo "waiting until the website offers it"
+  { gh workflow run website.yml --repo "$repository" --ref main && await isOnWebsite; } ||
+    echo "the website still offers the previous version. To try again: gh workflow run website.yml"
+fi
 
 # macOS may open this copy in place of the installed one, as both are the same app to it.
 copy="$PWD/build/IDK Connect.app"
