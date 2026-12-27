@@ -56,6 +56,10 @@ You need a Mac with Apple silicon and macOS 15 or later, and KDE Connect on your
 
 IDK Connect isn't made by or connected to KDE, so please don't send them bug reports about it.
 
+## Support KDE
+
+IDK Connect only works because KDE made [KDE Connect](https://kdeconnect.kde.org/), free and open for everyone. If you find it useful, please [donate to KDE](https://kde.org/donate/).
+
 ## For developers
 
 - [Building the app](docs/building.md)
